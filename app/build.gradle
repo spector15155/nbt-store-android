@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'dev.nbt.workbench'
+ compileSdk 35
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 4; versionName '0.3.0-dev' }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+ implementation 'com.github.mwiede:jsch:0.2.26'
+ implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+}
