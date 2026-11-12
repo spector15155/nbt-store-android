@@ -1,9 +1,10 @@
 <resources>
-    <color name="navy">#142A43</color>
-    <color name="teal">#087F75</color>
-    <color name="screen_background">#F3F6FA</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="muted_text">#526579</color>
-    <color name="divider">#D8E1EA</color>
-    <color name="launcher_background">#142A43</color>
+    <color name="navy">#202A39</color>
+    <color name="teal">#50D6C5</color>
+    <color name="screen_background">#0D1118</color>
+    <color name="surface">#171E2A</color>
+    <color name="primary_text">#F1F5FA</color>
+    <color name="muted_text">#A5B3C5</color>
+    <color name="divider">#303B4C</color>
+    <color name="launcher_background">#0D1118</color>
 </resources>

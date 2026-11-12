@@ -17,3 +17,5 @@ Confirmed from decoded methods:
 The repository's captured protocol notes specify server data tag 0x81, log tag 0x82 with an extra kind byte, and completion tag 0x83 with a single status byte. The offline codec tests cover these formats. No connection to the relay service or vehicle was made.
 
 A relay client is now implemented behind per-session vehicle confirmation, with separate network routing, cancellation, and command filtering. Validation remains offline; no live provider or HU test has been performed. APK findings establish client behavior, not the safety or availability of the remote service.
+
+The inspected UI exposes car search, SSH activation, bundled/downloaded version selection and Install now. Our UI follows that sequence with a bundled store snapshot and optional local manager ZIP. It does not copy the APK code, fetch remote store releases, or bypass native startup checks.

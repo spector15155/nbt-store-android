@@ -3,11 +3,11 @@
 | ID | Status | Requirement |
 | --- | --- | --- |
 | AW001 | Experimental | Confirmed relay SSH activation implemented. Offline protocol checks only; provider compatibility and HU behavior remain untested. |
-| AW002 | Partial | Identity query at a manually entered gateway and optional SSH banner check implemented. Automatic address discovery and Ethernet tethering remain unsupported. |
-| AW003 | Partial | Local ZIP picker and streaming file-list/size/hash/ELF checks implemented. XML and nested ZIP semantics, staging upload, backend plan, explicit confirmation, apply-once handling, and reconnect reconciliation remain pending. |
-| AW004 | Pending | Qualify the transactional HU backend before enabling writes. No direct overwrite, bootstrap, remount, reboot, or automatic retry from the Android UI. |
+| AW002 | Partial | Bounded Ethernet vehicle identification and SSH candidate discovery implemented, with manual fallback. Replies are unauthenticated; SSH banners do not identify a trusted HU. Ethernet tethering and real-car discovery qualification remain pending. |
+| AW003 | Partial | Bundled snapshot and optional local manager ZIP use the fixed bootstrap schema and integrity checks. Publisher signatures, resource semantics and firmware ABI qualification remain pending. General third-party plugin installation is unavailable. |
+| AW004 | Experimental | Initial manager installation writes final helper/plugin directories with a journal, verified copies, initial-only refusal, failure quarantine and RO verification. No HMI restart, boot hook or native firmware-gate bypass. Real HU installation and independent recovery remain unqualified. |
 | AW005 | Implemented | SSH host fingerprint required; credentials are not persisted; output capped at 64 KiB; command timeout 15 seconds. |
-| AW006 | Pending | Export redacted logs, build identity, process inspection, and optional QNX debugger attachment. Refresh logs is currently a manual snapshot. |
+| AW006 | Partial | Read-only HU report collection and JSON export implemented. No VIN, MAC, SSH endpoint, credentials, profile/log contents or firmware binaries are exported. Log export and debugger attachment remain pending. |
 | AW007 | Unsupported | vLinker BM Bluetooth diagnostic adapters do not have a documented transparent IP/SSH transport. Require a proven transport implementation before enabling this option. |
 | AW008 | Pending | APK build and Android Lint are configured with SDK 35/JDK 17. Phone tests remain: lifecycle, Ethernet loss, authentication failure, host-key changes, and output limits. |
 

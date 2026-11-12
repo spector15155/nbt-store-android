@@ -1,7 +1,11 @@
 .gradle/
 .gradle-user/
+.android-user/
 **/build/
 local.properties
 .idea/
 *.iml
 *.jks
+
+**/__pycache__/
+*.pyc

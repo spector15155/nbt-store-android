@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $saved = @{}
-foreach ($key in 'JAVA_HOME','ANDROID_HOME','GRADLE_USER_HOME') {
+foreach ($key in 'JAVA_HOME','ANDROID_HOME','ANDROID_USER_HOME','GRADLE_USER_HOME') {
     $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
 Push-Location $PSScriptRoot
@@ -19,6 +19,13 @@ try {
     $env:JAVA_HOME = (Resolve-Path $Jdk).Path
     $env:ANDROID_HOME = (Resolve-Path $Sdk).Path
     $env:GRADLE_USER_HOME = Join-Path $PSScriptRoot '.gradle-user'
+    $env:ANDROID_USER_HOME = Join-Path $PSScriptRoot '.android-user'
+    New-Item -ItemType Directory -Force $env:ANDROID_USER_HOME | Out-Null
+    $profileDirectory = $env:USERPROFILE
+    if (-not $profileDirectory) { $profileDirectory = Join-Path $env:LOCALAPPDATA '../..' }
+    $existingDebugKey = Join-Path $profileDirectory '.android/debug.keystore'
+    $localDebugKey = Join-Path $env:ANDROID_USER_HOME 'debug.keystore'
+    if (-not (Test-Path $localDebugKey) -and (Test-Path $existingDebugKey)) { Copy-Item -LiteralPath $existingDebugKey -Destination $localDebugKey }
     $proxyArgs = @()
     if ($env:https_proxy) {
         $proxy = [uri]$env:https_proxy
