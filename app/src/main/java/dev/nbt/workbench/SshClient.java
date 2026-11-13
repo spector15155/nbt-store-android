@@ -165,8 +165,8 @@ final class SshClient implements AutoCloseable {
         requireWiredInstall();
         if (source == null || !source.isFile()) throw new IOException("Source file is unavailable");
         if (maxBytes < 1) throw new IllegalArgumentException("Invalid upload size limit");
-        if (remoteDirectory == null || !remoteDirectory.matches("(?:/dev/shmem|/net/hu-omap/dev/shmem)/nbtpm-setup-[0-9a-f]{32}"))
-            throw new IllegalArgumentException("Invalid RAM staging directory");
+        if (remoteDirectory == null || !remoteDirectory.matches("(?:/var/opt|/net/hu-omap/var/opt)/nbtpm-setup-[0-9a-f]{32}"))
+            throw new IllegalArgumentException("Invalid staging directory");
         if (!"bootstrap.npm".equals(leaf) && !"nbtpm-inspect".equals(leaf) && !"nbtpm".equals(leaf)
                 && !"nbtpm-boot-guard".equals(leaf) && !"libNpmManager.so".equals(leaf)
                 && !"NpmManager.manifest".equals(leaf) && !"NpmManager.xml".equals(leaf)
@@ -175,8 +175,63 @@ final class SshClient implements AutoCloseable {
         if (source.length() > maxBytes) throw new IOException("Upload exceeds size limit");
         Session s = session;
         if (s == null || !s.isConnected()) throw new IOException("Connect first");
+        try {
+            uploadRamSftp(s, source, remoteDirectory, leaf, maxBytes);
+        } catch (Exception sftpFailure) {
+            noteFailure("SFTP upload", sftpFailure instanceof Exception ? (Exception) sftpFailure : new IOException(sftpFailure));
+            uploadByShell(s, source, remoteDirectory + "/" + leaf, maxBytes);
+        }
+    }
 
-        ChannelSftp ch = (ChannelSftp)s.openChannel("sftp");
+    /** Reference installer path: stream the file with {@code cat > path} when the HU has no SFTP subsystem. */
+    private void uploadByShell(Session s, File source, String target, int maxBytes) throws Exception {
+        if (!target.matches("(?:/var/opt|/net/hu-omap/var/opt)/nbtpm-setup-[0-9a-f]{32}/[A-Za-z0-9._-]+"))
+            throw new IOException("Refusing shell upload outside staging");
+        String quoted = "'" + target + "'";
+        byte[] local = java.nio.file.Files.readAllBytes(source.toPath());
+        if (local.length > maxBytes || local.length != source.length()) throw new IOException("Upload exceeds size limit");
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        digest.update(local);
+        byte[] expected = digest.digest();
+        int wrote = shellTransfer(s, "cat > " + quoted, local, null, 180000);
+        if (wrote != 0) throw new IOException("Shell upload failed (exit " + wrote + ")");
+        MessageDigest remote = MessageDigest.getInstance("SHA-256");
+        int read = shellTransfer(s, "cat " + quoted, null, remote, 180000);
+        if (read != 0 || !MessageDigest.isEqual(expected, remote.digest()))
+            throw new IOException("Shell upload readback did not match source");
+    }
+
+    private int shellTransfer(Session s, String command, byte[] stdin, MessageDigest sink, int timeoutMillis) throws Exception {
+        if (readOnlyConnection) throw new IOException("Installation requires ENET");
+        ChannelExec channel = (ChannelExec) s.openChannel("exec");
+        ByteArrayOutputStream error = new ByteArrayOutputStream();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        try {
+            channel.setCommand(command);
+            if (stdin != null) channel.setInputStream(new ByteArrayInputStream(stdin));
+            OutputStream output = new OutputStream() {
+                public void write(int value) { write(new byte[]{(byte) value}, 0, 1); }
+                public void write(byte[] data, int offset, int length) {
+                    if (sink != null && length > 0) sink.update(data, offset, length);
+                }
+            };
+            channel.setOutputStream(output);
+            channel.setErrStream(error);
+            channel.connect(8000);
+            while (!channel.isClosed()) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("SSH command interrupted");
+                if (System.nanoTime() >= deadline) throw new IOException("Shell transfer timed out");
+                Thread.sleep(50);
+            }
+            int code = channel.getExitStatus();
+            if (code < 0) throw new IOException("Shell transfer ended without an exit status");
+            commandObserver.accept("shell transfer " + command, new Result(code, sink == null ? "[upload bytes not logged]" : "[readback hashed; not logged]", error.toString("UTF-8")));
+            return code;
+        } finally { channel.disconnect(); }
+    }
+
+    private void uploadRamSftp(Session s, File source, String remoteDirectory, String leaf, int maxBytes) throws Exception {
+        ChannelSftp ch = (ChannelSftp) s.openChannel("sftp");
         long deadline = System.nanoTime() + 30_000_000_000L;
         AtomicReference<IOException> transferFailure = new AtomicReference<>();
         ScheduledFuture<?> closer = CHANNEL_CLOSER.schedule(ch::disconnect, 30, TimeUnit.SECONDS);
@@ -190,9 +245,9 @@ final class SshClient implements AutoCloseable {
                 throw new IOException("Staging directory ownership or permissions are unsafe");
             String suffix = remoteDirectory.substring(remoteDirectory.lastIndexOf('/'));
             String resolvedDirectory = ch.realpath(remoteDirectory);
-            if (!resolvedDirectory.equals("/dev/shmem" + suffix)
-                    && !resolvedDirectory.equals("/net/hu-omap/dev/shmem" + suffix))
-                throw new IOException("Staging directory resolves outside the approved RAM paths");
+            if (!resolvedDirectory.equals("/var/opt" + suffix)
+                    && !resolvedDirectory.equals("/net/hu-omap/var/opt" + suffix))
+                throw new IOException("Staging directory resolves outside the approved paths");
             String target = remoteDirectory + "/" + leaf;
             try {
                 SftpATTRS existing = ch.lstat(target);
@@ -267,12 +322,21 @@ final class SshClient implements AutoCloseable {
         ChannelSftp ch=(ChannelSftp)s.openChannel("sftp");
         ScheduledFuture<?> closer=CHANNEL_CLOSER.schedule(ch::disconnect,15,TimeUnit.SECONDS);
         try {
-            ch.connect(8000);
-            String[] paths={"/fs","/fs/sda0","/fs/sda0/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/ID5","/fs/sda0/opt/hmi/ID5/data","/fs/sda0/opt/hmi/ID5/data/ro","/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/var","/var/opt","/dev/shmem"};
+            try { ch.connect(8000); }
+            catch (Exception connectFailure) {
+                noteFailure("SFTP parent check", connectFailure);
+                verifyInstallParentsShell(throughOmap);
+                return;
+            }
+            String[] paths={"/fs","/fs/sda0","/fs/sda0/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/ID5","/fs/sda0/opt/hmi/ID5/data","/fs/sda0/opt/hmi/ID5/data/ro","/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/var","/var/opt"};
             for(String path:paths){
                 SftpATTRS attrs=ch.lstat(prefix+path);
-                // Shared RAM is intentionally writable; the random child is separately checked as 0700.
-                if(attrs.isLink() || !attrs.isDir() || attrs.getUId()!=0 || (!path.equals("/dev/shmem") && (attrs.getPermissions()&0022)!=0))
+                if("/var".equals(path) && attrs.isLink()){
+                    if(!"/fs/sda1".equals(ch.readlink(prefix+"/var"))) throw new IOException("Unexpected /var symlink");
+                    continue;
+                }
+                // This HU's application directories are root-owned and group-writable (0775).
+                if(attrs.isLink() || !attrs.isDir() || attrs.getUId()!=0 || (attrs.getPermissions()&0002)!=0)
                     throw new IOException("Unsafe installation parent: "+path);
             }
             try{
@@ -280,6 +344,26 @@ final class SshClient implements AutoCloseable {
                 if(state.isLink() || !state.isDir() || state.getUId()!=0 || (state.getPermissions()&0022)!=0)throw new IOException("Unsafe manager state directory");
             }catch(SftpException e){if(e.id!=ChannelSftp.SSH_FX_NO_SUCH_FILE)throw e;}
         }finally{closer.cancel(false);ch.disconnect();}
+    }
+
+    private void verifyInstallParentsShell(boolean throughOmap) throws Exception {
+        String script = """
+            set -eu
+            [ "$(uname -s)" = QNX ] || exit 40
+            case "$(uname -n)" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac
+            var_link=$(ls -ld /var)
+            case "$var_link" in
+                *"-> /fs/sda1") ;;
+                *) [ -d /var ] && [ ! -L /var ] || exit 47 ;;
+            esac
+            for p in /fs /fs/sda0 /fs/sda0/opt /fs/sda0/opt/hmi /fs/sda0/opt/hmi/ID5 /fs/sda0/opt/hmi/ID5/data /fs/sda0/opt/hmi/ID5/data/ro /fs/sda0/opt/hmi/ID5/data/ro/Plugins /var/opt; do
+                [ -d "$p" ] && [ ! -L "$p" ] || exit 45
+            done
+            echo PARENTS_OK
+            """;
+        Result result = execute(throughOmap ? "on -f /net/hu-omap/ /bin/sh -s" : "/bin/sh -s", script.getBytes(java.nio.charset.StandardCharsets.US_ASCII), 15000);
+        if (result.exitCode() != 0 || !result.output().contains("PARENTS_OK"))
+            throw new IOException("Installation parents were not verified over the shell");
     }
 
     byte[] readRemoteFile(String path, int maxBytes) throws Exception {

@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
         ui.collectReport.setOnClickListener(v->collectHuReport());
         ui.exportReport.setOnClickListener(v->saveHuReport());
         ui.collectStorePlan.setOnClickListener(v->collectStorePlan());
+        ui.fakeWritable.setOnClickListener(v->fakeWritable());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
         ui.logs.setOnClickListener(v -> diagnostic(Commands.LOGS));
@@ -205,6 +206,12 @@ public final class MainActivity extends Activity {
                 throw e;
             }
         });
+    }
+    private void fakeWritable(){
+        if(busy || !ssh.isConnected()){show("Connect SSH over ENET first.");return;}
+        if(ssh.isReadOnlyConnection() || ui.wifiMode()){show("Fake system writable requires ENET. Wi-Fi stays read-only.");return;}
+        ui.select(4);
+        run(()->WritableProbe.run(ssh));
     }
     private void collectStorePlan(){
         if(busy || !ssh.isConnected()){show("Connect SSH before collecting the store plan report. No installation is required.");return;}

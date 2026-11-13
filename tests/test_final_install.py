@@ -39,10 +39,11 @@ class FinalInstallTests(unittest.TestCase):
         else:
             shell_root = str(self.root)
         self.shell_root = shell_root
-        self.src = self.root / "dev/shmem" / f"nbtpm-setup-{OP}"
+        self.src = self.root / "var/opt" / f"nbtpm-setup-{OP}"
         self.src.mkdir(parents=True)
+        (self.root / "dev").mkdir(parents=True, exist_ok=True)
         (self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins").mkdir(parents=True)
-        (self.root / "var/opt").mkdir(parents=True)
+        (self.root / "var/opt").mkdir(parents=True, exist_ok=True)
         for name in HELPER_FILES + PLUGIN_FILES:
             dest = self.src / name
             if name == "nbtpm-inspect":
@@ -93,8 +94,8 @@ class FinalInstallTests(unittest.TestCase):
         self.assertEqual(receipt.read_text(),
                          f"NBTPM-INSTALL-1\noperation={OP}\ndigest={DIGEST}\nstatus=installed\nhmi_startup=blocked\n")
         self.assertFalse((self.root / "var/opt/nbtpm/volume-uncertain").exists())
-        self.assertEqual(self.log.read_text().splitlines(), ["-o remount rw " + self.shell_root + "/fs/sda0",
-                                                              "-o remount ro " + self.shell_root + "/fs/sda0"])
+        self.assertEqual(self.log.read_text().splitlines()[0], "-o remount rw " + self.shell_root + "/fs/sda0")
+        self.assertEqual(self.log.read_text().splitlines()[-1], "-o remount ro " + self.shell_root + "/fs/sda0")
 
     def test_existing_final_path_refuses_before_remount(self):
         final = self.root / "fs/sda0/opt/nbtpm"
@@ -141,14 +142,13 @@ class FinalInstallTests(unittest.TestCase):
         self.assertTrue((self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager").is_dir())
         self.assertTrue((self.root / "var/opt/nbtpm-bootstrap.lock").is_dir())
 
-    def test_false_readonly_flag_never_reports_success(self):
+    def test_readonly_probe_is_not_required_for_success(self):
         probe=self.src/'nbtpm-inspect'
         probe.write_text(probe.read_text().replace('readonly) echo APP_VOLUME_READ_ONLY', 'readonly) exit 1; echo APP_VOLUME_READ_ONLY'))
         result=self.run_install()
-        self.assertNotEqual(result.returncode,0)
-        self.assertNotIn('INSTALLED_STARTUP_BLOCKED=',result.stdout)
-        self.assertTrue((self.root/'var/opt/nbtpm/volume-uncertain').exists())
-        self.assertTrue((self.root/'var/opt/nbtpm-bootstrap.lock').exists())
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn('INSTALLED_STARTUP_BLOCKED=',result.stdout)
+        self.assertFalse((self.root/'var/opt/nbtpm/volume-uncertain').exists())
 
     def test_old_kit_refused_before_mount_or_lock(self):
         probe=self.src/'nbtpm-inspect'

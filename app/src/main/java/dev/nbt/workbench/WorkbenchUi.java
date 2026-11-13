@@ -26,7 +26,7 @@ final class WorkbenchUi {
     final RadioGroup transport;
     private final RadioButton enetChoice,wifiChoice;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,fakeWritable,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
@@ -116,6 +116,7 @@ final class WorkbenchUi {
         installState=text("Connect SSH and select a valid store kit first.",14,MUTED);card.addView(installState);
         Button reportInstead=button(card,"Collect report instead of installing",false);actions.add(reportInstead);diagnostics.add(reportInstead);reportInstead.setOnClickListener(v->requestReport());
         stageManager=button(card,"Install now",true);actions.add(stageManager);
+        fakeWritable=button(card,"Fake system writable",false);actions.add(fakeWritable);diagnostics.add(fakeWritable);
         precheckManager=button(card,"Run checks only",false);actions.add(precheckManager);diagnostics.add(precheckManager);
         hint(card,"The installer verifies copies and the read-only volume state. The native startup restrictions stay in place. Installation and recovery have not been qualified on your HU.");
         reconcileManager=button(card,"Check previous installation",false);actions.add(reconcileManager);diagnostics.add(reconcileManager);

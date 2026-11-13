@@ -32,11 +32,11 @@ final class ManagerSetup {
         if(fresh.session()!=plan.session() || !fresh.command().equals(plan.command()) || fresh.report().blocked())
             throw new IOException("Connection or recovery state blocks initial setup");
         ssh.verifyInstallParents(plan.command().startsWith("on "));
-        String ram="/dev/shmem/nbtpm-setup-"+operation;
+        String ram="/var/opt/nbtpm-setup-"+operation;
         String transfer=(plan.command().startsWith("on ")?"/net/hu-omap":"")+ram;
-        progress.accept("Creating private RAM staging directory");
+        progress.accept("Creating private staging directory");
         String create="set -eu\numask 077\n[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
-            "[ -d /dev/shmem ] && [ ! -L /dev/shmem ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\n";
+            "[ -d /var/opt ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\nchmod 700 '"+ram+"'\n";
         requireSuccess(ssh.execute(plan.command(),create.getBytes(StandardCharsets.US_ASCII),15000),"RAM staging creation");
         for(File file:bundle.files()) {
             checkSession(ssh,plan);

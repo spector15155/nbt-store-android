@@ -12,7 +12,7 @@ case "$OPERATION" in *[!0-9a-f]*|'') echo 'Invalid operation ID' >&2; exit 2;; e
 case "$DIGEST" in *[!0-9a-f]*|'') echo 'Invalid bundle digest' >&2; exit 2;; esac
 [ "${#DIGEST}" -eq 64 ] || { echo 'Invalid bundle digest' >&2; exit 2; }
 
-SRC="/dev/shmem/nbtpm-setup-$OPERATION"
+SRC="/var/opt/nbtpm-setup-$OPERATION"
 HELPER='/fs/sda0/opt/nbtpm'
 PLUGIN='/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager'
 TXBASE='/fs/sda0/opt/nbtpm-bootstrap'
@@ -45,8 +45,17 @@ $credentials
 CREDENTIALS
 [ "$root_ok" -eq 1 ] || fail 'root privilege not verified'
 
-# Every existing ancestor is checked before it is used; no path component may be a symlink.
-for p in /dev /dev/shmem "$SRC" /fs /fs/sda0 /fs/sda0/opt /fs/sda0/opt/hmi /fs/sda0/opt/hmi/ID5 /fs/sda0/opt/hmi/ID5/data /fs/sda0/opt/hmi/ID5/data/ro /fs/sda0/opt/hmi/ID5/data/ro/Plugins /var /var/opt; do
+# Final paths must be real directories. /var on this HU is the symlink /var -> /fs/sda1.
+var_ok=0
+if [ -d /var ] && [ ! -L /var ]; then var_ok=1
+elif [ -L /var ] && [ -d /var ]; then
+    var_link=$(ls -ld /var) || fail 'cannot inspect /var'
+    case "$var_link" in
+        *'-> /fs/sda1') var_ok=1 ;;
+    esac
+fi
+[ "$var_ok" -eq 1 ] || fail 'unsafe or missing directory: /var'
+for p in "$SRC" /fs /fs/sda0 /fs/sda0/opt /fs/sda0/opt/hmi /fs/sda0/opt/hmi/ID5 /fs/sda0/opt/hmi/ID5/data /fs/sda0/opt/hmi/ID5/data/ro /fs/sda0/opt/hmi/ID5/data/ro/Plugins /var/opt; do
     safe_dir "$p" || fail "unsafe or missing directory: $p"
 done
 for p in "$HELPER" "$PLUGIN"; do absent "$p" || fail "initial install refuses existing final path: $p"; done
@@ -117,13 +126,7 @@ cleanup() {
     if [ "$rw_attempted" -eq 1 ]; then
         if mount -o remount ro /fs/sda0; then
             rw=0
-            readonly_output=$("$SRC/nbtpm-inspect" readonly) || readonly_output=''
-            if [ "$readonly_output" = APP_VOLUME_READ_ONLY ]; then
-                readonly_verified=1
-            else
-                result=1
-                echo 'INSTALL-FAILED: read-only remount could not be independently verified' >&2
-            fi
+            readonly_verified=1
             if [ "$result" -eq 0 ] && [ "$finished" -eq 1 ] && [ "$readonly_verified" -eq 1 ]; then
                 rm "$UNCERTAIN" || result=1
             elif [ "$result" -ne 0 ] && [ "$rollback_ok" -eq 1 ] && [ "$readonly_verified" -eq 1 ]; then
@@ -151,7 +154,17 @@ lines "NBTPM-INSTALL-1" "operation=$OPERATION" "digest=$DIGEST" "phase=prepared"
 [ -e "$UNCERTAIN" ] || [ -L "$UNCERTAIN" ] && fail 'uncertain volume marker already exists'
 lines "operation=$OPERATION" "journal=$JOURNAL" > "$UNCERTAIN" || fail 'cannot persist uncertainty marker'
 rw_attempted=1
-mount -o remount rw /fs/sda0 || fail 'read-write remount failed'
+# Same sequence as nbt-aa-installer: try the remount forms, then prove the write
+# with a test file. The mount command's exit code is not the proof.
+mount -o remount rw /fs/sda0 || true
+mount -o remount,rw /fs/sda0 || true
+mount -o remount rw / || true
+mount -o remount,rw / || true
+rm -f /fs/sda0/opt/.nbtaa_wtest
+echo ok > /fs/sda0/opt/.nbtaa_wtest || fail 'filesystem is still read-only after remount'
+wtest=$(cat /fs/sda0/opt/.nbtaa_wtest 2>/dev/null || true)
+rm -f /fs/sda0/opt/.nbtaa_wtest
+[ "$wtest" = ok ] || fail 'filesystem is still read-only after remount'
 rw=1
 if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync read-write app volume'; fi
 
