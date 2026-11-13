@@ -96,22 +96,19 @@ public class UnlockProtocolTest {
             check(result.size() == 1 && Arrays.equals(result.get(0), frame), "allowed frame rejected");
         }
 
-        expectRejected(hsfz(0x11, 0x63, 0x22, 0xf1, 0x90), "ident control");
-        expectRejected(hsfz(2, 0x63, 0x22, 0xf1, 0x90), "unknown control");
-        expectRejected(hsfz(1, 0xff, 0x22, 0xf1, 0x90), "broadcast target");
-        expectRejected(hsfz(1, 0x63, 0x10, 0x02), "programming session");
-        expectRejected(hsfz(1, 0x63, 0x11, 0x01), "ECU reset");
-        expectRejected(hsfz(1, 0x63, 0x2e, 0xf1, 0x90, 0x00), "write DID");
-        expectRejected(hsfz(1, 0x63, 0x34, 0x00, 0x00), "download");
+        for (byte[] frame : new byte[][]{
+                hsfz(0x11, 0x63, 0x22, 0xf1, 0x90), hsfz(1, 0x63, 0x10, 0x02),
+                hsfz(1, 0x63, 0x11, 0x01), hsfz(1, 0x63, 0x2e, 0xf1, 0x90, 0x00),
+                hsfz(1, 0x63, 0x31, 0x02, 0x10, 0x0e)
+        }) {
+            List<byte[]> result = new HsfzGuard().accept(frame);
+            check(result.size() == 1 && Arrays.equals(result.get(0), frame), "reference-forwarded frame rejected");
+        }
         expectRejected(hsfz(1, 0x63, 0x31, 0x01, 0xfd, 0xee, 0x38), "known destructive routine");
-        expectRejected(hsfz(1, 0x63, 0x31, 0x02, 0x10, 0x0e), "routine start mode");
-        expectRejected(hsfz(1, 0x63, 0x99), "unknown service");
-        expectRejected(hsfz(1, 0x63, 0x22, 0xf1), "short read DID");
-        expectRejected(hsfz(1, 0x63, 0x22, 0xf1, 0x90, 0x01), "partial second read DID");
 
         HsfzGuard poisoned = new HsfzGuard();
         try {
-            poisoned.accept(concat(hsfz(1, 0x63, 0x22, 0xf1, 0x90), hsfz(1, 0x63, 0x11, 0x01)));
+            poisoned.accept(concat(hsfz(1, 0x63, 0x22, 0xf1, 0x90), hsfz(1, 0x63, 0x31, 0x01, 0xfd, 0xee, 0x38)));
             throw new AssertionError("valid prefix plus denied frame accepted");
         } catch (IOException expected) { }
         try {

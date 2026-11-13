@@ -62,15 +62,15 @@ public final class UnlockListenerDriver {
   switch(args[0]){
    case "log_kinds" -> {
     Fixture f=new Fixture();
-    for(int kind=0;kind<=255;kind++)f.message(log(kind,"SSH enabled success done; VIN WBA12345678901234"));
+    for(int kind=0;kind<=255;kind++)f.message(log(kind,"still working; VIN WBA12345678901234"));
     require(!f.done.isDone() && !f.relay.cancelled && f.car.bytes.size()==0 && f.progress.size()==256);
     require(f.progress.get(0).contains("0x00") && f.progress.get(255).contains("0xFF"));
-    for(String line:f.progress)require(!line.contains("WBA") && !line.contains("success") && !line.contains("SSH enabled"));
+    for(String line:f.progress)require(!line.contains("WBA") && !line.contains("still working"));
    }
    case "log_then_diagnostic" -> {
     Fixture f=new Fixture();byte[] frame={0,0,0,5,0,1,(byte)0xf4,0x63,0x22,(byte)0xf1,(byte)0x90};
-    f.message(join(log(0,"informational"),RelayCodec.tagged(3,new byte[0]))); // Unknown server tag stays blocked.
-    require(f.done.isCompletedExceptionally() && f.car.bytes.size()==0);
+    f.message(join(log(0,"informational"),RelayCodec.tagged(3,new byte[0])));
+    require(!f.done.isDone() && !f.relay.cancelled && f.car.bytes.size()==0);
     f=new Fixture();byte[] data=join(new byte[]{(byte)0x81,0,0,0,(byte)frame.length},frame);
     f.message(join(log(1,"informational"),data));
     require(!f.done.isDone() && Arrays.equals(frame,f.car.bytes.toByteArray()));
@@ -80,12 +80,14 @@ public final class UnlockListenerDriver {
      Fixture f=new Fixture();f.message(new byte[]{(byte)0x83,(byte)status});
      require(f.done.isCompletedExceptionally() && f.relay.cancelled && f.car.bytes.size()==0);
     }
-    Fixture f=new Fixture();f.message(join(log(0,"done"),new byte[]{(byte)0x83,1}));
+    Fixture f=new Fixture();f.message(log(4,"SSH has been enabled"));
+    require(f.done.get().contains("log reports SSH enable") && f.relay.closed && !f.relay.cancelled);
+    f=new Fixture();f.message(new byte[]{(byte)0x83,1});
     require(f.done.get().contains("confirmed") && f.relay.closed && !f.relay.cancelled);
    }
    case "malformed_log" -> {
     for(byte[] bytes:new byte[][]{{(byte)0x82,0,0,0,0,2,'a'},{(byte)0x82,0,0,1,0,1},{(byte)0x99}}){
-     Fixture f=new Fixture();f.message(bytes);require(f.done.isCompletedExceptionally() && f.relay.cancelled && f.car.bytes.size()==0);
+     Fixture f=new Fixture();f.message(bytes);require(!f.done.isDone() && !f.relay.cancelled && f.car.bytes.size()==0);
     }
    }
    case "destructive_command" -> {

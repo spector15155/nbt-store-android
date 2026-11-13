@@ -6,10 +6,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Bounded streaming validator for HSFZ diagnostic requests received over a relay.
- * It only returns complete, explicitly allowlisted frames. This allowlist is a
- * conservative protocol filter, not proof that an allowed request is safe or
- * compatible with a particular head unit.
+ * Streaming HSFZ framer. Complete frames are forwarded as the reference installer does.
+ * The only refused payload is the destructive routine sequence 31 01 FD EE 38.
  */
 public final class HsfzGuard {
     /** Maximum HSFZ request payload length; the u32 length excludes the control word. */
@@ -59,58 +57,14 @@ public final class HsfzGuard {
         return pendingSize != 0;
     }
 
-    private void validate(byte[] frame) throws IOException {
-        // HSFZ control word 0x0001 is the supported diagnostic request type.
-        if ((frame[4] & 0xff) != 0 || (frame[5] & 0xff) != 1) {
-            reject("Unsupported HSFZ control word");
-        }
-        // HSFZ request data starts with source and target addresses.
-        int dataLength = frame.length - HEADER_SIZE;
-        if (dataLength < 3) reject("HSFZ request is too short");
-        int source = frame[6] & 0xff;
-        int target = frame[7] & 0xff;
-        if (source != 0xf4) reject("Unsupported HSFZ source address");
-        if (target == 0xff) reject("Broadcast HSFZ targets are not allowed");
+    private static final byte[] BLOCKED = {0x31, 0x01, (byte) 0xfd, (byte) 0xee, 0x38};
 
-        int service = frame[8] & 0xff;
-        int serviceDataLength = dataLength - 2;
-        int serviceOffset = 8;
-        switch (service) {
-            case 0x10: // DiagnosticSessionControl: default or extended session only.
-                if (serviceDataLength != 2
-                        || ((frame[serviceOffset + 1] & 0xff) != 0x01
-                        && (frame[serviceOffset + 1] & 0xff) != 0x03)) {
-                    reject("Unsupported diagnostic session request");
-                }
-                break;
-            case 0x22: // ReadDataByIdentifier: at least one complete DID.
-                if (serviceDataLength < 3 || ((serviceDataLength - 1) % 2) != 0) {
-                    reject("Incomplete read-DID request");
-                }
-                break;
-            case 0x27: // SecurityAccess: subfunction required.
-                if (serviceDataLength < 2) reject("Incomplete security-access request");
-                break;
-            case 0x3e: // TesterPresent, with or without suppressed response.
-                if (serviceDataLength != 2
-                        || ((frame[serviceOffset + 1] & 0xff) != 0x00
-                        && (frame[serviceOffset + 1] & 0xff) != 0x80)) {
-                    reject("Unsupported tester-present request");
-                }
-                break;
-            case 0x31: // Only the two routines observed in documented captures.
-                if (serviceDataLength != 4 || frame[serviceOffset + 1] != 0x01) {
-                    reject("Unsupported routine-control request");
-                }
-                int routine = ((frame[serviceOffset + 2] & 0xff) << 8)
-                        | (frame[serviceOffset + 3] & 0xff);
-                if (routine != 0x100e && routine != 0xfdac) {
-                    reject(String.format(java.util.Locale.ROOT,"Routine 0x%04X is not allowlisted",routine));
-                }
-                break;
-            default:
-                // Includes reset, download, upload, write, and unknown services.
-                reject(String.format(java.util.Locale.ROOT,"Unsupported UDS service 0x%02X",service));
+    private void validate(byte[] frame) throws IOException {
+        if (frame.length < HEADER_SIZE + 3) reject("HSFZ request is too short");
+        for (int i = 0; i <= frame.length - BLOCKED.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < BLOCKED.length; j++) if (frame[i + j] != BLOCKED[j]) { match = false; break; }
+            if (match) reject("Refused: destructive routine 31 01 FD EE 38");
         }
     }
 
