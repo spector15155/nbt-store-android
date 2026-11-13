@@ -71,6 +71,8 @@ public final class WifiAccessDriver {
                 denied(()->ssh.execute("/bin/sh -s",bytes("mkdir /dev/shmem/x\n"),1000));
                 denied(()->ssh.uploadRam(null,null,null,1));
                 require(session.channels==0);
+                denied(()->ssh.execute(QnxReadCommands.command(false,QnxReadCommands.Kind.FILE,0),null,1000));
+                require(session.channels==0);
                 try{ssh.execute(Commands.STATUS,null,1000);}catch(com.jcraft.jsch.JSchException expected){require(expected.getMessage().equals("fixture_channel_reached"));}
                 require(session.channels==1);
                 Field mode=SshClient.class.getDeclaredField("readOnlyConnection");mode.setAccessible(true);mode.setBoolean(ssh,false);
@@ -125,7 +127,7 @@ class WifiAccessTests(unittest.TestCase):
         cls.classpath = os.pathsep.join((str(directory), str(jars[0])))
         subprocess.run(["javac", "-encoding", "UTF-8", "-cp", str(jars[0]), "-d", str(directory),
                         *map(str, files), *map(str, (JAVA / (name + ".java") for name in
-                         ("WifiHostPolicy", "ReadOnlySshPolicy", "BootstrapPreflight", "Commands", "SshClient")))],
+                         ("WifiHostPolicy", "QnxReadCommands", "ReadOnlySshPolicy", "BootstrapPreflight", "Commands", "SshHostTrust", "SshTrustRepository", "SshClient")))],
                        capture_output=True, text=True, check=True)
 
     def invoke(self, scenario):

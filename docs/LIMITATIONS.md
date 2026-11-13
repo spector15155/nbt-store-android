@@ -2,15 +2,18 @@
 
 | ID | Status | Requirement |
 | --- | --- | --- |
-| AW001 | Experimental | Confirmed relay SSH activation implemented. Offline protocol checks only; provider compatibility and HU behavior remain untested. |
-| AW002 | Partial | Bounded Ethernet vehicle identification and SSH candidate discovery implemented, with manual fallback. Replies are unauthenticated; SSH banners do not identify a trusted HU. Ethernet tethering and real-car discovery qualification remain pending. |
+| AW001 | Experimental | Vehicle confirmation precedes relay activation; automatic SSH discovery follows provider success. Explicit existing-SSH search skips activation. No automatic relay retry. A supplied 0.12.0 log reached the provider but aborted on log kind handling, corrected in 0.12.1. Full activation and firmware behavior remain unqualified. |
+| AW002 | Partial | ENET identifies vehicles through UDP 6811 and checks diagnostic TCP 6801 without requiring SSH or manual IP. Limited/link broadcasts and on-link gateway queries are supported; control 0x0011/0x0012 replies require complete identity fields. No full /16 scan. Replies are unauthenticated; SSH banners do not identify a trusted HU. Ethernet tethering and real-car qualification remain pending. |
 | AW003 | Partial | Bundled snapshot and optional local manager ZIP use the fixed bootstrap schema and integrity checks. Publisher signatures, resource semantics and firmware ABI qualification remain pending. General third-party plugin installation is unavailable. |
 | AW004 | Experimental | Initial manager installation writes final helper/plugin directories with a journal, verified copies, initial-only refusal, failure quarantine and RO verification. No HMI restart, boot hook or native firmware-gate bypass. Real HU installation and independent recovery remain unqualified. |
-| AW005 | Implemented | SSH host fingerprint required; credentials are not persisted; output capped at 64 KiB; command timeout 15 seconds. |
-| AW006 | Partial | Read-only HU report collection and JSON export implemented. No VIN, MAC, SSH endpoint, credentials, profile/log contents or firmware binaries are exported. Log export and debugger attachment remain pending. |
+| AW005 | Implemented | SSH host-key checks enforced. New keys require first-use confirmation; remembered endpoint key changes are refused. Only public fingerprints are persisted. Custom credentials are not persisted; standard NBT credentials are bundled. Output capped at 64 KiB; command timeout 15 seconds. |
+| AW006 | Partial | Read-only HU report JSON and redacted session-log export implemented. Report JSON excludes VIN, MAC, SSH endpoint, credentials, profile/log contents and firmware binaries. Session logs may include addresses and remote text, with recognized sensitive values redacted. Private phone persistence is bounded and best effort. Debugger attachment remains pending. |
 | AW007 | Unsupported | vLinker BM Bluetooth diagnostic adapters do not have a documented transparent IP/SSH transport. Require a proven transport implementation before enabling this option. |
 | AW008 | Pending | APK build and Android Lint are configured with SDK 35/JDK 17. Phone tests remain: lifecycle, Ethernet loss, authentication failure, host-key changes, and output limits. |
 | AW009 | Experimental | Existing CarPlay Wi-Fi supports read-only SSH diagnostics. Discovery probes at most four on-link gateway/CarPlay candidates; manual targets must be private and on-link. SSH commands are allowlisted and uploads/install are refused. Android 16 network visibility, SSH reachability and connection-loss behavior need physical validation. No wireless activation, catalog or package installation yet. |
+| AW010 | Experimental | Automatic SSH uses one standard credential set from the inspected APK, with custom overrides in Advanced settings. First-use key confirmation removes manual fingerprint entry; it does not independently identify a vehicle. Changed passwords, nonstandard servers and Android UI/reconnect behavior need physical validation. No password guessing or reset. |
+| AW011 | Experimental | Report collection falls back to fixed SSH shell reads if SFTP cannot start. A supplied HU log confirmed routing but exposed missing printf; 0.12.1 uses echo for text frames. Numeric ls metadata is compared before/after, with limited timestamp precision. Hashes do not prove a coherent snapshot or ABI compatibility. Full collection needs another physical check; installation still requires SFTP. |
+| AW012 | Experimental | Combined wireless report includes phone metadata, an explicit bounded TCP 22 survey and fixed HU network reads without SFTP. Three phone and two node snapshots persist privately. No IPv6 scan, traffic capture, complete multi-stack/anchor coverage or automatic network reconfiguration. Actual Android/HU output and reachability remain to be validated. |
 
 ## SSH activation
 
@@ -18,9 +21,9 @@ The relay implementation uses the inspected APK and captured protocol notes, not
 
 The HSFZ filter accepts complete frames only: control 0x0001, source 0xF4, non-0xFF target. Allowed UDS services are default/extended session (0x10), read-DID (0x22), security access (0x27), tester-present (0x3E), and start routines 0x100E / 0xFDAC without extra arguments. Other services and routines are refused. The target is not pinned to a qualified HU address; security-access levels and read identifiers are not restricted further. These are outstanding qualification limits, not safety guarantees. Security access and routine execution can change vehicle state.
 
-Frames, queues, and received WebSocket messages have size limits. The 128 KiB WebSocket check runs after OkHttp assembles the message, so it does not prevent allocation for an oversized incoming message. Provider logs are replaced with generic progress text.
+Frames, queues, and received WebSocket messages have size limits. The 128 KiB WebSocket check runs after OkHttp assembles the message, so it does not prevent allocation for an oversized incoming message. Provider logs are replaced with kind/length progress text. Log kinds are informational unsigned bytes, not completion status; only 0x83/1 confirms success.
 
-Before sole-HU use, qualify the exact firmware, diagnostic targets, routine effects, provider sequence, cancellation, network loss, and Android lifecycle on a recoverable test setup. Offline tests and a successful APK build cannot establish hardware safety. Provider success does not prove SSH access; the optional banner check does not authenticate the server.
+Before sole-HU use, qualify the exact firmware, diagnostic targets, routine effects, provider sequence, cancellation, network loss, and Android lifecycle on a recoverable test setup. Offline tests and a successful APK build cannot establish hardware safety. Provider success does not prove SSH access; the subsequent banner check does not authenticate the server.
 
 ## Adapter support
 

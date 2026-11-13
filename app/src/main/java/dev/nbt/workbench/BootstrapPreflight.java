@@ -62,7 +62,7 @@ final class BootstrapPreflight {
             return "Initial setup precheck\nNode: hu-omap\nRoot access: verified\nNBT Evo layout: found\nManager manifest: "+(manager?"present":"absent")+
                 "\nAndroid Auto manifest: "+(androidAuto?"present":"absent")+
                 "\nPending transaction: "+pending+"\nUncertain volume: "+uncertain+"\nManager core present: "+core+"\nDevice profile present: "+profile+"\nSetup lock: "+setupLock+"\nExisting guard state: "+guardState+
-                "\n\n"+(blocked()?"Initial installation blocked: existing manager, profile, lock or recovery state requires inspection. No overwrite or automatic retry.":"Ready for a confirmed initial file installation. Native HMI startup remains restricted by its compiled firmware gate.")+
+                "\n\n"+(blocked()?"Initial installation blocked: existing manager, profile, lock or recovery state requires inspection. No overwrite or automatic retry.":"Read-only state checks passed. SFTP transfer availability and installation-parent permissions have not been checked; installation can still be blocked. Native HMI startup remains restricted by its compiled firmware gate.")+
                 "\nNo files, mounts, processes or startup settings were changed.";
         }
     }

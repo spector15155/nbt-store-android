@@ -1,0 +1,268 @@
+package dev.nbt.workbench;
+
+/** Finite read-only shell commands. No remote input is interpolated into a command. */
+final class QnxReadCommands {
+    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE }
+    static final String[] NETWORK_NAMES={"identity","interfaces","routes","sockets","interface_stats","pf_rules","pf_nat","forwarding","available_tools"};
+    private static final String[] NETWORK_READS={
+        "uname -s; uname -n; uname -r; uname -m; uname -p; echo \"SOCK=${SOCK-unset}\"",
+        "ifconfig -a", "netstat -rn", "netstat -an", "netstat -in", "pfctl -sr", "pfctl -sn",
+        "sysctl net.inet.ip.forwarding net.inet6.ip6.forwarding",
+        "for tool in ifconfig netstat pfctl sysctl sshd dropbear inetd sftp-server; do echo \"tool=$tool\"; command -v \"$tool\" || echo unavailable; done\n"+
+        "for p in /dev/socket /sock2/dev/socket /sock3/dev/socket /usr/libexec/sftp-server /usr/lib/ssh/sftp-server /usr/sbin/sshd /proc/boot/sshd; do if [ -e \"$p\" ]; then ls -ld \"$p\"; fi; done"
+    };
+    static final String[] FILES={"/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
+    static final String[][] STATES={
+        {"manager_core","/fs/sda0/opt/nbtpm"},
+        {"manager_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"},
+        {"android_auto_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad/NbtAad.manifest"},
+        {"device_profile","/var/opt/nbtpm/device.conf"},{"pending_transaction","/fs/sda0/opt/nbtpm/pending"},
+        {"volume_uncertain","/var/opt/nbtpm/volume-uncertain"},{"hmi_disabled","/var/opt/nbtpm/hmi-disabled"},
+        {"hmi_attempt","/var/opt/nbtpm/hmi-attempt"},{"hmi_arm","/var/opt/nbtpm/hmi-arm"},
+        {"boot_trial","/var/opt/nbtpm/boot-trial"},{"boot_attempt","/var/opt/nbtpm/boot-attempt"},
+        {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"}
+    };
+    private static final String ENV="PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin; export PATH; LC_ALL=C; export LC_ALL; unset LD_PRELOAD\n";
+    private static final String GUARD="""
+        check_path() {
+          result=present
+          for p do
+            if [ -L "$p" ]; then result=unsafe_symlink; return; fi
+            if [ ! -e "$p" ]; then result=absent; return; fi
+            if [ "$p" != "$last" ]; then
+              if [ ! -d "$p" ]; then result=unexpected_type; return; fi
+              if [ ! -x "$p" ]; then result=unavailable; return; fi
+            fi
+          done
+        }
+        """;
+    private QnxReadCommands(){}
+    static boolean throughOmap(String route){
+        if("/bin/sh -s".equals(route))return false;
+        if("on -f /net/hu-omap/ /bin/sh -s".equals(route))return true;
+        throw new IllegalArgumentException("Unknown QNX route");
+    }
+    static String command(boolean remote,Kind kind,int index){
+        return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(script(kind,index));
+    }
+    static int itemCount(Kind kind){return kind==Kind.NETWORK?NETWORK_READS.length:(kind==Kind.METADATA || kind==Kind.FILE)?FILES.length:1;}
+    static String entryNetworkCommand(int index){
+        if(index<0 || index>=NETWORK_READS.length)throw new IllegalArgumentException("Unknown network check");
+        return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+NETWORK_READS[index]+"\n");
+    }
+    static boolean allowed(String command,boolean fileOnly){
+        if(!fileOnly)for(int i=0;i<NETWORK_READS.length;i++)if(entryNetworkCommand(i).equals(command))return true;
+        for(boolean remote:new boolean[]{false,true})for(Kind kind:Kind.values()){
+            if(fileOnly && kind!=Kind.FILE)continue;
+            int count=itemCount(kind);
+            for(int index=0;index<count;index++)if(command(remote,kind,index).equals(command))return true;
+        }
+        return false;
+    }
+    static String script(Kind kind,int index){
+        if(index<0 || index>=itemCount(kind))throw new IllegalArgumentException("Unknown fixed diagnostic item");
+        String body;
+        switch(kind){
+            case NETWORK: body=NETWORK_READS[index]+"\n";break;
+            case RUNTIME:
+                body="echo NBTPM-RUNTIME-1\necho \"os=$(uname -s || echo unavailable)\"\necho \"release=$(uname -r || echo unavailable)\"\necho \"machine=$(uname -m || echo unavailable)\"\necho \"processor=$(uname -p || echo unavailable)\"\necho END-NBTPM-RUNTIME\n";break;
+            case STATES:
+                StringBuilder states=new StringBuilder("echo NBTPM-STATES-1\n");
+                for(String[] item:STATES)states.append(check(item[1])).append("echo \"").append(item[0]).append("=$result\"\n");
+                body=GUARD+states+"echo END-NBTPM-STATES\n";break;
+            case METADATA:
+            case FILE:
+                String path=FILES[index];
+                body=GUARD+check(path)+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(path)+" ] && [ -r "+quote(path)+" ] || exit 72\n";
+                if(kind==Kind.FILE)body+="exec cat "+quote(path)+"\n";
+                else body+="echo NBTPM-FILE-1\nls -ldn "+quote(path)+" || exit 74\necho END-NBTPM-FILE\n";
+                break;
+            case INVENTORY:
+                String plugins="/fs/sda0/opt/hmi/ID5/data/ro/Plugins";
+                body=GUARD+"uname -s; uname -r; uname -m; uname -p\n"+check(plugins)+"[ \"$result\" = present ] || { echo \"Plugin directory: $result\"; exit 0; }\n[ -d "+quote(plugins)+" ] || exit 72\nls -1 "+quote(plugins)+"\n";break;
+            case LOGS:
+            case STATUS:
+                String target=kind==Kind.LOGS?"/var/opt/nbtpm/manager.log":"/var/opt/nbtpm/status";
+                body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Manager "+(kind==Kind.LOGS?"log":"status")+": $result (may not be installed yet)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\n"+(kind==Kind.LOGS?"tail -n 100 ":"cat ")+quote(target)+"\n";break;
+            case STORE: body=storeBody();break;
+            default: throw new IllegalArgumentException("Unknown diagnostic command");
+        }
+        return ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+body;
+    }
+    /** Read-only store facts: tools, mount text, USB names, plugin names and fixed boot-file markers. */
+    private static String storeBody(){
+        StringBuilder body=new StringBuilder(8192);
+        body.append(GUARD);
+        body.append("""
+            echo NBTPM-STORE-READY-1
+            echo "node=$(uname -n || echo unavailable)"
+            for tool in mount df ls mv cp mkdir rm dd diff sync pidin openssl sha256sum stat grep OnOffDSICommander; do
+              found=$(command -v "$tool" 2>/dev/null)
+              if [ -n "$found" ]; then echo "tool=$tool $found"; else echo "tool=$tool unavailable"; fi
+            done
+            df_one() {
+              target=$1
+              n=0
+              df "$target" 2>/dev/null | while IFS= read -r line; do
+                n=$((n+1))
+                [ "$n" -le 3 ] || break
+                [ "${#line}" -gt 180 ] && line=truncated
+                echo "df_line=$target $line"
+              done
+              echo "df_done=$target"
+            }
+            scan_hooks() {
+              file=$1
+              tile=no
+              casella=no
+              manager=no
+              i=0
+              while IFS= read -r line; do
+                i=$((i+1))
+                [ "$i" -gt 200 ] && break
+                [ "${#line}" -gt 400 ] && continue
+                case $line in
+                  *"nbt-aa-tile hook"*) tile=yes;;
+                esac
+                case $line in
+                  *"casella-aa hook"*) casella=yes;;
+                esac
+                case $line in
+                  *nbtpm*|*NpmManager*) manager=yes;;
+                esac
+              done < "$file"
+              echo "hook_tile=$tile"
+              echo "hook_casella=$casella"
+              echo "hook_manager=$manager"
+              echo "hook_lines=$i"
+            }
+            """);
+        for(String path:new String[]{"/opt","/fs/sda0","/var","/var/opt","/mnt"}){
+            body.append("ls_out=$(ls -ldn ").append(quote(path)).append(" 2>/dev/null) || ls_out=\n");
+            body.append("if [ -n \"$ls_out\" ]; then echo \"ls_line=").append(path).append(" $ls_out\"; else echo \"ls_missing=").append(path).append("\"; fi\n");
+        }
+        for(String path:new String[]{"/fs/sda0","/fs/sda0/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/ID5",
+                "/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/fs/sda0/opt/aa","/fs/sda0/opt/nbtpm","/fs/sda0/opt/conn",
+                "/var/opt","/var/opt/nbtpm","/var/opt/aa","/mnt","/opt/conn","/opt/conn/bin","/opt/conn/bin/start_webserver.sh"})
+            body.append(check(path)).append("echo \"path=").append(path).append("=$result\"\n");
+        for(String target:new String[]{"/fs/sda0","/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/fs/sda0/opt/aa","/var/opt"})
+            body.append("df_one ").append(quote(target)).append('\n');
+        body.append("""
+            n=0
+            mount 2>/dev/null | while IFS= read -r line; do
+              case $line in
+                */fs/sda0*|*/var/opt*|*/mnt/*)
+                  n=$((n+1))
+                  [ "$n" -le 12 ] || break
+                  [ "${#line}" -gt 180 ] && line=truncated
+                  echo "mount_line=$line"
+                  ;;
+              esac
+            done
+            echo USB-BEGIN
+            usb_found=0
+            for d in /mnt/umass*; do
+              [ -d "$d" ] && [ ! -L "$d" ] || continue
+              usb_found=$((usb_found+1))
+              [ "$usb_found" -le 8 ] || continue
+              base=${d##*/}
+              case $base in
+                *[!A-Za-z0-9._-]*) echo "usb=skipped"; continue;;
+              esac
+              echo "usb=$base"
+              if [ -L "$d/NBT_SAFE_MODE" ]; then echo "safe=$base symlink"
+              elif [ -e "$d/NBT_SAFE_MODE" ]; then echo "safe=$base present"
+              else echo "safe=$base absent"; fi
+              if [ -d "$d/nbt-packages" ] && [ ! -L "$d/nbt-packages" ]; then
+                pc=0
+                shown=0
+                for pkg in "$d"/nbt-packages/*; do
+                  [ -d "$pkg" ] && [ ! -L "$pkg" ] || continue
+                  pc=$((pc+1))
+                  name=${pkg##*/}
+                  case $name in
+                    *[!A-Za-z0-9._-]*) ;;
+                    *)
+                      if [ "$shown" -lt 32 ]; then echo "package=$base/$name"; shown=$((shown+1)); fi
+                      ;;
+                  esac
+                done
+                echo "package_count=$base $pc"
+              else
+                echo "packages=$base absent"
+              fi
+            done
+            echo "usb_count=$usb_found"
+            echo USB-END
+            """);
+        String plugins="/fs/sda0/opt/hmi/ID5/data/ro/Plugins";
+        body.append(check(plugins)).append("""
+            echo PLUGINS-BEGIN
+            if [ "$result" = present ]; then
+              pn=0
+              for item in /fs/sda0/opt/hmi/ID5/data/ro/Plugins/*; do
+                [ -e "$item" ] || continue
+                pn=$((pn+1))
+                if [ "$pn" -le 60 ]; then
+                  base=${item##*/}
+                  case $base in
+                    *[!A-Za-z0-9._+-]*) echo "plugin=skipped";;
+                    *) echo "plugin=$base";;
+                  esac
+                fi
+              done
+              echo "plugin_count=$pn"
+            else
+              echo "plugins=$result"
+            fi
+            echo PLUGINS-END
+            on=0
+            for item in /fs/sda0/opt/*; do
+              [ -e "$item" ] || continue
+              on=$((on+1))
+              if [ "$on" -le 40 ]; then
+                base=${item##*/}
+                case $base in
+                  *[!A-Za-z0-9._+-]*) echo "opt=skipped";;
+                  *) echo "opt=$base";;
+                esac
+              fi
+            done
+            echo "opt_count=$on"
+            """);
+        for(String file:new String[]{"/opt/conn/bin/start_webserver.sh","/fs/sda0/opt/conn/bin/start_webserver.sh"}){
+            body.append(check(file));
+            body.append("echo \"hook_path=").append(file).append("\"\n");
+            body.append("echo \"hook_status=$result\"\n");
+            body.append("[ \"$result\" = present ] && [ -f ").append(quote(file)).append(" ] && [ ! -L ").append(quote(file))
+                .append(" ] && scan_hooks ").append(quote(file)).append(" || echo \"hook_scan=skipped\"\n");
+        }
+        for(String file:new String[]{"/bin/OnOffDSICommander","/usr/bin/OnOffDSICommander","/usr/sbin/OnOffDSICommander","/fs/sda0/opt/hmi/ID5/bin/OnOffDSICommander"})
+            body.append("if [ -x ").append(quote(file)).append(" ] && [ ! -L ").append(quote(file)).append(" ]; then echo \"restart=").append(file).append("\"; fi\n");
+        body.append("""
+            if command -v pidin >/dev/null 2>&1; then
+              pn=0
+              pidin ar 2>/dev/null | while IFS= read -r line; do
+                case $line in
+                  *HmiMain*|*nbt-aad*|*NpmManager*|*start_webserver*)
+                    pn=$((pn+1))
+                    [ "$pn" -le 20 ] || break
+                    [ "${#line}" -gt 180 ] && line=truncated
+                    echo "proc=$line"
+                    ;;
+                esac
+              done
+            else
+              echo "proc=unavailable"
+            fi
+            echo END-NBTPM-STORE-READY
+            """);
+        return body.toString();
+    }
+    private static String check(String path){
+        StringBuilder call=new StringBuilder("last=").append(quote(path)).append("; check_path");
+        String current="";for(String part:path.substring(1).split("/")){current+="/"+part;call.append(' ').append(quote(current));}
+        return call.append('\n').toString();
+    }
+    private static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}
+}

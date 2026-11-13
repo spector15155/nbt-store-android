@@ -76,6 +76,7 @@ public final class UnlockSession implements AutoCloseable {
             car = carSocket;
             if (cancelled || done.isDone()) throw new IOException("Relay operation cancelled; remote completion unknown");
             carSocket.connect(new InetSocketAddress(gateway, 6801), Math.min(8000, remainingMillis(deadline)));
+            carSocket.setTcpNoDelay(true);
             carSocket.setSoTimeout(remainingMillis(deadline));
             if (cancelled || done.isDone()) throw new IOException("Relay operation cancelled; remote completion unknown");
             report(reporter, "Connected to diagnostic gateway");
@@ -85,6 +86,9 @@ public final class UnlockSession implements AutoCloseable {
                     .dns(host -> Arrays.asList(internet.getAllByName(host)))
                     .proxy(Proxy.NO_PROXY)
                     .retryOnConnectionFailure(false)
+                    // The provider does not answer WebSocket pongs. A 20s client ping aborted
+                    // live sessions on this HU after the first log frame. The 120s deadlines remain.
+                    .pingInterval(0,TimeUnit.SECONDS)
                     .followRedirects(false)
                     .followSslRedirects(false)
                     .callTimeout(remainingMillis(deadline), TimeUnit.MILLISECONDS)
@@ -204,10 +208,13 @@ public final class UnlockSession implements AutoCloseable {
                             if (!approved.isEmpty()) out.flush();
                         }
                     } else if (event.tag() == 0x82) {
-                        if (event.kind() != 2 && event.kind() != 3) throw new IOException("Unknown provider log kind");
-                        report(reporter, event.kind() == 2 ? "Provider step" : "Provider update");
+                        // This byte is informational severity, not a diagnostic opcode or result.
+                        // The reference accepts all byte values. Never forward or interpret log text.
+                        report(reporter, String.format(java.util.Locale.ROOT,
+                                "Provider update (log kind 0x%02X, %d bytes; text omitted)",event.kind(),event.payload().length));
                     } else if (event.tag() == 0x83) {
-                        if (event.kind() != 1) throw new IOException("Provider reported an unsuccessful SSH enable");
+                        if (event.kind() != 1) throw new IOException(String.format(java.util.Locale.ROOT,
+                                "Provider reported an unsuccessful SSH enable (status 0x%02X)",event.kind()));
                         if (in.available() != 0) throw new IOException("Unexpected data after provider completion");
                         if (guard.hasPending()) throw new IOException("Provider finished with an incomplete diagnostic frame");
                         succeeded = true;

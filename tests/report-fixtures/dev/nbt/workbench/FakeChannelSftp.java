@@ -76,7 +76,7 @@ final class FakeChannelSftp extends ChannelSftp {
         return -1;
     }
 
-    private static byte[] payload(int index) {
+    static byte[] payload(int index) {
         byte[] bytes = new byte[64];
         bytes[0] = 0x7f; bytes[1] = 'E'; bytes[2] = 'L'; bytes[3] = 'F';
         bytes[4] = 1; bytes[5] = 1; bytes[18] = 40;

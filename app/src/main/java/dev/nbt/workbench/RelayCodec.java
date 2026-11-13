@@ -26,7 +26,7 @@ public final class RelayCodec {
     public static Event read(InputStream input) throws IOException {
         DataInputStream in=new DataInputStream(input); int tag=in.readUnsignedByte();
         if (tag==0x83) return new Event(tag,in.readUnsignedByte(),new byte[0]);
-        if (tag!=0x81 && tag!=0x82) throw new IOException("Unknown server tag");
+        if (tag!=0x81 && tag!=0x82) throw new IOException(String.format(java.util.Locale.ROOT,"Unknown server tag 0x%02X",tag));
         int kind=tag==0x82 ? in.readUnsignedByte() : 0;
         int size=in.readInt(); if(size<0 || size>MAX_FRAME) throw new IOException("Relay frame too large");
         byte[] payload=new byte[size]; in.readFully(payload); return new Event(tag,kind,payload);

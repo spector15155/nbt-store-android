@@ -40,6 +40,8 @@ class HuCollectorTest(unittest.TestCase):
             JAVA / "HuReportCollector.java",
             JAVA / "HuDiagnosticReport.java",
             JAVA / "BootstrapPreflight.java",
+            JAVA / "QnxReadCommands.java",
+            JAVA / "ShellReportReader.java",
             *FIXTURES.rglob("*.java"),
         ]
         subprocess.run(
@@ -89,8 +91,9 @@ class HuCollectorTest(unittest.TestCase):
         self.assertEqual([f["sha256"] for f in report["firmware"]], hashes)
         self.assertTrue(all(f["status"] == "ok" for f in report["firmware"]))
         self.assertEqual(report["fingerprint"], fingerprint)
-        self.assertEqual(result["meta"]["commands"].split("\x1f"), ["uname -s; uname -n", "/bin/sh -s"])
-        self.assertEqual(result["meta"]["inputs"].split("\x1e"), ["", "uname -s\nuname -r\nuname -m\n"])
+        self.assertEqual(result["meta"]["commands"].split("\x1f")[0], "uname -s; uname -n")
+        self.assertTrue(result["meta"]["commands"].split("\x1f")[1].startswith("/bin/sh -c "))
+        self.assertEqual(result["meta"]["inputs"].split("\x1e"), ["", ""])
         self.assertEqual(result["meta"]["gets"].split("\x1f"), expected_paths)
         self.assertEqual(result["meta"]["disconnected"], "true")
         self.assertNotIn("SYNTHETIC-FIRMWARE-CONTENT", json.dumps(report))
@@ -124,27 +127,70 @@ class HuCollectorTest(unittest.TestCase):
         serialized = json.dumps(report)
         self.assertIsNone(report["fingerprint"])
         self.assertFalse(report["collection_complete"])
-        self.assertIn("sftp_collection_unavailable_or_timed_out", report["issues"])
+        self.assertEqual(report["states"]["sftp_status"],"open_failed")
+        self.assertEqual(report["states"]["collection_transport"],"ssh_exec_fallback")
+        self.assertIn("ssh_exec_marker_states_unavailable",report["issues"])
+        self.assertNotIn("PRIVATE-SHELL-ERROR-MARKER",serialized)
         self.assertNotIn("PRIVATE-SFTP-ERROR-MARKER", serialized)
 
     def test_unrecognized_runtime_output_is_not_copied_into_report(self):
         report = self.invoke("runtimeSecret")["report"]
         serialized = json.dumps(report)
         self.assertEqual(report["release"], "unavailable")
-        self.assertIn("runtime_identification_unavailable_or_unrecognized", report["issues"])
+        self.assertIn("runtime_release_unrecognized", report["issues"])
+        self.assertEqual(report["machine"],"armv7")
         self.assertNotIn("VIN-9f8180", serialized)
         self.assertNotIn("PRIVATE-MARKER", serialized)
 
     def test_jacinto_routes_shell_and_sftp_through_omap(self):
         result = self.invoke("normal", "hu-jacinto")
-        self.assertEqual(result["meta"]["commands"].split("\x1f"), [
-            "uname -s; uname -n", "on -f /net/hu-omap/ /bin/sh -s"
-        ])
+        commands=result["meta"]["commands"].split("\x1f")
+        self.assertEqual(commands[0],"uname -s; uname -n")
+        self.assertTrue(commands[1].startswith("on -f /net/hu-omap /bin/sh -c "))
         report = result["report"]
         self.assertEqual(len(report["firmware"]), 3)
         self.assertIsNotNone(report["fingerprint"])
         self.assertTrue(all(path.startswith("/net/hu-omap/") for path in result["meta"]["lstats"].split("\x1f")))
         self.assertTrue(all(path.startswith("/net/hu-omap/") for path in result["meta"]["gets"].split("\x1f")))
+
+    def test_shell_fallback_hashes_without_sftp_or_upload(self):
+        result=self.invoke("shellSuccess")
+        report=result["report"]
+        hashes=[hashlib.sha256(expected_payload(i)).hexdigest() for i in range(3)]
+        self.assertEqual(report["fingerprint"],hashlib.sha256(("\n".join(hashes)+"\n").encode()).hexdigest())
+        self.assertTrue(report["collection_complete"])
+        self.assertEqual(report["states"]["collection_transport"],"ssh_exec_fallback")
+        self.assertEqual(result["meta"]["streamed"].split("\x1f"),[f["path"] for f in report["firmware"]])
+        self.assertEqual(report["states"]["file_metadata_precision"],"ls_numeric_before_after_time_precision_limited")
+
+    def test_shell_fallback_routes_each_command_to_omap(self):
+        result=self.invoke("shellSuccess","hu-jacinto")
+        self.assertIsNotNone(result["report"]["fingerprint"])
+        self.assertTrue(all(c.startswith("on -f /net/hu-omap /bin/sh -c ") for c in result["meta"]["commands"].split("\x1f")[1:]))
+
+    def test_shell_refuses_changed_metadata_symlink_oversize_and_wrong_elf(self):
+        for scenario in ("shellChanged","shellSymlink","shellOversize","shellBadElf"):
+            with self.subTest(scenario=scenario):
+                result=self.invoke(scenario)
+                self.assertIsNone(result["report"]["fingerprint"])
+                self.assertFalse(result["report"]["collection_complete"])
+                if scenario=="shellSymlink":self.assertNotIn("libAppFramework.A.so",result["meta"]["streamed"])
+
+    def test_shell_generation_change_discards_report(self):
+        result=self.invoke("shellCancel")
+        self.assertNotIn("report",result)
+        self.assertEqual(result["error"][0],"InterruptedIOException")
+
+    def test_qnx_hardware_name_uses_processor_architecture(self):
+        report=self.invoke("runtimeHardware")["report"]
+        self.assertEqual(report["release"],"7.1.0")
+        self.assertEqual(report["machine"],"arm")
+        self.assertTrue(report["collection_complete"])
+
+    def test_stderr_does_not_corrupt_structured_runtime_output(self):
+        report=self.invoke("runtimeStderr")["report"]
+        self.assertEqual(report["release"],"7.1.0")
+        self.assertNotIn("PRIVATE-WARNING-MARKER",json.dumps(report))
 
 
 if __name__ == "__main__":

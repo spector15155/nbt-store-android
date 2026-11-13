@@ -105,12 +105,12 @@ public final class HsfzGuard {
                 int routine = ((frame[serviceOffset + 2] & 0xff) << 8)
                         | (frame[serviceOffset + 3] & 0xff);
                 if (routine != 0x100e && routine != 0xfdac) {
-                    reject("Routine is not allowlisted");
+                    reject(String.format(java.util.Locale.ROOT,"Routine 0x%04X is not allowlisted",routine));
                 }
                 break;
             default:
                 // Includes reset, download, upload, write, and unknown services.
-                reject("Unsupported UDS service");
+                reject(String.format(java.util.Locale.ROOT,"Unsupported UDS service 0x%02X",service));
         }
     }
 

@@ -22,14 +22,19 @@ final class WorkbenchUi {
     private final List<ScrollView> screens=new ArrayList<>();
     private final List<Button> actions=new ArrayList<>(),diagnostics=new ArrayList<>(),steps=new ArrayList<>();
     final EditText host,port,user,password,pin,gateway;
-    final CheckBox legacy;
+    final CheckBox legacy,customCredentials,manualGateway;
     final RadioGroup transport;
     private final RadioButton enetChoice,wifiChoice;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,reconcileManager,collectReport,exportReport,wifiSettings;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
-    private final TextView connection,operation,stepLabel,installState,reportStatus;
-    private boolean reportReady;
+    private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
+    private boolean reportReady,storeReady;
+    private java.util.function.Consumer<String> audit=label->{};
+    final Button saveSessionLog;
+    final Button collectWireless,collectHuNetwork,saveWireless;
+    private final TextView wirelessStatus;
+    private boolean wirelessReady;
     private final ProgressBar progress;
     private final Button back,next;
     private boolean connectedNow,kitReady,vehicleReady,busyNow;
@@ -63,30 +68,39 @@ final class WorkbenchUi {
         transport.check(enetChoice.getId());card.addView(transport);
         routeHelp=text("Connect USB-C Ethernet → ENET → vehicle OBD port. Internet is needed only for relay SSH activation.",13,MUTED);card.addView(routeHelp);
         wifiSettings=button(card,"Open Android Wi-Fi settings",false);
-        card=card(page,"Check access","Park the vehicle and keep power stable. ENET searches vehicle identity and SSH hosts. Wi-Fi checks only the local CarPlay address and gateway candidates on port 22.");
-        detect=button(card,"Search for the car",true);actions.add(detect);
+        card=card(page,"Check access","ENET finds the diagnostic gateway even when SSH is closed. After activation the app locates SSH and connects. Wi-Fi uses already enabled SSH only.");
+        detect=button(card,"Search for the car",false);actions.add(detect);
         detected=text("No vehicle selected yet.",14,MUTED);detected.setPadding(0,dp(12),0,dp(6));card.addView(detected);
         hint(card,"Searching does not enable SSH or install anything. If several vehicles or SSH servers respond, you choose the target.");
-        Button manual=button(card,"Enter connection details manually",false);manual.setOnClickListener(v->select(1));
+        Button quickConnect=button(card,"Connect automatically",true);actions.add(quickConnect);quickConnect.setOnClickListener(v->requestConnection());
         card=card(page,"What you need","Initial installation and SSH activation use ENET. Wireless diagnostics require an existing SSH server reachable from the CarPlay Wi-Fi. Wireless Android Auto alone does not prove SSH access.");
         hint(card,"This APK includes a store kit. You can also select a local manager ZIP on the Version step.");
 
         page=page("SSH access","Use existing SSH access, or enable it after confirming the vehicle.");
-        card=card(page,"Connect securely","Detected addresses are filled in automatically. Verify the SSH host key using a trusted connection before signing in.");
-        host=field(card,"Head unit IPv4 address","Detected or entered manually",false);host.setInputType(InputType.TYPE_CLASS_PHONE);
-        user=field(card,"Username","root",false);user.setText("root");
-        password=field(card,"Password","Not saved",true);
-        pin=field(card,"Verified SSH fingerprint","SHA256:…",false);
+        card=card(page,"Connect to your HU","The app finds SSH and uses standard NBT Evo credentials automatically. Confirm a new HU key once; saved keys are checked on later connections.");
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);
         Button advancedButton=button(card,"Advanced connection settings +",false);advancedButton.setOnClickListener(v->{boolean open=advanced.getVisibility()!=View.VISIBLE;advanced.setVisibility(open?View.VISIBLE:View.GONE);advancedButton.setText(open?"Advanced connection settings −":"Advanced connection settings +");});card.addView(advanced);
+        host=field(advanced,"Head unit IPv4 address","Automatic if empty",false);host.setInputType(InputType.TYPE_CLASS_PHONE);
         port=field(advanced,"SSH port","22",false);port.setText("22");port.setInputType(InputType.TYPE_CLASS_NUMBER);
-        legacy=new CheckBox(a);legacy.setText("Legacy RSA / SHA-1 compatibility");legacy.setTextColor(INK);legacy.setTextSize(14);advanced.addView(legacy);
-        connect=button(card,"Connect to head unit",true);actions.add(connect);
+        customCredentials=new CheckBox(a);customCredentials.setText("Use custom SSH credentials");customCredentials.setTextColor(INK);customCredentials.setMinHeight(dp(48));advanced.addView(customCredentials);
+        user=field(advanced,"Username","root",false);user.setText("root");user.setEnabled(false);
+        password=field(advanced,"Custom password","Not saved",true);password.setEnabled(false);
+        customCredentials.setOnCheckedChangeListener((button,checked)->{user.setEnabled(checked);password.setEnabled(checked);audit.accept("Custom SSH credentials "+(checked?"enabled":"disabled"));if(!checked)password.setText("");});
+        pin=field(advanced,"Optional verified SSH fingerprint","Automatic remembered-key check",false);
+        legacy=new CheckBox(a);legacy.setText("NBT Evo SSH compatibility (RSA / SHA-1)");legacy.setTextColor(INK);legacy.setTextSize(14);legacy.setChecked(true);legacy.setOnCheckedChangeListener((button,checked)->audit.accept("SSH compatibility "+(checked?"enabled":"disabled")));advanced.addView(legacy);
+        forgetHost=button(advanced,"Forget saved key for this address",false);
+        connect=button(card,"Connect automatically",true);actions.add(connect);
+        findExistingSsh=button(card,"Find already enabled SSH",false);actions.add(findExistingSsh);
         disconnect=button(card,"Disconnect",false);
         Button reportFromSsh=button(card,"Collect HU report without installing",false);actions.add(reportFromSsh);diagnostics.add(reportFromSsh);reportFromSsh.setOnClickListener(v->requestReport());
-        card=card(page,"SSH not enabled?","ENET only. Requires a separate Internet connection. Vehicle selection and data sharing are confirmed before any activation commands are sent.");
-        gateway=field(card,"Diagnostic gateway IPv4","Detected or entered manually",false);gateway.setInputType(InputType.TYPE_CLASS_PHONE);
-        enable=button(card,"Identify vehicle & enable SSH…",false);actions.add(enable);
+        Button storeFromSsh=button(card,"Collect store plan report",false);actions.add(storeFromSsh);diagnostics.add(storeFromSsh);storeFromSsh.setOnClickListener(v->requestStorePlan());
+        card=card(page,"Enable SSH automatically","ENET only. The diagnostic gateway and vehicle identity are discovered without SSH. No HU IP entry is required. Confirm the vehicle, then the app activates SSH, locates its address and connects.");
+        enable=button(card,"Find car & enable SSH",true);actions.add(enable);
+        LinearLayout activationAdvanced=column();activationAdvanced.setVisibility(View.GONE);
+        Button activationOptions=button(card,"Advanced activation settings +",false);activationOptions.setOnClickListener(v->activationAdvanced.setVisibility(activationAdvanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));card.addView(activationAdvanced);
+        manualGateway=new CheckBox(a);manualGateway.setText("Use a manual diagnostic gateway");manualGateway.setTextColor(INK);manualGateway.setMinHeight(dp(48));activationAdvanced.addView(manualGateway);
+        gateway=field(activationAdvanced,"Diagnostic gateway IPv4 (optional)","Discovered automatically",false);gateway.setInputType(InputType.TYPE_CLASS_PHONE);gateway.setEnabled(false);
+        manualGateway.setOnCheckedChangeListener((button,checked)->{gateway.setEnabled(checked&&!busyNow&&!connectedNow);audit.accept("Manual diagnostic gateway "+(checked?"enabled":"disabled"));});
         hint(card,"Relay activation is experimental. Cancellation cannot undo commands already sent.");
 
         page=page("Store version","The version shipped in this APK is selected automatically.");
@@ -107,11 +121,24 @@ final class WorkbenchUi {
         reconcileManager=button(card,"Check previous installation",false);actions.add(reconcileManager);diagnostics.add(reconcileManager);
 
         page=page("Activity","Progress, installation results and recovery references.");
+        card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");
+        saveSessionLog=button(card,"Save session log",true);
+        hint(card,"The bounded log is kept privately on the phone across restarts where possible. Saving opens Android's document picker; nothing is sent automatically. Firmware bytes and relay diagnostic traffic are not logged.");
+        card=card(page,"Wireless investigation","Collect phone Wi-Fi diagnostics without SSH, then HU network details through existing ENET SSH. Both are kept in one private report across disconnects and app restarts.");
+        wirelessStatus=text("No wireless evidence collected yet.",13,MUTED);card.addView(wirelessStatus);
+        collectWireless=button(card,"Collect Wi-Fi diagnostics",true);actions.add(collectWireless);
+        collectHuNetwork=button(card,"Collect HU network via SSH",false);actions.add(collectHuNetwork);diagnostics.add(collectHuNetwork);
+        saveWireless=button(card,"Save wireless report",false);
+        hint(card,"Wi-Fi collection checks SSH banners on up to 256 private on-link addresses for at most 25 seconds. No login, activation or service payload is sent. HU collection only reads interface, route, socket and filter information. Missing tools are reported. Addresses and public SSH fingerprints remain; recognized secrets and MACs are redacted. Nothing is sent automatically.");
         card=card(page,"HU diagnostic report","Read firmware hashes, file metadata and recovery-marker presence through existing SSH. No upload, executable deployment, installation or remount is performed.");
         reportStatus=text("No report collected in this session.",13,MUTED);card.addView(reportStatus);
         collectReport=button(card,"Collect HU report",true);actions.add(collectReport);diagnostics.add(collectReport);
         exportReport=button(card,"Save report JSON",false);
         hint(card,"The report excludes VIN, MAC, SSH address, host keys, credentials and log contents. File hashes are identifiers and do not approve native compatibility. Save opens Android's document picker; nothing is sent automatically.");
+        storeStatus=text("No store plan report collected in this session.",13,MUTED);card.addView(storeStatus);
+        collectStorePlan=button(card,"Collect store plan report",true);actions.add(collectStorePlan);diagnostics.add(collectStorePlan);
+        exportStorePlan=button(card,"Save store plan JSON",false);
+        hint(card,"Adds USB mount names, tool availability, volume text, plugin names and fixed boot-file markers to the firmware report. It does not remount, install, or execute USB files. Send the saved JSON back before any store installation.");
         card=card(page,"Latest operation","Credentials are not saved. Closing the app can interrupt an operation; already sent commands cannot be undone.");
         output=text("Preparing the bundled store. No vehicle connection has been made.",13,INK);output.setTypeface(Typeface.MONOSPACE);output.setTextIsSelectable(true);output.setPadding(0,dp(12),0,dp(12));card.addView(output);
         card=card(page,"Read-only diagnostics","Available after a verified SSH connection.");
@@ -126,6 +153,7 @@ final class WorkbenchUi {
     }
     void select(int index){
         if(index<0||index>4)return;
+        audit.accept("Open "+new String[]{"Connect","SSH","Version","Install","Activity"}[index]);
         if(index==4&&current!=4)returnStep=current;current=index;
         android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)activity.getSystemService(Activity.INPUT_METHOD_SERVICE);keyboard.hideSoftInputFromWindow(root.getWindowToken(),0);
         for(int i=0;i<screens.size();i++)screens.get(i).setVisibility(i==index?View.VISIBLE:View.GONE);
@@ -135,7 +163,11 @@ final class WorkbenchUi {
     void offerAccess(){if(current==0)select(1);}
     void offerVersion(){if(current==1)select(2);}
     private void requestReport(){collectReport.performClick();}
+    private void requestStorePlan(){collectStorePlan.performClick();}
+    private void requestConnection(){select(1);connect.performClick();}
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
+    void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
+    void wireless(boolean ready,String summary){wirelessReady=ready;wirelessStatus.setText(summary);saveWireless.setEnabled(ready&&!busyNow);}
     void vehicleReady(){vehicleReady=true;refreshSteps();}
     void managerKit(boolean ready,String summary){kitReady=ready;managerStatus.setText(summary);refreshSteps();}
     private void refreshSteps(){
@@ -143,23 +175,26 @@ final class WorkbenchUi {
         back.setText(current==4?"Back to steps":"Back");back.setEnabled(current>0);
         stepLabel.setText(current==4?"Steps ▾":(current+1)+" / 4 ▾");next.setVisibility(current>=3?View.INVISIBLE:View.VISIBLE);
         boolean ready=(current==0&&(vehicleReady||connectedNow))||(current==1&&connectedNow)||(current==2&&kitReady);
-        next.setText(ready?"Continue":"Skip step");next.setEnabled(true);
+        next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
         stageManager.setEnabled(!busyNow&&connectedNow&&kitReady&&!wifiMode());
         installState.setText(wifiMode()?"CarPlay Wi-Fi is read-only. Disconnect and select ENET in Connect for initial installation.":!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to check this HU and review installation. Native HMI startup remains restricted.");
     }
     boolean wifiMode(){return transport.getCheckedRadioButtonId()==wifiChoice.getId();}
+    void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
+    void selectTransport(boolean wifi){transport.check(wifi?wifiChoice.getId():enetChoice.getId());}
     void routeChanged(){
+        manualGateway.setChecked(false);
         vehicleReady=false;detected.setText("No target selected for this connection.");
         detect.setText(wifiMode()?"Check CarPlay Wi-Fi SSH":"Search for the car");
         routeHelp.setText(wifiMode()?"Keep the phone on the existing CarPlay Wi-Fi used by Android Auto. The app does not join or reconfigure networks. SSH must already be enabled; no relay or installation is available over Wi-Fi.":"Connect USB-C Ethernet → ENET → vehicle OBD port. Internet is needed only for relay SSH activation.");
         update(busyNow,connectedNow,false);
     }
-    void update(boolean busy,boolean connected,boolean unlocking){busyNow=busy;connectedNow=connected;connection.setText(connected?(wifiMode()?"HU connected · Wi-Fi read-only":"HU connected · ENET"):"Connect your head unit");progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);for(Button b:actions)b.setEnabled(!busy);for(Button b:diagnostics)b.setEnabled(!busy&&connected);connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy&&!connected);disconnect.setEnabled(connected||busy);cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);enable.setEnabled(!busy&&!connected&&!wifiMode());enetChoice.setEnabled(!busy&&!connected);wifiChoice.setEnabled(!busy&&!connected);wifiSettings.setEnabled(!busy&&!connected);refreshSteps();}
+    void update(boolean busy,boolean connected,boolean unlocking){busyNow=busy;connectedNow=connected;connection.setText(connected?(wifiMode()?"HU connected · Wi-Fi read-only":"HU connected · ENET"):"Connect your head unit");progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);for(Button b:actions)b.setEnabled(!busy);for(Button b:diagnostics)b.setEnabled(!busy&&connected);connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy&&!connected);disconnect.setEnabled(connected||busy);cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveWireless.setEnabled(wirelessReady&&!busy);enable.setEnabled(!busy&&!connected&&!wifiMode());findExistingSsh.setEnabled(!busy&&!connected);findExistingSsh.setVisibility(wifiMode()?View.GONE:View.VISIBLE);manualGateway.setEnabled(!busy&&!connected&&!wifiMode());gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected&&!wifiMode());enetChoice.setEnabled(!busy&&!connected);wifiChoice.setEnabled(!busy&&!connected);wifiSettings.setEnabled(!busy&&!connected);forgetHost.setEnabled(!busy&&!connected);refreshSteps();}
     void message(String message){output.setText(message);String first=message.split("\\n",2)[0];operation.setText((first.length()>75?first.substring(0,72)+"…":first)+" · Activity →");}
     private LinearLayout page(String title,String subtitle){ScrollView s=new ScrollView(activity);s.setFillViewport(true);LinearLayout c=column();c.setPadding(dp(18),dp(20),dp(18),dp(20));TextView h=text(title,28,INK);h.setTypeface(null,Typeface.BOLD);c.addView(h);hint(c,subtitle);s.addView(c);pages.addView(s,new LinearLayout.LayoutParams(-1,-1));screens.add(s);return c;}
     private LinearLayout card(LinearLayout p,String title,String subtitle){LinearLayout c=column();c.setPadding(dp(18),dp(18),dp(18),dp(18));c.setBackground(shape(SURFACE,16));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(16);p.addView(c,lp);TextView t=text(title,18,INK);t.setTypeface(null,Typeface.BOLD);c.addView(t);hint(c,subtitle);return c;}
     private EditText field(LinearLayout p,String label,String placeholder,boolean secret){TextView caption=text(label,13,INK);caption.setPadding(0,dp(16),0,dp(6));p.addView(caption);EditText e=new EditText(activity);e.setId(View.generateViewId());caption.setLabelFor(e.getId());e.setHint(placeholder);e.setHintTextColor(MUTED);e.setTextColor(INK);e.setTextSize(15);e.setSingleLine(true);e.setSaveEnabled(false);e.setPadding(dp(12),dp(10),dp(12),dp(10));e.setMinHeight(dp(50));e.setBackground(shape(FIELD,10));e.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);p.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;}
-    private Button plainButton(String label){Button b=new Button(activity);b.setText(label);b.setAllCaps(false);b.setTextColor(TEAL);b.setTextSize(14);b.setMinHeight(dp(48));b.setStateListAnimator(null);b.setElevation(0);b.setBackground(shape(FIELD,10));return b;}
+    private Button plainButton(String label){Button b=new Button(activity){@Override public boolean performClick(){audit.accept(getText().toString());return super.performClick();}};b.setText(label);b.setAllCaps(false);b.setTextColor(TEAL);b.setTextSize(14);b.setMinHeight(dp(48));b.setStateListAnimator(null);b.setElevation(0);b.setBackground(shape(FIELD,10));return b;}
     private Button button(LinearLayout p,String label,boolean primary){Button b=plainButton(label);b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{MUTED,primary?0xff091315:TEAL}));b.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{FIELD,primary?TEAL:0xff203a3a}));b.setPadding(dp(12),dp(10),dp(12),dp(10));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);p.addView(b,lp);return b;}
     private void hint(LinearLayout p,String value){TextView t=text(value,13,MUTED);t.setPadding(0,dp(7),0,dp(3));t.setLineSpacing(dp(2),1);p.addView(t);}
     private TextView text(String value,int size,int color){TextView t=new TextView(activity);t.setText(value);t.setTextSize(size);t.setTextColor(color);return t;}

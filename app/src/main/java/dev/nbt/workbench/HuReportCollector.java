@@ -22,25 +22,8 @@ import com.jcraft.jsch.SftpException;
 /** No upload, native execution, file writes, remount, process control or relay calls. */
 final class HuReportCollector {
     private static final long MAX_FILE=128L*1024*1024, MAX_TOTAL=256L*1024*1024;
-    private static final String[] FIRMWARE={
-        "/fs/sda0/opt/hmi/ID5/bin/HmiMain3D",
-        "/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so",
-        "/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"
-    };
-    private static final String[][] STATES={
-        {"manager_core","/fs/sda0/opt/nbtpm"},
-        {"manager_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"},
-        {"android_auto_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad/NbtAad.manifest"},
-        {"device_profile","/var/opt/nbtpm/device.conf"},
-        {"pending_transaction","/fs/sda0/opt/nbtpm/pending"},
-        {"volume_uncertain","/var/opt/nbtpm/volume-uncertain"},
-        {"hmi_disabled","/var/opt/nbtpm/hmi-disabled"},
-        {"hmi_attempt","/var/opt/nbtpm/hmi-attempt"},
-        {"hmi_arm","/var/opt/nbtpm/hmi-arm"},
-        {"boot_trial","/var/opt/nbtpm/boot-trial"},
-        {"boot_attempt","/var/opt/nbtpm/boot-attempt"},
-        {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"}
-    };
+    private static final String[] FIRMWARE=QnxReadCommands.FILES;
+    private static final String[][] STATES=QnxReadCommands.STATES;
     private static final ScheduledExecutorService CLOSER=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"hu-report-deadline");t.setDaemon(true);return t;});
     private HuReportCollector(){}
 
@@ -51,32 +34,38 @@ final class HuReportCollector {
         if(probe.exitCode()!=0)throw new IOException("Could not identify the SSH node; no report collected");
         String command=BootstrapPreflight.omapCommand(probe.output());
         String prefix=command.startsWith("on ")?"/net/hu-omap":"";
+        boolean remote=QnxReadCommands.throughOmap(command);
         List<String> issues=new ArrayList<>();
         String os="QNX",release="unavailable",machine="unavailable";
         checkSession(ssh,generation);
         try{
-            SshClient.Result runtime=ssh.execute(command,"uname -s\nuname -r\nuname -m\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII),15000);
-            String[] values=runtime.output().trim().split("\\r?\\n");
-            if(runtime.exitCode()==0 && values.length==3 && values[0].equals("QNX") && values[1].matches("[0-9][A-Za-z0-9._+\\-]{0,63}") && values[2].matches("(?i)(arm[a-z0-9_-]{0,16}|aarch64|x86pc|x86_64|i[3-6]86|ppc[a-z0-9_-]{0,16})")){
-                release=values[1];machine=values[2];
-            }else issues.add("runtime_identification_unavailable_or_unrecognized");
-        }catch(Exception e){checkSession(ssh,generation);issues.add("runtime_identification_unavailable");}
+            SshClient.Result runtime=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.RUNTIME,0),null,15000);
+            if(runtime.exitCode()!=0)throw new IOException("runtime_exit_"+runtime.exitCode());
+            String[] values=ShellReportReader.frame(runtime.output(),"RUNTIME");
+            if(values.length!=4 || !values[0].equals("os=QNX") || !values[1].startsWith("release=") || !values[2].startsWith("machine=") || !values[3].startsWith("processor="))throw new IOException("Unexpected runtime fields");
+            String version=values[1].substring(8),hardware=values[2].substring(8),processor=values[3].substring(10);
+            if(version.matches("[0-9][A-Za-z0-9._+\\-]{0,63}"))release=version;
+            else issues.add("runtime_release_unrecognized");
+            if(architecture(hardware))machine=hardware;
+            else if(architecture(processor))machine=processor;
+            else issues.add("runtime_machine_unrecognized");
+        }catch(Exception e){checkSession(ssh,generation);ssh.noteFailure("Runtime identification",e);issues.add("runtime_identification_unavailable_or_unrecognized");}
         checkSession(ssh,generation);
         List<HuDiagnosticReport.FirmwareFile> files=new ArrayList<>();
         Map<String,String> states=new LinkedHashMap<>();
-        ChannelSftp channel=null;ScheduledFuture<?> closer=null;
+        ChannelSftp channel=null;ScheduledFuture<?> closer=null;boolean sftpConnected=false;String sftpStage="open";
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(90);
         long[] total={0};
         try{
             channel=ssh.openReportChannel();
             ChannelSftp captured=channel;
             closer=CLOSER.schedule(captured::disconnect,90,TimeUnit.SECONDS);
-            channel.connect(8000);
+            sftpStage="connect";channel.connect(8000);sftpConnected=true;states.put("collection_transport","sftp");states.put("sftp_status","connected");
             for(int i=0;i<FIRMWARE.length;i++){
                 checkSession(ssh,generation);
                 String path=FIRMWARE[i];progress.accept("Hashing firmware file "+(i+1)+" of 3: "+path.substring(path.lastIndexOf('/')+1));
                 try{files.add(hash(channel,prefix,path,deadline,total,ssh,generation));}
-                catch(Exception e){checkSession(ssh,generation);files.add(unavailable(path));issues.add("firmware_file_"+(i+1)+"_unavailable_or_changed");}
+                catch(Exception e){checkSession(ssh,generation);ssh.noteFailure("SFTP firmware file "+(i+1),e);files.add(unavailable(path));issues.add("firmware_file_"+(i+1)+"_unavailable_or_changed");}
             }
             progress.accept("Reading installation and recovery marker presence...");
             for(String[] item:STATES){
@@ -85,18 +74,33 @@ final class HuReportCollector {
                     budget(deadline);
                     String state=presence(channel,prefix,item[1]);states.put(item[0],state);
                     if(!state.equals("present") && !state.equals("absent"))issues.add(item[0]+"_"+state);
-                }catch(Exception e){checkSession(ssh,generation);states.put(item[0],"unavailable");issues.add(item[0]+"_unavailable");}
+                }catch(Exception e){checkSession(ssh,generation);ssh.noteFailure("SFTP marker "+item[0],e);states.put(item[0],"unavailable");issues.add(item[0]+"_unavailable");}
             }
         }catch(Exception e){
-            checkSession(ssh,generation);issues.add("sftp_collection_unavailable_or_timed_out");
+            checkSession(ssh,generation);states.put("sftp_status",sftpStage+"_failed");ssh.noteFailure("SFTP "+sftpStage,e);if(sftpConnected)issues.add("sftp_collection_unavailable_or_timed_out");
         }finally{if(closer!=null)closer.cancel(false);if(channel!=null)channel.disconnect();}
         checkSession(ssh,generation);
+        if(!sftpConnected){
+            progress.accept("SFTP unavailable. Reading fixed firmware files over SSH without uploading software...");
+            states.put("collection_transport","ssh_exec_fallback");
+            states.put("file_metadata_precision","ls_numeric_before_after_time_precision_limited");
+            for(int i=0;i<FIRMWARE.length;i++){
+                checkSession(ssh,generation);
+                try{files.add(ShellReportReader.hash(ssh,remote,i,generation,deadline,total));}
+                catch(Exception e){checkSession(ssh,generation);ssh.noteFailure("SSH firmware file "+(i+1),e);files.add(unavailable(FIRMWARE[i]));issues.add("ssh_exec_file_"+(i+1)+"_unavailable_or_changed");}
+            }
+            try{
+                states.putAll(ShellReportReader.states(ssh,remote,deadline));
+                for(String[] item:STATES){String value=states.get(item[0]);if(!value.equals("present") && !value.equals("absent"))issues.add(item[0]+"_"+value);}
+            }catch(Exception e){checkSession(ssh,generation);ssh.noteFailure("SSH marker states",e);issues.add("ssh_exec_marker_states_unavailable");}
+        }
         for(String path:FIRMWARE)if(files.stream().noneMatch(file->file.path().equals(path)))files.add(unavailable(path));
         for(String[] item:STATES)if(!states.containsKey(item[0]))states.put(item[0],"unavailable");
         states.put("application_volume_mode","not_collected_without_native_execution");
         return new HuDiagnosticReport(appVersion,Instant.now().toString(),os,release,machine,files,states,issues,issues.isEmpty());
     }
 
+    private static boolean architecture(String value){return value.matches("(?i)(arm[a-z0-9_.-]{0,32}|aarch64|x86pc|x86_64|i[3-6]86|ppc[a-z0-9_.-]{0,32}|omap[a-z0-9_.-]{0,32})");}
     private static HuDiagnosticReport.FirmwareFile hash(ChannelSftp channel,String prefix,String path,long deadline,long[] total,SshClient ssh,long generation)throws Exception{
         if(!presence(channel,prefix,path).equals("present"))throw new IOException("Firmware path unavailable");
         SftpATTRS before=channel.lstat(prefix+path);

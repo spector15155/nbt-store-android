@@ -5,7 +5,6 @@ import com.jcraft.jsch.*;
 import java.io.*;
 import java.net.*;
 import java.security.MessageDigest;
-import java.util.Base64;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -13,7 +12,12 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 final class SshClient implements AutoCloseable {
-    record Result(int exitCode, String output) { }
+    record Result(int exitCode,String output,String stderr) {
+        Result(int exitCode,String output){this(exitCode,output,"");}
+    }
+    private java.util.function.BiConsumer<String,Result> commandObserver=(label,result)->{};
+    void observeCommands(java.util.function.BiConsumer<String,Result> observer){commandObserver=observer;}
+
 
     private static final ScheduledExecutorService CHANNEL_CLOSER = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "ssh-channel-deadline");
@@ -24,34 +28,32 @@ final class SshClient implements AutoCloseable {
     private volatile long sessionGeneration;
     private volatile String verifiedEndpoint = "";
     private volatile boolean readOnlyConnection=true;
+    private volatile String verifiedFingerprint="";
+    static final class HostKeyRequired extends IOException {
+        final String fingerprint;
+        HostKeyRequired(String fingerprint){super("Confirm the new HU SSH key before signing in");this.fingerprint=fingerprint;}
+    }
     void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy) throws Exception {
         connect(network,host,port,user,password,pin,legacy,false);
     }
     void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy,boolean readOnly) throws Exception {
-        close(); Commands.host(host); Commands.pin(pin);
+        connect(network,host,port,user,password,SshHostTrust.pinned(pin),legacy,readOnly);
+    }
+    void connect(Network network,String host,int port,String user,String password,SshHostTrust trust,boolean legacy,boolean readOnly)throws Exception{
+        close(); Commands.host(host);
         readOnlyConnection=readOnly;
         final long attemptGeneration = sessionGeneration;
         if (port < 1 || port > 65535 || !user.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException("Invalid port or username");
         JSch jsch = new JSch();
-        jsch.setHostKeyRepository(new HostKeyRepository() {
-            public int check(String host, byte[] key) {
-                try { String actual = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(key));
-                    return MessageDigest.isEqual(actual.getBytes("UTF-8"), pin.getBytes("UTF-8")) ? OK : CHANGED;
-                } catch (Exception e) { return CHANGED; }
-            }
-            public void add(HostKey k, UserInfo u) { }
-            public void remove(String h, String t) { }
-            public void remove(String h, String t, byte[] k) { }
-            public String getKnownHostsRepositoryID() { return "User-verified SHA256 fingerprint"; }
-            public HostKey[] getHostKey() { return new HostKey[0]; }
-            public HostKey[] getHostKey(String h, String t) { return new HostKey[0]; }
-        });
+        SshTrustRepository repository=new SshTrustRepository(trust);
+        jsch.setHostKeyRepository(repository);
         Session s = jsch.getSession(user, host, port); session = s;
         s.setConfig("StrictHostKeyChecking", "yes"); s.setConfig("PreferredAuthentications", "password");
         if (legacy) {
             s.setConfig("server_host_key", JSch.getConfig("server_host_key") + ",ssh-rsa");
             s.setConfig("mac.c2s", JSch.getConfig("mac.c2s") + ",hmac-sha1");
             s.setConfig("mac.s2c", JSch.getConfig("mac.s2c") + ",hmac-sha1");
+            s.setConfig("kex",JSch.getConfig("kex")+",diffie-hellman-group14-sha1");
         }
         s.setSocketFactory(new com.jcraft.jsch.SocketFactory() {
             public Socket createSocket(String h, int p) throws IOException {
@@ -65,67 +67,98 @@ final class SshClient implements AutoCloseable {
         s.setPassword(password); s.setTimeout(15000);
         try {
             s.connect(10000);
+            if(repository.accepted()==null)throw new IOException("SSH did not establish a trusted host key");
             synchronized(this) {
                 if (session != s || sessionGeneration != attemptGeneration) throw new IOException("SSH connection cancelled");
                 verifiedEndpoint = host + ":" + port;
+                verifiedFingerprint=repository.accepted();
             }
-        } catch (Exception e) { s.disconnect(); if(session==s)close(); throw e; }
+        } catch (Exception e) {
+            boolean cancelled=session!=s || sessionGeneration!=attemptGeneration;
+            s.disconnect();if(session==s)close();
+            if(!cancelled && repository.rejected()!=null){
+                if(trust.hasExpected() || repository.accepted()!=null)throw new IOException("SSH key changed or differs from the expected key. Connection blocked; inspect the HU before forgetting its saved key.");
+                throw new HostKeyRequired(repository.rejected());
+            }
+            if(e instanceof JSchException && e.getMessage()!=null && e.getMessage().startsWith("Auth fail"))throw new IOException("SSH login was refused. The HU may use a different password; enter custom credentials in Advanced settings. No alternate passwords were tried.");
+            throw e;
+        }
     }
     String read(String command) throws Exception {
         Result result=execute(command,null,15000);
-        return "Exit: "+result.exitCode()+"\n"+result.output();
+        return "Exit: "+result.exitCode()+"\n"+result.output()+(result.stderr().isEmpty()?"":"\nSTDERR:\n"+result.stderr());
     }
-
-    Result execute(String command, byte[] stdin, int timeoutMillis) throws Exception {
-        Session s = session;
-        if (s == null || !s.isConnected()) throw new IOException("Connect first");
-        if (command == null || command.isEmpty()) throw new IllegalArgumentException("Command is required");
-        if (stdin == null) stdin = new byte[0];
-        if(readOnlyConnection)ReadOnlySshPolicy.check(command,stdin);
-        if (stdin.length > 128 * 1024) throw new IllegalArgumentException("Input limit is 128 KiB");
-        if (timeoutMillis < 1 || timeoutMillis > 120_000) throw new IllegalArgumentException("Timeout must be between 1 and 120000 ms");
-
-        ChannelExec ch = (ChannelExec)s.openChannel("exec");
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        AtomicReference<IOException> outputFailure = new AtomicReference<>();
-        OutputStream limited = new OutputStream() {
-            public synchronized void write(int b) throws IOException {
-                if (output.size() >= 65536) {
-                    IOException e = new IOException("Output limit reached");
-                    outputFailure.compareAndSet(null, e);
-                    throw e;
-                }
-                output.write(b);
-            }
-            public synchronized void write(byte[] b, int off, int len) throws IOException {
-                if (len > 65536 - output.size()) {
-                    IOException e = new IOException("Output limit reached");
-                    outputFailure.compareAndSet(null, e);
-                    throw e;
-                }
-                output.write(b, off, len);
+    Result execute(String command,byte[] stdin,int timeoutMillis)throws Exception{
+        if(QnxReadCommands.allowed(command,true))throw new IOException("Firmware bytes require the bounded streaming reader");
+        ByteArrayOutputStream output=new ByteArrayOutputStream(),error=new ByteArrayOutputStream();
+        java.util.concurrent.atomic.AtomicLong bytes=new java.util.concurrent.atomic.AtomicLong();
+        int code;
+        try{code=runCommand(command,stdin,limited(output,bytes,65536),limited(error,bytes,65536),timeoutMillis);}
+        catch(Exception e){commandObserver.accept(commandLabel(command),new Result(-1,output.toString("UTF-8"),error.toString("UTF-8")+"\n"+e.getClass().getSimpleName()+": "+e.getMessage()));throw e;}
+        Result result=new Result(code,output.toString("UTF-8"),error.toString("UTF-8"));
+        commandObserver.accept(commandLabel(command),result);return result;
+    }
+    Result streamRead(String command,OutputStream target,long limit,int timeoutMillis)throws Exception{
+        if(!QnxReadCommands.allowed(command,true))throw new IOException("Only fixed firmware reads may stream over SSH");
+        if(limit<1 || limit>128L*1024*1024)throw new IOException("Invalid firmware read limit");
+        ByteArrayOutputStream error=new ByteArrayOutputStream();
+        int code;
+        try{code=runCommand(command,null,limited(target,new java.util.concurrent.atomic.AtomicLong(),limit),limited(error,new java.util.concurrent.atomic.AtomicLong(),8192),timeoutMillis);}
+        catch(Exception e){commandObserver.accept(commandLabel(command),new Result(-1,"[firmware stream omitted]",error.toString("UTF-8")+"\n"+e.getClass().getSimpleName()+": "+e.getMessage()));throw e;}
+        Result result=new Result(code,"[firmware bytes streamed into a hash; not logged]",error.toString("UTF-8"));
+        commandObserver.accept(commandLabel(command),result);return result;
+    }
+    void noteFailure(String phase,Exception error){commandObserver.accept(phase,new Result(-1,"",error.getClass().getSimpleName()+": "+error.getMessage()));}
+    private static OutputStream limited(OutputStream target,java.util.concurrent.atomic.AtomicLong bytes,long limit){
+        return new OutputStream(){
+            public void write(int value)throws IOException{write(new byte[]{(byte)value},0,1);}
+            public void write(byte[] data,int offset,int length)throws IOException{
+                synchronized(bytes){if(length>limit-bytes.get())throw new IOException("SSH output limit reached");bytes.addAndGet(length);target.write(data,offset,length);}
             }
         };
-        long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
-        try {
-            ch.setCommand(command);
-            ch.setInputStream(new ByteArrayInputStream(stdin));
-            ch.setOutputStream(limited);
-            ch.setErrStream(limited);
-            ch.connect(Math.min(timeoutMillis, 8000));
-            while (!ch.isClosed()) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException("SSH command interrupted");
-                IOException failure = outputFailure.get();
-                if (failure != null) throw failure;
-                if (System.nanoTime() >= deadline) throw new IOException("Command timed out; remote completion unknown");
+    }
+    private int runCommand(String command,byte[] stdin,OutputStream output,OutputStream error,int timeoutMillis)throws Exception{
+        Session s=session;
+        if(s==null || !s.isConnected())throw new IOException("Connect first");
+        if(command==null || command.isEmpty())throw new IllegalArgumentException("Command is required");
+        if(stdin==null)stdin=new byte[0];
+        if(readOnlyConnection)ReadOnlySshPolicy.check(command,stdin);
+        if(stdin.length>128*1024)throw new IllegalArgumentException("Input limit is 128 KiB");
+        if(timeoutMillis<1 || timeoutMillis>120000)throw new IllegalArgumentException("Timeout must be between 1 and 120000 ms");
+        AtomicReference<IOException> failure=new AtomicReference<>();
+        ChannelExec channel=(ChannelExec)s.openChannel("exec");
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        try{
+            channel.setCommand(command);channel.setInputStream(new ByteArrayInputStream(stdin));
+            channel.setOutputStream(observed(output,failure));channel.setErrStream(observed(error,failure));
+            channel.connect(Math.min(timeoutMillis,8000));
+            while(!channel.isClosed()){
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("SSH command interrupted");
+                if(failure.get()!=null)throw failure.get();
+                if(System.nanoTime()>=deadline)throw new IOException("SSH command timed out; remote completion unknown");
                 Thread.sleep(50);
             }
-            IOException failure = outputFailure.get();
-            if (failure != null) throw failure;
-            int exitCode = ch.getExitStatus();
-            if (exitCode < 0) throw new IOException("SSH command ended without an exit status");
-            return new Result(exitCode, output.toString("UTF-8"));
-        } finally { ch.disconnect(); }
+            if(failure.get()!=null)throw failure.get();
+            int code=channel.getExitStatus();if(code<0)throw new IOException("SSH command ended without an exit status");
+            return code;
+        }finally{channel.disconnect();}
+    }
+    private static OutputStream observed(OutputStream target,AtomicReference<IOException> failure){
+        return new OutputStream(){
+            public void write(int value)throws IOException{write(new byte[]{(byte)value},0,1);}
+            public void write(byte[] data,int offset,int length)throws IOException{
+                try{target.write(data,offset,length);}catch(IOException e){failure.compareAndSet(null,e);throw e;}
+            }
+        };
+    }
+    private static String commandLabel(String command){
+        if(BootstrapPreflight.NODE_PROBE.equals(command))return "node identification";
+        for(int i=0;i<QnxReadCommands.NETWORK_NAMES.length;i++)if(QnxReadCommands.entryNetworkCommand(i).equals(command))return "SSH entry node: network "+QnxReadCommands.NETWORK_NAMES[i];
+        for(boolean remote:new boolean[]{false,true})for(QnxReadCommands.Kind kind:QnxReadCommands.Kind.values()){
+            int count=QnxReadCommands.itemCount(kind);
+            for(int index=0;index<count;index++)if(QnxReadCommands.command(remote,kind,index).equals(command))return (remote?"hu-omap via hu-jacinto: ":"hu-omap: ")+kind+" "+index;
+        }
+        return "built-in SSH operation [script/input not logged]";
     }
 
     void uploadRam(File source, String remoteDirectory, String leaf, int maxBytes) throws Exception {
@@ -301,6 +334,7 @@ final class SshClient implements AutoCloseable {
         if(!isConnected() || readOnlyConnection)throw new IOException("Initial installation requires a verified ENET SSH session; Wi-Fi is read-only.");
     }
     String verifiedEndpoint() { return verifiedEndpoint; }
+    String verifiedFingerprint(){return verifiedFingerprint;}
 
     private static void checkTransfer(long deadline) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("SSH transfer interrupted");
@@ -308,5 +342,5 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = ""; readOnlyConnection=true; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = "";verifiedFingerprint=""; readOnlyConnection=true; sessionGeneration++; if (s != null) s.disconnect(); }
 }

@@ -42,11 +42,16 @@ final class CarWifi {
         return WifiHostPolicy.candidates(addresses,gateways);
     }
     static List<String> discover(Network network,LinkProperties properties)throws Exception{
+        return discover(network,properties,message->{});
+    }
+    static List<String> discover(Network network,LinkProperties properties,java.util.function.Consumer<String> progress)throws Exception{
         List<String> found=new ArrayList<>();
+        List<String> targets=candidates(properties);
+        progress.accept("Wi-Fi interface: "+properties.getInterfaceName()+"; phone addresses: "+links(properties)+"; SSH candidates: "+targets);
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
-        for(String candidate:candidates(properties)){
+        for(String candidate:targets){
             if(Thread.currentThread().isInterrupted())throw new InterruptedException("Wi-Fi check cancelled");
-            if(AutoDiscovery.hasSshBanner(network,candidate,deadline))found.add(candidate);
+            if(AutoDiscovery.hasSshBanner(network,candidate,deadline,progress))found.add(candidate);
         }
         return found;
     }

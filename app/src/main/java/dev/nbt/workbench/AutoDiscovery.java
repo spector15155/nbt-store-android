@@ -38,24 +38,50 @@ public final class AutoDiscovery {
     private static final int MAX_SSH_WORKERS = 8;
     private static final byte[] IDENT_REQUEST = {0, 0, 0, 0, 0, 0x11};
     private static final String DOCUMENTED_HU = "169.254.199.99";
+    private static final String DIRECT_HU = "169.254.199.119";
 
     private AutoDiscovery() {}
 
+    /** Android can refuse the first bind to a USB Ethernet network with EPERM, then allow it. */
+    private static void bindVehicleSocket(Network network, DatagramSocket socket) throws Exception {
+        java.net.SocketException last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                network.bindSocket(socket);
+                return;
+            } catch (java.net.SocketException e) {
+                last = e;
+                String message = e.getMessage() == null ? "" : e.getMessage();
+                if (!message.contains("EPERM") || attempt == 2) throw e;
+                Thread.sleep(400L);
+            }
+        }
+        throw last;
+    }
+
     /** Broadcasts HSFZ identification on each IPv4 link broadcast and listens for at most five seconds. */
     public static List<VehicleDiscovery.Vehicle> vehicles(Network network, LinkProperties links) throws Exception {
+        return vehicles(network,links,message->{});
+    }
+    public static List<VehicleDiscovery.Vehicle> vehicles(Network network,LinkProperties links,java.util.function.Consumer<String> progress)throws Exception{
         requireIpv4(network, links);
         List<Inet4Address> broadcasts = broadcasts(links);
         if (broadcasts.isEmpty()) throw new IllegalStateException("No usable IPv4 broadcast address on this network");
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UDP_WINDOW_MS);
         Map<String, VehicleDiscovery.Vehicle> found = new LinkedHashMap<>();
         try (DatagramSocket socket = new DatagramSocket(null)) {
-            network.bindSocket(socket);
+            bindVehicleSocket(network, socket);
             socket.setReuseAddress(true);
             socket.setBroadcast(true);
             socket.bind(new InetSocketAddress(UDP_SOURCE));
+            progress.accept("Vehicle discovery: UDP 6811 identification; SSH port 22 is not scanned");
             for (Inet4Address broadcast : broadcasts) {
-                socket.send(new DatagramPacket(IDENT_REQUEST, IDENT_REQUEST.length,
-                        new InetSocketAddress(broadcast, UDP_DESTINATION)));
+                try{socket.send(new DatagramPacket(IDENT_REQUEST, IDENT_REQUEST.length,new InetSocketAddress(broadcast,UDP_DESTINATION)));}
+                catch(java.io.IOException e){progress.accept("Discovery broadcast failed at "+broadcast.getHostAddress()+": "+e.getClass().getSimpleName());}
+            }
+            for(String address:gatewayCandidates(links)){
+                try{socket.send(new DatagramPacket(IDENT_REQUEST,IDENT_REQUEST.length,new InetSocketAddress(address,UDP_DESTINATION)));}
+                catch(java.io.IOException e){progress.accept("Discovery unicast failed at "+address+": "+e.getClass().getSimpleName());}
             }
             byte[] buffer = new byte[65_507];
             while (true) {
@@ -83,11 +109,53 @@ public final class AutoDiscovery {
                         found.put(address, vehicle);
                     }
                 } catch (IllegalArgumentException malformed) {
+                    progress.accept("Rejected incomplete/invalid vehicle identity from "+address);
                     // Ignore malformed or incomplete advertisements; they are not candidates.
                 }
             }
         }
+        // Like the reference APK, a discovery reply alone is not an open diagnostic channel.
+        java.util.Iterator<Map.Entry<String,VehicleDiscovery.Vehicle>> entries=found.entrySet().iterator();
+        while(entries.hasNext()){
+            Map.Entry<String,VehicleDiscovery.Vehicle> entry=entries.next();
+            progress.accept("Checking diagnostic TCP 6801 at "+entry.getKey()+" (not SSH)");
+            if(!diagnosticAvailable(network,entry.getKey())){progress.accept("Identity received but TCP 6801 is unavailable at "+entry.getKey());entries.remove();}
+        }
+        progress.accept("Vehicle discovery complete: "+found.size()+" identified diagnostic gateways");
         return Collections.unmodifiableList(new ArrayList<>(found.values()));
+    }
+    static List<String> gatewayCandidates(LinkProperties links){
+        Set<String> values=new LinkedHashSet<>();
+        for(String address:new String[]{DOCUMENTED_HU,DIRECT_HU}){
+            try{if(isUsableOnLink(InetAddress.getByName(address),links) && !isLocal(address,links))values.add(address);}catch(Exception ignored){}
+        }
+        for(android.net.RouteInfo route:links.getRoutes()){
+            InetAddress gateway=route.getGateway();
+            if(gateway instanceof Inet4Address && isUsableOnLink(gateway,links) && !isLocal(gateway.getHostAddress(),links))values.add(gateway.getHostAddress());
+        }
+        return new ArrayList<>(values);
+    }
+    private static boolean diagnosticAvailable(Network network,String host){
+        try(Socket socket=network.getSocketFactory().createSocket()){
+            socket.connect(new InetSocketAddress(host,6801),800);return true;
+        }catch(Exception e){return false;}
+    }
+    /** Called only after provider success, or by an explicit existing-SSH action. Never activates. */
+    static List<String> sshAfterActivation(Network network,LinkProperties links,String gateway,boolean providerConfirmed,java.util.function.Consumer<String> progress)throws Exception{
+        if(!providerConfirmed)throw new java.io.IOException("SSH discovery requires provider success; use the explicit existing-SSH action to skip activation");
+        requireIpv4(network,links);
+        Set<String> preferred=new LinkedHashSet<>();
+        if(isUsableOnLink(InetAddress.getByName(Commands.host(gateway)),links) && !isLocal(gateway,links))preferred.add(gateway);
+        preferred.addAll(gatewayCandidates(links));
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
+        for(int round=0;round<3 && System.nanoTime()<deadline;round++){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedException("SSH availability check cancelled");
+            progress.accept("SSH activation completed. Checking known HU addresses, pass "+(round+1)+" of 3");
+            for(String address:preferred)if(hasSshBanner(network,address,deadline))return Collections.singletonList(address);
+            if(round<2)Thread.sleep(round==0?300:800);
+        }
+        progress.accept("Known addresses have no SSH banner yet. Running the bounded post-activation subnet search");
+        return sshHosts(network,links);
     }
 
     /** Finds hosts on the directly connected IPv4 links that present an SSH protocol banner. */
@@ -121,27 +189,42 @@ public final class AutoDiscovery {
     }
 
     static boolean hasSshBanner(Network network, String host, long overallDeadline) {
+        return hasSshBanner(network,host,overallDeadline,message->{});
+    }
+    static boolean hasSshBanner(Network network,String host,long overallDeadline,java.util.function.Consumer<String> progress){
+        long started=System.nanoTime();String result="No complete SSH banner within 255 bytes",stage="create_socket";
         long probeDeadline = Math.min(overallDeadline,
                 System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SOCKET_TIMEOUT_MS));
         try (Socket socket = new Socket()) {
+            stage="bind_network";
             network.bindSocket(socket);
+            stage="connect";
             socket.connect(new InetSocketAddress(host, 22), remainingMillis(probeDeadline));
+            stage="read_banner";
             socket.setSoTimeout(remainingMillis(probeDeadline));
             InputStream input = socket.getInputStream();
             ByteArrayOutputStream line = new ByteArrayOutputStream(64);
             while (line.size() < 255) {
-                if (Thread.currentThread().isInterrupted()) return false;
+                if (Thread.currentThread().isInterrupted()){result="Cancelled";return false;}
                 socket.setSoTimeout(remainingMillis(probeDeadline));
                 int b = input.read();
-                if (b < 0) return false;
+                if (b < 0){result="Connection closed before SSH banner";return false;}
                 if (b == '\n') {
                     String banner = new String(line.toByteArray(), StandardCharsets.US_ASCII);
-                    return banner.startsWith("SSH-2.0-") || banner.startsWith("SSH-1.99-");
+                    boolean ssh=banner.startsWith("SSH-2.0-") || banner.startsWith("SSH-1.99-");
+                    result=ssh?"SSH banner received":"Non-SSH identification line";return ssh;
                 }
-                if (b > 0x7f) return false;
+                if (b > 0x7f){result="Non-ASCII identification line";return false;}
                 if (b != '\r') line.write(b);
             }
-        } catch (Exception ignored) { }
+        } catch (Exception failure) {
+            String detail=String.valueOf(failure.getMessage());
+            if(failure.getCause()!=null)detail+="; cause="+failure.getCause().getClass().getSimpleName()+": "+failure.getCause().getMessage();
+            if(detail.length()>300)detail=detail.substring(0,300);
+            result=failure.getClass().getSimpleName()+": "+detail;
+        }finally{
+            progress.accept("SSH probe "+host+":22; stage="+stage+"; "+result+"; duration ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+        }
         return false;
     }
 
@@ -159,14 +242,13 @@ public final class AutoDiscovery {
         Set<String> values = new LinkedHashSet<>();
         Set<String> localAddresses = new LinkedHashSet<>();
         for (Ipv4Prefix p : prefixes) localAddresses.add(p.address());
-        long reference = ipv4ToLong(parseIpv4(DOCUMENTED_HU));
-        boolean referenceOnLink = false;
-        for (Ipv4Prefix p : prefixes) {
-            long local = ipv4ToLong(parseIpv4(p.address()));
-            int prefix = p.prefixLength();
-            if (prefix < 0 || prefix > 32) continue;
-            long mask = prefix == 0 ? 0 : (0xffffffffL << (32 - prefix)) & 0xffffffffL;
-            if ((reference & mask) == (local & mask)) referenceOnLink = true;
+        for(String referenceAddress:new String[]{DOCUMENTED_HU,DIRECT_HU}){
+            long reference=ipv4ToLong(parseIpv4(referenceAddress));
+            for(Ipv4Prefix p:prefixes){
+                if(p.prefixLength()<1 || p.prefixLength()>32)continue;
+                long mask=(0xffffffffL<<(32-p.prefixLength()))&0xffffffffL;
+                if((reference&mask)==(ipv4ToLong(parseIpv4(p.address()))&mask) && !localAddresses.contains(referenceAddress)){values.add(referenceAddress);break;}
+            }
         }
         for (Ipv4Prefix p : prefixes) {
             long local = ipv4ToLong(parseIpv4(p.address()));
@@ -186,8 +268,6 @@ public final class AutoDiscovery {
             }
             if (values.size() >= MAX_SSH_CANDIDATES) break;
         }
-        if (referenceOnLink && !localAddresses.contains(DOCUMENTED_HU)
-                && values.size() < MAX_SSH_CANDIDATES) values.add(DOCUMENTED_HU);
         return new ArrayList<>(values);
     }
 
@@ -222,8 +302,9 @@ public final class AutoDiscovery {
         return Math.max(1, (int) Math.min(Integer.MAX_VALUE, TimeUnit.NANOSECONDS.toMillis(remaining)));
     }
 
-    private static List<Inet4Address> broadcasts(LinkProperties links) {
+    static List<Inet4Address> broadcasts(LinkProperties links) {
         Set<String> result = new LinkedHashSet<>();
+        result.add("255.255.255.255");
         for (LinkAddress link : links.getLinkAddresses()) {
             if (!(link.getAddress() instanceof Inet4Address)) continue;
             Inet4Address local = (Inet4Address) link.getAddress();

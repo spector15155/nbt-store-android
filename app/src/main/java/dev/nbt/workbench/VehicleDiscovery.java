@@ -89,12 +89,10 @@ public final class VehicleDiscovery {
                 | ((bytes[offset + 2] & 0xffL) << 8)
                 | (bytes[offset + 3] & 0xffL);
         int control = ((bytes[offset + 4] & 0xff) << 8) | (bytes[offset + 5] & 0xff);
-        if (control != 0x0012 || payloadLength != length - 6L)
+        if ((control != 0x0011 && control != 0x0012) || payloadLength != length - 6L)
             throw new IllegalArgumentException("Invalid HSFZ identification frame");
-        String payload = new String(bytes, offset + 6, length - 6, StandardCharsets.US_ASCII);
-        for (int i = 0; i < payload.length(); i++) {
-            if (payload.charAt(i) > 0x7f) throw new IllegalArgumentException("Non-ASCII identification payload");
-        }
+        // Vendor bytes outside the ASCII identity fields are not identity data.
+        String payload = new String(bytes, offset + 6, length - 6, StandardCharsets.ISO_8859_1);
         String vin = field(payload, 0);
         String mac = field(payload, 1);
         String diag = field(payload, 2);
@@ -131,7 +129,7 @@ public final class VehicleDiscovery {
     }
 
     private static boolean isTerminator(char c) {
-        return c == '\n' || c == '\r' || c == ';' || c == 0 || c == '<';
+        return c == '\n' || c == '\r' || c == ';' || c == 0 || c == '<' || c > 0x7f;
     }
 
     private static String nextMarker(String text, int at) {

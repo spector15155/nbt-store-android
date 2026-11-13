@@ -21,6 +21,7 @@ public final class HuReportCollectorDriver {
         } catch (Exception e) {
             System.out.println("ERROR\t" + e.getClass().getSimpleName() + "\t" + e.getMessage());
         }
+        meta("streamed",String.join("\u001f",ssh.streamedPaths));
         meta("commands", String.join("\u001f", ssh.commands));
         meta("inputs", String.join("\u001e", ssh.inputs));
         meta("gets", ssh.channel == null ? "" : String.join("\u001f", ssh.channel.getPaths));

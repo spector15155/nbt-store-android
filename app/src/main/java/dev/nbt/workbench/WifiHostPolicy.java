@@ -20,6 +20,22 @@ final class WifiHostPolicy {
         }
         return new ArrayList<>(result);
     }
+    /** Explicit diagnostics only: local /24 slices, at most 256 private on-link hosts. */
+    static List<String> surveyCandidates(List<Link> links,List<String> gateways){
+        Set<String> result=new LinkedHashSet<>(candidates(links,gateways));
+        for(Link link:links){
+            long local=ipv4(link.address());int prefix=link.prefix();
+            if(local<0 || prefix<1 || prefix>32 || !privateAddress(local))continue;
+            int scanPrefix=Math.max(24,prefix);long mask=(0xffffffffL<<(32-scanPrefix))&0xffffffffL;
+            long start=local&mask,end=start|(~mask&0xffffffffL);
+            for(long value=start;value<=end && result.size()<256;value++){
+                String host=((value>>>24)&255)+"."+((value>>>16)&255)+"."+((value>>>8)&255)+"."+(value&255);
+                if(allowed(host,links))result.add(host);
+            }
+            if(result.size()>=256)break;
+        }
+        return new ArrayList<>(result);
+    }
     static boolean allowed(String host,List<Link> links){
         long target=ipv4(host);
         if(target<0 || !privateAddress(target))return false;
