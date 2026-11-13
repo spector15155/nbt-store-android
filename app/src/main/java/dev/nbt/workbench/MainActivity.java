@@ -54,6 +54,8 @@ public final class MainActivity extends Activity {
         ui.wireless(wirelessEvidence.ready(),wirelessEvidence.ready()?"Previous wireless evidence is available. Collect another snapshot or save the report.":"Collect phone Wi-Fi and HU network snapshots, then save one report.");
         hostTrust=new SshTrustStore(this);
         host=ui.host; port=ui.port; user=ui.user; password=ui.password; pin=ui.pin; gateway=ui.gateway; legacy=ui.legacy;
+        ui.proxyHost.setText(getPreferences(MODE_PRIVATE).getString("relay_proxy_host",""));
+        ui.proxyPort.setText(getPreferences(MODE_PRIVATE).getString("relay_proxy_port",""));
         ui.transport.setOnCheckedChangeListener((group,id)->{
             cancelUnlock();activationConfirmed=false;managerPlan=null;host.setText("");pin.setText("");password.setText("");gateway.setText("");port.setText("22");ui.routeChanged();
             sessionLog.record("CONNECTION","Mode selected",ui.wifiMode()?"CarPlay Wi-Fi":"ENET");
@@ -70,6 +72,7 @@ public final class MainActivity extends Activity {
         ui.exportReport.setOnClickListener(v->saveHuReport());
         ui.collectStorePlan.setOnClickListener(v->collectStorePlan());
         ui.fakeWritable.setOnClickListener(v->fakeWritable());
+        ui.removeStore.setOnClickListener(v->confirmRemoveStore());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
         ui.logs.setOnClickListener(v -> diagnostic(Commands.LOGS));
@@ -206,6 +209,17 @@ public final class MainActivity extends Activity {
                 throw e;
             }
         });
+    }
+    private void confirmRemoveStore(){
+        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before removing the store.");return;}
+        if(ssh.isReadOnlyConnection() || ui.wifiMode()){show("Removing the store requires ENET.");return;}
+        new AlertDialog.Builder(this).setTitle("Remove the store from the head unit?")
+            .setMessage("This moves Plugin Manager files aside under /fs/sda0/opt/nbtpm-removed-.... Android Auto stays installed. The volume is made writable for the move, then returned read-only. The iDrive menu is not restarted.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Remove store cancelled",""))
+            .setPositiveButton("Remove store",(d,w)->{
+                ui.select(4);
+                run(()->ManagerSetup.remove(ssh));
+            }).show();
     }
     private void fakeWritable(){
         if(busy || !ssh.isConnected()){show("Connect SSH over ENET first.");return;}
@@ -389,6 +403,22 @@ public final class MainActivity extends Activity {
         }
         throw new IOException("Connect Wi-Fi or mobile data with working Internet for the relay service");
     }
+    private String[] relayProxy() throws java.io.IOException {
+        String host=ui.proxyHost.getText().toString().trim();
+        String portText=ui.proxyPort.getText().toString().trim();
+        if(host.isEmpty() && portText.isEmpty()){
+            getPreferences(MODE_PRIVATE).edit().remove("relay_proxy_host").remove("relay_proxy_port").apply();
+            return new String[]{"","0"};
+        }
+        if(host.isEmpty() || portText.isEmpty()) throw new java.io.IOException("Enter both the HTTP proxy host and port, or leave both empty");
+        if(!host.matches("[A-Za-z0-9.-]{1,253}")) throw new java.io.IOException("The HTTP proxy host must be a hostname or IPv4 address, without http://");
+        int port;
+        try{port=Integer.parseInt(portText);}catch(NumberFormatException e){throw new java.io.IOException("The HTTP proxy port must be a number from 1 to 65535");}
+        if(port<1 || port>65535) throw new java.io.IOException("The HTTP proxy port must be a number from 1 to 65535");
+        getPreferences(MODE_PRIVATE).edit().putString("relay_proxy_host",host).putString("relay_proxy_port",portText).apply();
+        sessionLog.record("ACTIVATION","HTTP proxy selected",host+":"+port);
+        return new String[]{host,Integer.toString(port)};
+    }
     private void prepareUnlock() {
         if(ui.wifiMode()){show("SSH activation requires ENET. Wi-Fi mode uses existing SSH only.");return;}
         discoverEnetVehicle(true);
@@ -404,6 +434,9 @@ public final class MainActivity extends Activity {
             })
             .setPositiveButton("Confirm and enable",(dialog,which)->{
                 if(android.os.SystemClock.elapsedRealtime()>expires || generation!=unlockGeneration){show("Confirmation expired or connection changed. Identify the vehicle again.");return;}
+                final String relayProxyHost; final int relayProxyPort;
+                try{String[] proxy=relayProxy(); relayProxyHost=proxy[0]; relayProxyPort=Integer.parseInt(proxy[1]);}
+                catch(Exception invalid){show(invalid.getMessage());return;}
                 unlocking=true;
                 run(()->{
                     if(!car.equals(ethernet()))throw new IOException("ENET changed; identify the vehicle again");
@@ -416,7 +449,7 @@ public final class MainActivity extends Activity {
                         return session.enable(car,online,selected.gateway(),selected.diag(),selected.mac(),selected.vin(),message->{
                             sessionLog.record("ACTIVATION","Provider progress",message);
                             runOnUiThread(()->{if(!isDestroyed() && activeUnlock==session)show(message);});
-                        });
+                        },relayProxyHost,relayProxyPort);
                     }finally{session.close();activeUnlock=null;}
                 },()->{
                     if(generation!=unlockGeneration || ui.wifiMode())return;

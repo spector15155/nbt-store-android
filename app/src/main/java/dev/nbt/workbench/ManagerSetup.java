@@ -32,11 +32,12 @@ final class ManagerSetup {
         if(fresh.session()!=plan.session() || !fresh.command().equals(plan.command()) || fresh.report().blocked())
             throw new IOException("Connection or recovery state blocks initial setup");
         ssh.verifyInstallParents(plan.command().startsWith("on "));
-        String ram="/var/opt/nbtpm-setup-"+operation;
+        String ram="/fs/sda0/opt/nbtpm-setup-"+operation;
         String transfer=(plan.command().startsWith("on ")?"/net/hu-omap":"")+ram;
         progress.accept("Creating private staging directory");
         String create="set -eu\numask 077\n[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
-            "[ -d /var/opt ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\nchmod 700 '"+ram+"'\n";
+            "mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n"+
+            "[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\nchmod 700 '"+ram+"'\n";
         requireSuccess(ssh.execute(plan.command(),create.getBytes(StandardCharsets.US_ASCII),15000),"RAM staging creation");
         for(File file:bundle.files()) {
             checkSession(ssh,plan);
@@ -84,6 +85,35 @@ final class ManagerSetup {
             mv "$d.incoming" "$d"
             if command -v sync >/dev/null 2>&1; then sync; fi
             """+"echo 'STAGED_INACTIVE="+operation+"'\n";
+    }
+    static String remove(SshClient ssh) throws Exception {
+        ssh.requireWiredInstall();
+        String id=newOperation();
+        SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
+        String command=BootstrapPreflight.omapCommand(probe.output());
+        byte[] script=("set -u\nLC_ALL=C\nexport LC_ALL\n"+
+            "[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
+            "mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n"+
+            "mount -o remount rw /fs/sda1 || true\nmount -o remount,rw /fs/sda1 || true\n"+
+            "dest=/fs/sda0/opt/nbtpm-removed-"+id+"\n"+
+            "[ ! -e \"$dest\" ] && [ ! -L \"$dest\" ] || exit 43\nmkdir \"$dest\" || exit 44\n"+
+            "move_if() { if [ -e \"$1\" ] || [ -L \"$1\" ]; then mv \"$1\" \"$2\" || exit 45; fi; }\n"+
+            "move_if /fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager \"$dest/NpmManager\"\n"+
+            "move_if /fs/sda0/opt/nbtpm \"$dest/nbtpm\"\n"+
+            "move_if /var/opt/nbtpm \"$dest/var-nbtpm\"\n"+
+            "move_if /var/opt/nbtpm-bootstrap.lock \"$dest/bootstrap.lock\"\n"+
+            "for d in /fs/sda0/opt/nbtpm-setup-* /var/opt/nbtpm-setup-* /var/opt/nbtpm-bootstrap-*.state /var/opt/nbtpm-bootstrap-*.lock-done /var/opt/nbtpm-bootstrap-*.lock-failed; do\n"+
+            "  [ -e \"$d\" ] || [ -L \"$d\" ] || continue\n"+
+            "  base=${d##*/}\n"+
+            "  mv \"$d\" \"$dest/$base\" || exit 46\n"+
+            "done\n"+
+            "mount -o remount ro /fs/sda1 || true\nmount -o remount ro /fs/sda0 || true\n"+
+            "echo REMOVED="+id+"\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        SshClient.Result result=ssh.execute(command,script,120000);
+        if(result.exitCode()!=0 || !result.output().contains("REMOVED="+id))
+            throw new IOException("Remove failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
+        return "Store files moved aside to /fs/sda0/opt/nbtpm-removed-"+id+"\nAndroid Auto was not removed.\n"+result.output();
     }
     private static void checkSession(SshClient ssh,Plan plan) throws IOException {
         if(!ssh.isConnected() || ssh.generation()!=plan.session() || Thread.currentThread().isInterrupted()) throw new IOException("SSH session changed or setup cancelled; no automatic retry");

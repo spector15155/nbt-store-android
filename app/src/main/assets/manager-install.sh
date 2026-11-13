@@ -12,7 +12,7 @@ case "$OPERATION" in *[!0-9a-f]*|'') echo 'Invalid operation ID' >&2; exit 2;; e
 case "$DIGEST" in *[!0-9a-f]*|'') echo 'Invalid bundle digest' >&2; exit 2;; esac
 [ "${#DIGEST}" -eq 64 ] || { echo 'Invalid bundle digest' >&2; exit 2; }
 
-SRC="/var/opt/nbtpm-setup-$OPERATION"
+SRC="/fs/sda0/opt/nbtpm-setup-$OPERATION"
 HELPER='/fs/sda0/opt/nbtpm'
 PLUGIN='/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager'
 TXBASE='/fs/sda0/opt/nbtpm-bootstrap'
@@ -124,6 +124,7 @@ cleanup() {
         fi
     fi
     if [ "$rw_attempted" -eq 1 ]; then
+        mount -o remount ro /fs/sda1 || true
         if mount -o remount ro /fs/sda0; then
             rw=0
             readonly_verified=1
@@ -158,13 +159,18 @@ rw_attempted=1
 # with a test file. The mount command's exit code is not the proof.
 mount -o remount rw /fs/sda0 || true
 mount -o remount,rw /fs/sda0 || true
+mount -o remount rw /fs/sda1 || true
+mount -o remount,rw /fs/sda1 || true
 mount -o remount rw / || true
 mount -o remount,rw / || true
-rm -f /fs/sda0/opt/.nbtaa_wtest
-echo ok > /fs/sda0/opt/.nbtaa_wtest || fail 'filesystem is still read-only after remount'
+rm -f /fs/sda0/opt/.nbtaa_wtest /var/opt/.nbtaa_wtest
+echo ok > /fs/sda0/opt/.nbtaa_wtest || fail 'application volume is still read-only after remount'
+echo ok > /var/opt/.nbtaa_wtest || fail 'settings volume /var/opt is still read-only after remount'
 wtest=$(cat /fs/sda0/opt/.nbtaa_wtest 2>/dev/null || true)
-rm -f /fs/sda0/opt/.nbtaa_wtest
-[ "$wtest" = ok ] || fail 'filesystem is still read-only after remount'
+vtest=$(cat /var/opt/.nbtaa_wtest 2>/dev/null || true)
+rm -f /fs/sda0/opt/.nbtaa_wtest /var/opt/.nbtaa_wtest
+[ "$wtest" = ok ] || fail 'application volume is still read-only after remount'
+[ "$vtest" = ok ] || fail 'settings volume /var/opt is still read-only after remount'
 rw=1
 if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync read-write app volume'; fi
 

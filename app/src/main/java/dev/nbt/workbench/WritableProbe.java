@@ -17,19 +17,30 @@ final class WritableProbe {
             case "$(uname -n)" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac
             mount -o remount rw /fs/sda0 || true
             mount -o remount,rw /fs/sda0 || true
+            mount -o remount rw /fs/sda1 || true
+            mount -o remount,rw /fs/sda1 || true
             mount -o remount rw / || true
             mount -o remount,rw / || true
-            target=/fs/sda0/opt/.nbtaa_wtest
-            rm -f "$target"
-            echo ok > "$target" || { echo STILL_READ_ONLY; exit 1; }
-            got=$(cat "$target" 2>/dev/null || true)
-            rm -f "$target"
-            if [ "$got" = ok ]; then echo WRITABLE; else echo STILL_READ_ONLY; exit 1; fi
+            prove() {
+              target=$1
+              label=$2
+              rm -f "$target"
+              echo ok > "$target" 2>/dev/null || { echo "$label=STILL_READ_ONLY"; return 1; }
+              got=$(cat "$target" 2>/dev/null || true)
+              rm -f "$target"
+              if [ "$got" = ok ]; then echo "$label=WRITABLE"; return 0; fi
+              echo "$label=STILL_READ_ONLY"
+              return 1
+            }
+            ok=0
+            prove /fs/sda0/opt/.nbtaa_wtest SDA0 || ok=1
+            prove /var/opt/.nbtaa_wtest VAR || ok=1
+            exit $ok
             """;
         SshClient.Result result = ssh.execute(command, script.getBytes(StandardCharsets.US_ASCII), 20000);
         String text = result.output() + (result.stderr().isEmpty() ? "" : "\n" + result.stderr());
-        if (result.exitCode() == 0 && result.output().contains("WRITABLE"))
-            return "Fake system writable: the test file was written on /fs/sda0/opt.\n" + text;
-        return "Fake system writable did not stick. The volume is still read-only.\n" + text;
+        if (result.exitCode() == 0 && result.output().contains("SDA0=WRITABLE") && result.output().contains("VAR=WRITABLE"))
+            return "Fake system writable: both /fs/sda0 and /var/opt accepted a test file.\n" + text;
+        return "Fake system writable is incomplete. Install needs both /fs/sda0 and /var/opt (/fs/sda1).\n" + text;
     }
 }

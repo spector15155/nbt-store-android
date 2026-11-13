@@ -39,7 +39,7 @@ class FinalInstallTests(unittest.TestCase):
         else:
             shell_root = str(self.root)
         self.shell_root = shell_root
-        self.src = self.root / "var/opt" / f"nbtpm-setup-{OP}"
+        self.src = self.root / "fs/sda0/opt" / f"nbtpm-setup-{OP}"
         self.src.mkdir(parents=True)
         (self.root / "dev").mkdir(parents=True, exist_ok=True)
         (self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins").mkdir(parents=True)

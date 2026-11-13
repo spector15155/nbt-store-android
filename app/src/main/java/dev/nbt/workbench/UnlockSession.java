@@ -53,7 +53,7 @@ public final class UnlockSession implements AutoCloseable {
     private volatile HsfzGuard guard;
 
     public String enable(Network vehicle, Network internet, String gateway, String diag,
-                         String mac, String vin, Consumer<String> progress) throws Exception {
+                         String mac, String vin, Consumer<String> progress, String proxyHost, int proxyPort) throws Exception {
         if (vehicle == null || internet == null) throw new IllegalArgumentException("Both vehicle and Internet networks are required");
         Commands.host(gateway);
         final byte[] identity = RelayCodec.identity(diag, mac, vin);
@@ -81,10 +81,15 @@ public final class UnlockSession implements AutoCloseable {
             if (cancelled || done.isDone()) throw new IOException("Relay operation cancelled; remote completion unknown");
             report(reporter, "Connected to diagnostic gateway");
 
+            Proxy relayProxy = Proxy.NO_PROXY;
+            if (proxyHost != null && !proxyHost.isEmpty()) {
+                relayProxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxyHost, proxyPort));
+                report(reporter, "Using an HTTP proxy for the relay server");
+            }
             OkHttpClient ok = new OkHttpClient.Builder()
                     .socketFactory(internet.getSocketFactory())
                     .dns(host -> Arrays.asList(internet.getAllByName(host)))
-                    .proxy(Proxy.NO_PROXY)
+                    .proxy(relayProxy)
                     .retryOnConnectionFailure(false)
                     // This provider does not answer WebSocket pongs; a 20s ping closed live sessions.
                     // The reference installer also waits up to five minutes with no read timeout.

@@ -21,12 +21,12 @@ final class WorkbenchUi {
     private final LinearLayout root,pages;
     private final List<ScrollView> screens=new ArrayList<>();
     private final List<Button> actions=new ArrayList<>(),diagnostics=new ArrayList<>(),steps=new ArrayList<>();
-    final EditText host,port,user,password,pin,gateway;
+    final EditText host,port,user,password,pin,gateway,proxyHost,proxyPort;
     final CheckBox legacy,customCredentials,manualGateway;
     final RadioGroup transport;
     private final RadioButton enetChoice,wifiChoice;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,fakeWritable,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,fakeWritable,removeStore,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
@@ -101,6 +101,9 @@ final class WorkbenchUi {
         manualGateway=new CheckBox(a);manualGateway.setText("Use a manual diagnostic gateway");manualGateway.setTextColor(INK);manualGateway.setMinHeight(dp(48));activationAdvanced.addView(manualGateway);
         gateway=field(activationAdvanced,"Diagnostic gateway IPv4 (optional)","Discovered automatically",false);gateway.setInputType(InputType.TYPE_CLASS_PHONE);gateway.setEnabled(false);
         manualGateway.setOnCheckedChangeListener((button,checked)->{gateway.setEnabled(checked&&!busyNow&&!connectedNow);audit.accept("Manual diagnostic gateway "+(checked?"enabled":"disabled"));});
+        proxyHost=field(activationAdvanced,"HTTP proxy host","Empty for a direct connection",false);
+        proxyPort=field(activationAdvanced,"HTTP proxy port","8080",false);proxyPort.setInputType(InputType.TYPE_CLASS_NUMBER);
+        hint(activationAdvanced,"The proxy is used only to reach the SSH enable server. The connection to the car stays direct. Leave both fields empty for no proxy.");
         hint(card,"Relay activation is experimental. Cancellation cannot undo commands already sent.");
 
         page=page("Store version","The version shipped in this APK is selected automatically.");
@@ -117,6 +120,7 @@ final class WorkbenchUi {
         Button reportInstead=button(card,"Collect report instead of installing",false);actions.add(reportInstead);diagnostics.add(reportInstead);reportInstead.setOnClickListener(v->requestReport());
         stageManager=button(card,"Install now",true);actions.add(stageManager);
         fakeWritable=button(card,"Fake system writable",false);actions.add(fakeWritable);diagnostics.add(fakeWritable);
+        removeStore=button(card,"Remove store",false);actions.add(removeStore);diagnostics.add(removeStore);
         precheckManager=button(card,"Run checks only",false);actions.add(precheckManager);diagnostics.add(precheckManager);
         hint(card,"The installer verifies copies and the read-only volume state. The native startup restrictions stay in place. Installation and recovery have not been qualified on your HU.");
         reconcileManager=button(card,"Check previous installation",false);actions.add(reconcileManager);diagnostics.add(reconcileManager);
@@ -190,7 +194,7 @@ final class WorkbenchUi {
         routeHelp.setText(wifiMode()?"Keep the phone on the existing CarPlay Wi-Fi used by Android Auto. The app does not join or reconfigure networks. SSH must already be enabled; no relay or installation is available over Wi-Fi.":"Connect USB-C Ethernet → ENET → vehicle OBD port. Internet is needed only for relay SSH activation.");
         update(busyNow,connectedNow,false);
     }
-    void update(boolean busy,boolean connected,boolean unlocking){busyNow=busy;connectedNow=connected;connection.setText(connected?(wifiMode()?"HU connected · Wi-Fi read-only":"HU connected · ENET"):"Connect your head unit");progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);for(Button b:actions)b.setEnabled(!busy);for(Button b:diagnostics)b.setEnabled(!busy&&connected);connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy&&!connected);disconnect.setEnabled(connected||busy);cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveWireless.setEnabled(wirelessReady&&!busy);enable.setEnabled(!busy&&!connected&&!wifiMode());findExistingSsh.setEnabled(!busy&&!connected);findExistingSsh.setVisibility(wifiMode()?View.GONE:View.VISIBLE);manualGateway.setEnabled(!busy&&!connected&&!wifiMode());gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected&&!wifiMode());enetChoice.setEnabled(!busy&&!connected);wifiChoice.setEnabled(!busy&&!connected);wifiSettings.setEnabled(!busy&&!connected);forgetHost.setEnabled(!busy&&!connected);refreshSteps();}
+    void update(boolean busy,boolean connected,boolean unlocking){busyNow=busy;connectedNow=connected;connection.setText(connected?(wifiMode()?"HU connected · Wi-Fi read-only":"HU connected · ENET"):"Connect your head unit");progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);for(Button b:actions)b.setEnabled(!busy);for(Button b:diagnostics)b.setEnabled(!busy&&connected);connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy&&!connected);disconnect.setEnabled(connected||busy);cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveWireless.setEnabled(wirelessReady&&!busy);enable.setEnabled(!busy&&!connected&&!wifiMode());findExistingSsh.setEnabled(!busy&&!connected);findExistingSsh.setVisibility(wifiMode()?View.GONE:View.VISIBLE);manualGateway.setEnabled(!busy&&!connected&&!wifiMode());gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected&&!wifiMode());proxyHost.setEnabled(!busy&&!connected&&!wifiMode());proxyPort.setEnabled(!busy&&!connected&&!wifiMode());enetChoice.setEnabled(!busy&&!connected);wifiChoice.setEnabled(!busy&&!connected);wifiSettings.setEnabled(!busy&&!connected);forgetHost.setEnabled(!busy&&!connected);refreshSteps();}
     void message(String message){output.setText(message);String first=message.split("\\n",2)[0];operation.setText((first.length()>75?first.substring(0,72)+"…":first)+" · Activity →");}
     private LinearLayout page(String title,String subtitle){ScrollView s=new ScrollView(activity);s.setFillViewport(true);LinearLayout c=column();c.setPadding(dp(18),dp(20),dp(18),dp(20));TextView h=text(title,28,INK);h.setTypeface(null,Typeface.BOLD);c.addView(h);hint(c,subtitle);s.addView(c);pages.addView(s,new LinearLayout.LayoutParams(-1,-1));screens.add(s);return c;}
     private LinearLayout card(LinearLayout p,String title,String subtitle){LinearLayout c=column();c.setPadding(dp(18),dp(18),dp(18),dp(18));c.setBackground(shape(SURFACE,16));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(16);p.addView(c,lp);TextView t=text(title,18,INK);t.setTypeface(null,Typeface.BOLD);c.addView(t);hint(c,subtitle);return c;}

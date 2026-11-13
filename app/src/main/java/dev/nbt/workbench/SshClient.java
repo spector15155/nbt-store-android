@@ -165,7 +165,7 @@ final class SshClient implements AutoCloseable {
         requireWiredInstall();
         if (source == null || !source.isFile()) throw new IOException("Source file is unavailable");
         if (maxBytes < 1) throw new IllegalArgumentException("Invalid upload size limit");
-        if (remoteDirectory == null || !remoteDirectory.matches("(?:/var/opt|/net/hu-omap/var/opt)/nbtpm-setup-[0-9a-f]{32}"))
+        if (remoteDirectory == null || !remoteDirectory.matches("(?:/fs/sda0/opt|/net/hu-omap/fs/sda0/opt)/nbtpm-setup-[0-9a-f]{32}"))
             throw new IllegalArgumentException("Invalid staging directory");
         if (!"bootstrap.npm".equals(leaf) && !"nbtpm-inspect".equals(leaf) && !"nbtpm".equals(leaf)
                 && !"nbtpm-boot-guard".equals(leaf) && !"libNpmManager.so".equals(leaf)
@@ -185,20 +185,27 @@ final class SshClient implements AutoCloseable {
 
     /** Reference installer path: stream the file with {@code cat > path} when the HU has no SFTP subsystem. */
     private void uploadByShell(Session s, File source, String target, int maxBytes) throws Exception {
-        if (!target.matches("(?:/var/opt|/net/hu-omap/var/opt)/nbtpm-setup-[0-9a-f]{32}/[A-Za-z0-9._-]+"))
+        if (!target.matches("(?:/fs/sda0/opt|/net/hu-omap/fs/sda0/opt)/nbtpm-setup-[0-9a-f]{32}/[A-Za-z0-9._-]+"))
             throw new IOException("Refusing shell upload outside staging");
-        String quoted = "'" + target + "'";
         byte[] local = java.nio.file.Files.readAllBytes(source.toPath());
         if (local.length > maxBytes || local.length != source.length()) throw new IOException("Upload exceeds size limit");
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         digest.update(local);
         byte[] expected = digest.digest();
-        int wrote = shellTransfer(s, "cat > " + quoted, local, null, 180000);
-        if (wrote != 0) throw new IOException("Shell upload failed (exit " + wrote + ")");
+        shellTransfer(s, shellCat(target, true), local, null, 180000);
         MessageDigest remote = MessageDigest.getInstance("SHA-256");
-        int read = shellTransfer(s, "cat " + quoted, null, remote, 180000);
-        if (read != 0 || !MessageDigest.isEqual(expected, remote.digest()))
+        shellTransfer(s, shellCat(target, false), null, remote, 180000);
+        if (!MessageDigest.isEqual(expected, remote.digest()))
             throw new IOException("Shell upload readback did not match source");
+    }
+
+    /** Jacinto cannot create files through /net/hu-omap/var because /var is a symlink. Run cat on hu-omap. */
+    private static String shellCat(String target, boolean write) {
+        boolean remote = target.startsWith("/net/hu-omap/");
+        String path = remote ? target.substring("/net/hu-omap".length()) : target;
+        String cat = (write ? "cat > '" : "cat '") + path + "'";
+        if (!remote) return cat;
+        return "on -f /net/hu-omap/ /bin/sh -c \"" + cat + "\"";
     }
 
     private int shellTransfer(Session s, String command, byte[] stdin, MessageDigest sink, int timeoutMillis) throws Exception {
@@ -225,7 +232,9 @@ final class SshClient implements AutoCloseable {
             }
             int code = channel.getExitStatus();
             if (code < 0) throw new IOException("Shell transfer ended without an exit status");
-            commandObserver.accept("shell transfer " + command, new Result(code, sink == null ? "[upload bytes not logged]" : "[readback hashed; not logged]", error.toString("UTF-8")));
+            String stderr = error.toString("UTF-8").trim();
+            commandObserver.accept("shell transfer " + command, new Result(code, sink == null ? "[upload bytes not logged]" : "[readback hashed; not logged]", stderr));
+            if (code != 0) throw new IOException("Shell transfer failed (exit " + code + ")" + (stderr.isEmpty() ? "" : ": " + stderr));
             return code;
         } finally { channel.disconnect(); }
     }
@@ -245,8 +254,8 @@ final class SshClient implements AutoCloseable {
                 throw new IOException("Staging directory ownership or permissions are unsafe");
             String suffix = remoteDirectory.substring(remoteDirectory.lastIndexOf('/'));
             String resolvedDirectory = ch.realpath(remoteDirectory);
-            if (!resolvedDirectory.equals("/var/opt" + suffix)
-                    && !resolvedDirectory.equals("/net/hu-omap/var/opt" + suffix))
+            if (!resolvedDirectory.equals("/fs/sda0/opt" + suffix)
+                    && !resolvedDirectory.equals("/net/hu-omap/fs/sda0/opt" + suffix))
                 throw new IOException("Staging directory resolves outside the approved paths");
             String target = remoteDirectory + "/" + leaf;
             try {
