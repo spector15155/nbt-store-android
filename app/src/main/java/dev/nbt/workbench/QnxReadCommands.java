@@ -2,7 +2,7 @@ package dev.nbt.workbench;
 
 /** Finite read-only shell commands. No remote input is interpolated into a command. */
 final class QnxReadCommands {
-    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE }
+    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER }
     static final String[] NETWORK_NAMES={"identity","interfaces","routes","sockets","interface_stats","pf_rules","pf_nat","forwarding","available_tools"};
     private static final String[] NETWORK_READS={
         "uname -s; uname -n; uname -r; uname -m; uname -p; echo \"SOCK=${SOCK-unset}\"",
@@ -12,6 +12,7 @@ final class QnxReadCommands {
         "for p in /dev/socket /sock2/dev/socket /sock3/dev/socket /usr/libexec/sftp-server /usr/lib/ssh/sftp-server /usr/sbin/sshd /proc/boot/sshd; do if [ -e \"$p\" ]; then ls -ld \"$p\"; fi; done"
     };
     static final String[] FILES={"/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
+    static final String[] COMPARE_FILES={"/fs/sda0/opt/hmi/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
     static final String[][] STATES={
         {"manager_core","/fs/sda0/opt/nbtpm"},
         {"manager_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"},
@@ -45,7 +46,12 @@ final class QnxReadCommands {
     static String command(boolean remote,Kind kind,int index){
         return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(script(kind,index));
     }
-    static int itemCount(Kind kind){return kind==Kind.NETWORK?NETWORK_READS.length:(kind==Kind.METADATA || kind==Kind.FILE)?FILES.length:1;}
+    static int itemCount(Kind kind){
+        if(kind==Kind.NETWORK)return NETWORK_READS.length;
+        if(kind==Kind.METADATA || kind==Kind.FILE)return FILES.length;
+        if(kind==Kind.COMPARE)return COMPARE_FILES.length;
+        return 1;
+    }
     static String entryNetworkCommand(int index){
         if(index<0 || index>=NETWORK_READS.length)throw new IllegalArgumentException("Unknown network check");
         return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+NETWORK_READS[index]+"\n");
@@ -53,7 +59,7 @@ final class QnxReadCommands {
     static boolean allowed(String command,boolean fileOnly){
         if(!fileOnly)for(int i=0;i<NETWORK_READS.length;i++)if(entryNetworkCommand(i).equals(command))return true;
         for(boolean remote:new boolean[]{false,true})for(Kind kind:Kind.values()){
-            if(fileOnly && kind!=Kind.FILE)continue;
+            if(fileOnly && kind!=Kind.FILE && kind!=Kind.COMPARE)continue;
             int count=itemCount(kind);
             for(int index=0;index<count;index++)if(command(remote,kind,index).equals(command))return true;
         }
@@ -85,9 +91,58 @@ final class QnxReadCommands {
                 String target=kind==Kind.LOGS?"/var/opt/nbtpm/manager.log":"/var/opt/nbtpm/status";
                 body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Manager "+(kind==Kind.LOGS?"log":"status")+": $result (may not be installed yet)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\n"+(kind==Kind.LOGS?"tail -n 100 ":"cat ")+quote(target)+"\n";break;
             case STORE: body=storeBody();break;
+            case COMPARE:
+                body=GUARD+check(COMPARE_FILES[index])+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(COMPARE_FILES[index])+" ] && [ -r "+quote(COMPARE_FILES[index])+" ] || exit 72\nexec cat "+quote(COMPARE_FILES[index])+"\n";
+                break;
+            case LAUNCHER: body=launcherBody();break;
             default: throw new IllegalArgumentException("Unknown diagnostic command");
         }
         return ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+body;
+    }
+    private static String launcherBody(){
+        StringBuilder body=new StringBuilder(2048);
+        body.append("""
+            echo NBTPM-LAUNCHER-1
+            if command -v pidin >/dev/null 2>&1; then
+              shown=0
+              pidin -F '%a %A %n' 2>/dev/null | while IFS= read -r line; do
+                case $line in
+                  *HmiMain*)
+                    shown=$((shown+1))
+                    [ "$shown" -le 8 ] || break
+                    echo "hmi=$line"
+                    ;;
+                esac
+              done
+              shown=0
+              pidin ar 2>/dev/null | while IFS= read -r line; do
+                case $line in
+                  *HmiMain*)
+                    shown=$((shown+1))
+                    [ "$shown" -le 8 ] || break
+                    [ "${#line}" -gt 180 ] && line=truncated
+                    echo "argv=$line"
+                    ;;
+                esac
+              done
+            else
+              echo "pidin=unavailable"
+            fi
+            """);
+        for(String dir:new String[]{"/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/bin","/fs/sda0/opt/hmi/ID5/bin","/proc/boot"}){
+            body.append("if [ -d ").append(quote(dir)).append(" ] && [ ! -L ").append(quote(dir)).append(" ]; then\n");
+            body.append("  n=0\n  for item in ").append(quote(dir)).append("/*; do\n");
+            body.append("    [ -e \"$item\" ] || continue\n    n=$((n+1))\n    [ \"$n\" -le 30 ] || break\n    base=${item##*/}\n");
+            body.append("    case $base in *[!A-Za-z0-9._+-]*) echo \"name=skipped\";; *) echo \"name=").append(dir).append("/$base\";; esac\n");
+            body.append("  done\nelse\n  echo \"dir=").append(dir).append(" absent\"\nfi\n");
+        }
+        for(String file:new String[]{"/fs/sda0/opt/conn/bin/start_webserver.sh","/fs/sda0/opt/hmi/bin/start_hmi.sh","/fs/sda0/opt/hmi/ID5/bin/start_hmi.sh"}){
+            body.append("if [ -f ").append(quote(file)).append(" ] && [ ! -L ").append(quote(file)).append(" ]; then\n");
+            body.append("  c=$(grep -c HmiMain3D ").append(quote(file)).append(" 2>/dev/null || true)\n");
+            body.append("  echo \"hits=").append(file).append(" $c\"\nelse\n  echo \"hits=").append(file).append(" absent\"\nfi\n");
+        }
+        body.append("echo END-NBTPM-LAUNCHER\n");
+        return body.toString();
     }
     /** Read-only store facts: tools, mount text, USB names, plugin names and fixed boot-file markers. */
     private static String storeBody(){

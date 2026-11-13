@@ -39,16 +39,20 @@ final class ManagerSetup {
             "mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n"+
             "[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\nchmod 700 '"+ram+"'\n";
         requireSuccess(ssh.execute(plan.command(),create.getBytes(StandardCharsets.US_ASCII),15000),"RAM staging creation");
+        int helpers=0;
         for(File file:bundle.files()) {
+            if(!helperFile(file.getName())) continue;
             checkSession(ssh,plan);
             progress.accept("Transferring and verifying "+file.getName());
             ssh.uploadRam(file,transfer,file.getName(),32*1024*1024);
+            helpers++;
         }
+        if(helpers!=4) throw new IOException("Diagnostic kit is incomplete; the HMI plugin was not sent");
         checkSession(ssh,plan);
-        progress.accept("Installing manager into final paths; do not switch off power");
+        progress.accept("Installing diagnostics into /opt/nbtpm. The HMI plugin is not copied.");
         SshClient.Result result=ssh.execute(plan.command(),installer.getBytes(StandardCharsets.US_ASCII),120000);
-        requireSuccess(result,"Initial manager installation");
-        if(!result.output().trim().equals("INSTALLED_STARTUP_BLOCKED="+operation)) throw new IOException("Unexpected completion response; inspect operation "+operation+" before retrying");
+        requireSuccess(result,"Diagnostic installation");
+        if(!result.output().trim().equals("INSTALLED_HELPER_ONLY="+operation)) throw new IOException("Unexpected completion response; inspect operation "+operation+" before retrying");
         return "/fs/sda0/opt/nbtpm";
     }
     static String installScript(String operation,String digest,String template) throws IOException {
@@ -114,6 +118,9 @@ final class ManagerSetup {
         if(result.exitCode()!=0 || !result.output().contains("REMOVED="+id))
             throw new IOException("Remove failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
         return "Store files moved aside to /fs/sda0/opt/nbtpm-removed-"+id+"\nAndroid Auto was not removed.\n"+result.output();
+    }
+    private static boolean helperFile(String name) {
+        return "bootstrap.npm".equals(name) || "nbtpm-inspect".equals(name) || "nbtpm".equals(name) || "nbtpm-boot-guard".equals(name);
     }
     private static void checkSession(SshClient ssh,Plan plan) throws IOException {
         if(!ssh.isConnected() || ssh.generation()!=plan.session() || Thread.currentThread().isInterrupted()) throw new IOException("SSH session changed or setup cancelled; no automatic retry");

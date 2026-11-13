@@ -2,6 +2,7 @@ package dev.nbt.workbench;
 
 import android.app.*;
 import android.content.Intent;
+import java.io.File;
 import java.io.InputStream;
 import java.io.IOException;
 import android.os.Bundle;
@@ -71,7 +72,8 @@ public final class MainActivity extends Activity {
         ui.collectReport.setOnClickListener(v->collectHuReport());
         ui.exportReport.setOnClickListener(v->saveHuReport());
         ui.collectStorePlan.setOnClickListener(v->collectStorePlan());
-        ui.fakeWritable.setOnClickListener(v->fakeWritable());
+        ui.compareHmi.setOnClickListener(v->compareHmi());
+        ui.findLauncher.setOnClickListener(v->findLauncher());
         ui.removeStore.setOnClickListener(v->confirmRemoveStore());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
@@ -86,27 +88,8 @@ public final class MainActivity extends Activity {
             Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("application/zip");
             try{startActivityForResult(picker,PICK_MANAGER);}catch(android.content.ActivityNotFoundException e){show("No document picker available");}
         });
-        ui.precheckManager.setOnClickListener(v -> {ui.select(4);run(() -> {managerPlan=ManagerSetup.inspect(ssh);return managerPlan.report().summary();});});
         ui.useBundled.setOnClickListener(v -> loadBundledStore());
         ui.stageManager.setOnClickListener(v -> prepareManagerInstall());
-        ui.reconcileManager.setOnClickListener(v -> {ui.select(4);run(() -> {
-            String saved=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
-            java.util.regex.Matcher op=java.util.regex.Pattern.compile("(?m)^operation=([0-9a-f]{32})$").matcher(saved);
-            java.util.regex.Matcher hash=java.util.regex.Pattern.compile("(?m)^digest=([0-9a-f]{64})$").matcher(saved);
-            if(!op.find() || !hash.find())return "No saved setup operation to check.";
-            ManagerSetup.Plan plan=ManagerSetup.inspect(ssh);
-            String prefix=plan.command().startsWith("on ")?"/net/hu-omap":"";
-            boolean finalInstall=saved.contains("mode=final-install\n");
-            String path=finalInstall?prefix+"/var/opt/nbtpm-bootstrap-"+op.group(1)+".state":prefix+"/var/opt/nbtpm-stage-"+op.group(1);
-            String markerState=new String(ssh.readRemoteFile(finalInstall?path:path+"/state.txt",8192),java.nio.charset.StandardCharsets.US_ASCII);
-            String expected=finalInstall?"NBTPM-INSTALL-1\noperation="+op.group(1)+"\ndigest="+hash.group(1)+"\nstatus=installed\nhmi_startup=blocked\n":"NBTPM-STAGED-1\noperation="+op.group(1)+"\ndigest="+hash.group(1)+"\nactivation=blocked\n";
-            if(!markerState.equals(expected))throw new IOException("Previous setup is not confirmed complete. Keep its journal and backups; do not automatically retry. State: "+markerState);
-            byte[] manifest=ssh.readRemoteFile(finalInstall?prefix+"/fs/sda0/opt/nbtpm/bootstrap.npm":path+"/bootstrap.npm",8192);
-            byte[] digest=java.security.MessageDigest.getInstance("SHA-256").digest(manifest);
-            StringBuilder actual=new StringBuilder();for(byte b:digest)actual.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
-            if(!actual.toString().equals(hash.group(1)))throw new IOException("Staged manifest does not match the saved receipt");
-            return (finalInstall?"Final-path installation receipt":"Previous inactive staging receipt")+" and bootstrap manifest match the saved operation. Payload files have not been revalidated. Native HMI startup remains blocked.\n"+path;
-        });});
         String receipt=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
         if(!receipt.isEmpty())show("Previous initial setup operation:\n"+receipt+"\nNo automatic retry. Read the operation result before changing or restarting the HU.");
         watchConnectionNetwork();
@@ -213,19 +196,33 @@ public final class MainActivity extends Activity {
     private void confirmRemoveStore(){
         if(busy || !ssh.isConnected()){show("Connect SSH over ENET before removing the store.");return;}
         if(ssh.isReadOnlyConnection() || ui.wifiMode()){show("Removing the store requires ENET.");return;}
-        new AlertDialog.Builder(this).setTitle("Remove the store from the head unit?")
-            .setMessage("This moves Plugin Manager files aside under /fs/sda0/opt/nbtpm-removed-.... Android Auto stays installed. The volume is made writable for the move, then returned read-only. The iDrive menu is not restarted.")
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Remove store cancelled",""))
-            .setPositiveButton("Remove store",(d,w)->{
+        new AlertDialog.Builder(this).setTitle("Remove diagnostics from the head unit?")
+            .setMessage("This moves /opt/nbtpm and any NpmManager plugin directory aside under /fs/sda0/opt/nbtpm-removed-.... Android Auto stays installed. The volume is made writable for the move, then returned read-only. The iDrive menu is not restarted.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Remove diagnostics cancelled",""))
+            .setPositiveButton("Remove diagnostics",(d,w)->{
                 ui.select(4);
                 run(()->ManagerSetup.remove(ssh));
             }).show();
     }
-    private void fakeWritable(){
-        if(busy || !ssh.isConnected()){show("Connect SSH over ENET first.");return;}
-        if(ssh.isReadOnlyConnection() || ui.wifiMode()){show("Fake system writable requires ENET. Wi-Fi stays read-only.");return;}
+    private void compareHmi(){
+        if(busy || !ssh.isConnected()){show("Connect SSH before comparing the HMI binary.");return;}
+        File plugin=null;
+        if(managerBundle!=null)for(File file:managerBundle.files())if(file.getName().equals("libNpmManager.so"))plugin=file;
+        File selected=plugin;
         ui.select(4);
-        run(()->WritableProbe.run(ssh));
+        run(()->HmiBinaryCheck.compare(ssh,selected,message->runOnUiThread(()->{if(!isDestroyed())show(message);})));
+    }
+    private void findLauncher(){
+        if(busy || !ssh.isConnected()){show("Connect SSH before looking for the HMI startup command.");return;}
+        ui.select(4);
+        run(()->{
+            SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+            if(probe.exitCode()!=0)throw new IOException("Could not identify the SSH node");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(probe.output()));
+            SshClient.Result result=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.LAUNCHER,0),null,20000);
+            if(result.exitCode()!=0)throw new IOException("HMI startup read failed (exit "+result.exitCode()+"). "+result.stderr());
+            return result.output();
+        });
     }
     private void collectStorePlan(){
         if(busy || !ssh.isConnected()){show("Connect SSH before collecting the store plan report. No installation is required.");return;}
@@ -297,8 +294,8 @@ public final class MainActivity extends Activity {
         if(plan==null || plan.session()!=ssh.generation() || System.nanoTime()-plan.createdNanos()>60_000_000_000L){show("Run Check HU for initial setup in Review, then confirm within 60 seconds.");ui.select(4);return;}
         if(plan.report().blocked()){show("Initial installation blocked. Existing manager files, device profile, lock or recovery state must be inspected; nothing will be overwritten.");ui.select(4);return;}
         new AlertDialog.Builder(this).setTitle("Install manager to the head unit?")
-            .setMessage("Verified SSH endpoint: "+ssh.verifiedEndpoint()+"\nVersion: "+selectedKitName+"\nKit: "+selected.digest()+"\n\nConfirm the vehicle is parked with stable power and that this local build is trusted. The installer makes the application volume writable, executes the diagnostic reader, and installs tools into /opt/nbtpm and the native plugin into HMI's Plugins/NpmManager directory. It returns the volume to read-only.\n\nThis native plugin has not been tested on your HU. Loading it can crash HMI even before its startup checks. The compiled firmware and one-shot startup gates remain in place; this installer does not bypass them. Automatic boot recovery is not installed.\n\nNo automatic HMI restart or retry. Existing manager installations are refused.")
-            .setNegativeButton("Cancel",(cancelDialog,cancelWhich)->sessionLog.record("ACTION","Dialog cancelled","")).setPositiveButton("Install manager",(d,w)->{
+            .setMessage("Verified SSH endpoint: "+ssh.verifiedEndpoint()+"\nVersion: "+selectedKitName+"\nKit: "+selected.digest()+"\n\nConfirm the vehicle is parked with stable power and that this local build is trusted. The installer makes the application volume writable, executes the diagnostic reader, and installs nbtpm-inspect, nbtpm and nbtpm-boot-guard into /opt/nbtpm. It writes a deny-local-packages profile and returns the volume to read-only.\n\nlibNpmManager.so stays on the phone. Plugins/NpmManager is not created. Android Auto is not changed.\n\nNo automatic HMI restart or retry. Existing manager installations are refused.")
+            .setNegativeButton("Cancel",(cancelDialog,cancelWhich)->sessionLog.record("ACTION","Dialog cancelled","")).setPositiveButton("Install diagnostics",(d,w)->{
                 String operation=ManagerSetup.newOperation();
                 ui.select(4);
                 run(() -> {
@@ -308,8 +305,8 @@ public final class MainActivity extends Activity {
                         String template;
                         try(InputStream asset=getAssets().open("manager-install.sh")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=asset.read(buffer))!=-1){if(bytes.size()+n>120000)throw new IOException("Installer asset exceeds limit");bytes.write(buffer,0,n);}template=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII);}
                         String destination=ManagerSetup.install(ssh,selected,plan,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-                        boolean saved=getPreferences(MODE_PRIVATE).edit().putString("manager_setup_receipt","INSTALLED - HMI STARTUP BLOCKED\n"+receipt).commit();
-                        return "Manager installed in final locations\nTools: "+destination+"\nPlugin: /fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager\nKit: "+selected.digest()+"\n\nApplication volume returned read-only. No restart performed. HMI startup is still blocked by the native firmware/arm checks; installation does not establish hardware compatibility. No automatic boot recovery has been configured."+(saved?"":"\nWarning: completed receipt could not be saved on phone.");
+                        boolean saved=getPreferences(MODE_PRIVATE).edit().putString("manager_setup_receipt","INSTALLED - HELPER ONLY\n"+receipt).commit();
+                        return "Diagnostics installed\nTools: "+destination+"\nPlugin directory was not created\nKit: "+selected.digest()+"\n\nApplication volume returned read-only. No restart performed. libNpmManager.so stayed on the phone. Android Auto was not changed."+(saved?"":"\nWarning: completed receipt could not be saved on phone.");
                     }catch(Exception e){throw new IOException("Setup completion unconfirmed. Do not retry automatically. Reference: "+operation+". Inspect the persistent installation journal and retained transaction files; changes may already have reached final paths. "+e.getMessage(),e);}
                 });
             }).show();

@@ -133,5 +133,15 @@ class ReadScriptTests(unittest.TestCase):
         self.assertNotIn("nbt-aa-tile hook",text)
         self.assertEqual(after-before,{Path("read.sh")})
 
+    def test_launcher_probe_lists_no_bodies_when_tools_are_missing(self):
+        result=self.run_script("LAUNCHER")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stderr,b"")
+        text=result.stdout.replace(b"\r\n",b"\n").decode("utf-8")
+        self.assertIn("NBTPM-LAUNCHER-1\n",text)
+        self.assertIn("pidin=unavailable\n",text)
+        self.assertIn("hits=",text)
+        self.assertIn("END-NBTPM-LAUNCHER\n",text)
+
 
 if __name__=="__main__":unittest.main()

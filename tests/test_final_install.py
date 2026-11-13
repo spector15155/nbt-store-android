@@ -77,22 +77,34 @@ class FinalInstallTests(unittest.TestCase):
         return subprocess.run([self.shell, str(self.install_script)], cwd=self.root,
                               env=env, text=True, capture_output=True)
 
-    def test_installs_all_files_and_exact_blocked_receipt(self):
+    def test_installs_helper_only_and_leaves_plugin_directory_absent(self):
+        neighbor = self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad"
+        neighbor.mkdir()
+        (neighbor / "keep").write_text("android-auto")
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), f"INSTALLED_STARTUP_BLOCKED={OP}")
+        self.assertEqual(result.stdout.strip(), f"INSTALLED_HELPER_ONLY={OP}")
         helper = self.root / "fs/sda0/opt/nbtpm"
         plugin = self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager"
-        for name in HELPER_FILES + PLUGIN_FILES:
-            target = (helper if name in HELPER_FILES else plugin) / name
+        self.assertFalse(plugin.exists())
+        self.assertEqual((neighbor / "keep").read_text(), "android-auto")
+        probe = self.root / "mode-probe"
+        probe.write_text("x")
+        probe.chmod(0o600)
+        modes_stick = (probe.stat().st_mode & 0o777) == 0o600
+        for name in HELPER_FILES:
+            target = helper / name
             self.assertEqual(target.read_text(), "fixture " + name) if name != "nbtpm-inspect" else None
-            expected_mode = 0o755 if name in {"nbtpm-inspect", "nbtpm", "nbtpm-boot-guard"} else (0o600 if name == "bootstrap.npm" else 0o644)
-            self.assertEqual(target.stat().st_mode & 0o777, expected_mode)
+            if modes_stick:
+                expected_mode = 0o755 if name in {"nbtpm-inspect", "nbtpm", "nbtpm-boot-guard"} else 0o600
+                self.assertEqual(target.stat().st_mode & 0o777, expected_mode)
+        for name in PLUGIN_FILES:
+            self.assertFalse((helper / name).exists())
         self.assertEqual((self.root / "var/opt/nbtpm/device.conf").read_text(),
                          f"NBTPM-DEVICE-1 {FP} deny-local-packages\n")
         receipt = self.root / "var/opt" / f"nbtpm-bootstrap-{OP}.state"
         self.assertEqual(receipt.read_text(),
-                         f"NBTPM-INSTALL-1\noperation={OP}\ndigest={DIGEST}\nstatus=installed\nhmi_startup=blocked\n")
+                         f"NBTPM-INSTALL-1\noperation={OP}\ndigest={DIGEST}\nstatus=helper-only\nplugin=withheld\nhmi_startup=blocked\n")
         self.assertFalse((self.root / "var/opt/nbtpm/volume-uncertain").exists())
         self.assertEqual(self.log.read_text().splitlines()[0], "-o remount rw " + self.shell_root + "/fs/sda0")
         self.assertEqual(self.log.read_text().splitlines()[-1], "-o remount ro " + self.shell_root + "/fs/sda0")
@@ -124,22 +136,23 @@ class FinalInstallTests(unittest.TestCase):
         self.assertFalse((self.root / "var/opt/nbtpm/device.conf").exists())
         self.assertFalse((self.root / "var/opt/nbtpm/volume-uncertain").exists())
 
-    def test_plugin_rename_failure_rolls_back_new_helper_and_profile(self):
-        self.put_command("mv", "case \"$2\" in */NpmManager) exit 1;; esac\nexec /usr/bin/mv \"$@\"")
+    def test_existing_plugin_directory_refuses_before_remount(self):
+        plugin = self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager"
+        plugin.mkdir()
+        (plugin / "keep").write_text("already published")
         result = self.run_install()
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((plugin / "keep").read_text(), "already published")
         self.assertFalse((self.root / "fs/sda0/opt/nbtpm").exists())
-        self.assertFalse((self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager").exists())
-        self.assertFalse((self.root / "var/opt/nbtpm/device.conf").exists())
-        self.assertTrue((self.root / "fs/sda0/opt/nbtpm-bootstrap" / OP / "quarantine-helper").is_dir())
+        self.assertFalse(self.log.exists())
 
     def test_failed_readonly_remount_keeps_uncertainty_and_never_reports_success(self):
         result = self.run_install({"FAIL_RO": "1"})
         self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("INSTALLED_STARTUP_BLOCKED=", result.stdout)
+        self.assertNotIn("INSTALLED_HELPER_ONLY=", result.stdout)
         self.assertTrue((self.root / "var/opt/nbtpm/volume-uncertain").exists())
         self.assertTrue((self.root / "fs/sda0/opt/nbtpm").is_dir())
-        self.assertTrue((self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager").is_dir())
+        self.assertFalse((self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager").exists())
         self.assertTrue((self.root / "var/opt/nbtpm-bootstrap.lock").is_dir())
 
     def test_readonly_probe_is_not_required_for_success(self):
@@ -147,7 +160,7 @@ class FinalInstallTests(unittest.TestCase):
         probe.write_text(probe.read_text().replace('readonly) echo APP_VOLUME_READ_ONLY', 'readonly) exit 1; echo APP_VOLUME_READ_ONLY'))
         result=self.run_install()
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('INSTALLED_STARTUP_BLOCKED=',result.stdout)
+        self.assertIn('INSTALLED_HELPER_ONLY=',result.stdout)
         self.assertFalse((self.root/'var/opt/nbtpm/volume-uncertain').exists())
 
     def test_old_kit_refused_before_mount_or_lock(self):
@@ -159,14 +172,14 @@ class FinalInstallTests(unittest.TestCase):
         self.assertFalse((self.root/'var/opt/nbtpm-bootstrap.lock').exists())
         self.assertFalse((self.root/'fs/sda0/opt/nbtpm').exists())
 
-    def test_signal_after_plugin_rename_rolls_back_owned_directories(self):
-        self.put_command('mv', 'case "$2" in */NpmManager) /usr/bin/mv "$@" || exit 1; kill -TERM "$PPID"; exit 0;; esac\nexec /usr/bin/mv "$@"')
+    def test_signal_after_helper_rename_rolls_back_owned_directory(self):
+        self.put_command('mv', 'case "$2" in */nbtpm) /usr/bin/mv "$@" || exit 1; kill -TERM "$PPID"; exit 0;; esac\nexec /usr/bin/mv "$@"')
         result=self.run_install()
         self.assertNotEqual(result.returncode,0)
         self.assertFalse((self.root/'fs/sda0/opt/nbtpm').exists())
         self.assertFalse((self.root/'fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager').exists())
         self.assertFalse((self.root/'var/opt/nbtpm/device.conf').exists())
-        self.assertTrue((self.root/'fs/sda0/opt/nbtpm-bootstrap'/OP/'quarantine-plugin').is_dir())
+        self.assertTrue((self.root/'fs/sda0/opt/nbtpm-bootstrap'/OP/'quarantine-helper').is_dir())
 
     def test_signal_after_profile_rename_removes_only_own_profile(self):
         self.put_command('mv', 'case "$2" in */device.conf) /usr/bin/mv "$@" || exit 1; kill -TERM "$PPID"; exit 0;; esac\nexec /usr/bin/mv "$@"')

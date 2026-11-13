@@ -24,7 +24,6 @@ UNCERTAIN="$STATE/volume-uncertain"
 PROFILE="$STATE/device.conf"
 PROFILE_TMP="$STATE/device-$OPERATION.tmp"
 OWN_HELPER="$TX/helper-publish-intent"
-OWN_PLUGIN="$TX/plugin-publish-intent"
 
 lines() { for line do echo "$line" || return 1; done; }
 fail() { echo "INSTALL-FAILED: $*" >&2; exit 1; }
@@ -65,7 +64,7 @@ for p in "$TXBASE" "$TX" "$LOCK" "$JOURNAL" "$UNCERTAIN" "$PROFILE" "$PROFILE_TM
 done
 [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ] || fail 'bootstrap lock already exists; inspect stale operation'
 
-for f in bootstrap.npm nbtpm-inspect nbtpm nbtpm-boot-guard libNpmManager.so NpmManager.manifest NpmManager.xml NpmManager_ALL_Texts.zip NpmManager_ALL_Images.zip; do
+for f in bootstrap.npm nbtpm-inspect nbtpm nbtpm-boot-guard; do
     safe_file "$SRC/$f" && [ -s "$SRC/$f" ] || fail "missing or unsafe upload: $f"
 done
 chmod 700 "$SRC/nbtpm-inspect" || fail 'cannot execute staged diagnostic from RAM'
@@ -85,7 +84,6 @@ rw_attempted=0
 rw=0
 readonly_verified=0
 published_helper=0
-published_plugin=0
 profile_created=0
 rollback_ok=1
 finished=0
@@ -140,9 +138,9 @@ cleanup() {
         fi
     fi
     if [ "$result" -eq 0 ] && [ "$finished" -eq 1 ]; then
-        lines "NBTPM-INSTALL-1" "operation=$OPERATION" "digest=$DIGEST" "status=installed" "hmi_startup=blocked" > "$JOURNAL" || result=1
+        lines "NBTPM-INSTALL-1" "operation=$OPERATION" "digest=$DIGEST" "status=helper-only" "plugin=withheld" "hmi_startup=blocked" > "$JOURNAL" || result=1
         if [ "$result" -eq 0 ]; then absent "/var/opt/nbtpm-bootstrap-$OPERATION.lock-done" && mv "$LOCK" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-done" || result=1; fi
-        if [ "$result" -eq 0 ]; then echo "INSTALLED_STARTUP_BLOCKED=$OPERATION"; fi
+        if [ "$result" -eq 0 ]; then echo "INSTALLED_HELPER_ONLY=$OPERATION"; fi
     elif [ "$rw_attempted" -eq 1 ] && [ "$rollback_ok" -eq 1 ] && [ "$rw" -eq 0 ] && [ "$readonly_verified" -eq 1 ]; then
         absent "/var/opt/nbtpm-bootstrap-$OPERATION.lock-failed" && mv "$LOCK" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-failed" 2>/dev/null || :
     fi
@@ -175,25 +173,20 @@ rw=1
 if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync read-write app volume'; fi
 
 # Recheck final and transaction paths after remount. Existing paths are never replaced.
+# The HMI plugin directory is not created: this step publishes diagnostics only.
 for p in "$HELPER" "$PLUGIN"; do absent "$p" || fail "final path appeared during setup: $p"; done
 if ! safe_dir "$TXBASE"; then absent "$TXBASE" || fail 'unsafe transaction base'; mkdir "$TXBASE" || fail 'cannot create transaction base'; safe_dir "$TXBASE" || fail 'unsafe transaction base'; fi
 absent "$TX" || fail 'transaction path already exists'
 mkdir "$TX" || fail 'cannot create transaction directory'
-mkdir "$TX/helper" "$TX/plugin" || fail 'cannot create transaction subdirectories'
+mkdir "$TX/helper" || fail 'cannot create transaction subdirectory'
 for f in bootstrap.npm nbtpm-inspect nbtpm nbtpm-boot-guard; do
     cp "$SRC/$f" "$TX/helper/$f" || fail "copy failed: $f"
     diff "$SRC/$f" "$TX/helper/$f" >/dev/null || fail "copy verification failed: $f"
 done
-for f in libNpmManager.so NpmManager.manifest NpmManager.xml NpmManager_ALL_Texts.zip NpmManager_ALL_Images.zip; do
-    cp "$SRC/$f" "$TX/plugin/$f" || fail "copy failed: $f"
-    diff "$SRC/$f" "$TX/plugin/$f" >/dev/null || fail "copy verification failed: $f"
-done
 chmod 755 "$TX/helper/nbtpm-inspect" "$TX/helper/nbtpm" "$TX/helper/nbtpm-boot-guard" || fail 'cannot set executable permissions'
 chmod 600 "$TX/helper/bootstrap.npm" || fail 'cannot set bootstrap manifest permissions'
-chmod 644 "$TX/plugin/libNpmManager.so" "$TX/plugin/NpmManager.manifest" "$TX/plugin/NpmManager.xml" "$TX/plugin/NpmManager_ALL_Texts.zip" "$TX/plugin/NpmManager_ALL_Images.zip" || fail 'cannot set resource permissions'
 lines "operation=$OPERATION helper" > "$TX/helper/.nbtpm-operation" || fail 'cannot record helper ownership'
-lines "operation=$OPERATION plugin" > "$TX/plugin/.nbtpm-operation" || fail 'cannot record plugin ownership'
-chmod 755 "$TX/helper" "$TX/plugin" || fail 'cannot set directory permissions'
+chmod 755 "$TX/helper" || fail 'cannot set directory permissions'
 
 # The diagnostic executable is the only kit program this transaction runs.
 capabilities=$("$TX/helper/nbtpm-inspect" capabilities) || fail 'staged diagnostic capability check failed'
@@ -217,14 +210,8 @@ lines "operation=$OPERATION helper" > "$OWN_HELPER" || fail 'cannot write helper
 if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync helper publication intent'; fi
 published_helper=1
 mv "$TX/helper" "$HELPER" || fail 'cannot publish helper directory'
-lines "NBTPM-INSTALL-1" "operation=$OPERATION" "digest=$DIGEST" "phase=publishing-plugin-last" "fingerprint=$fingerprint" > "$JOURNAL" || fail 'cannot update journal'
-absent "$PLUGIN" || fail 'plugin destination appeared'
-lines "operation=$OPERATION plugin" > "$OWN_PLUGIN" || fail 'cannot write plugin publication intent'
-if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync plugin publication intent'; fi
-published_plugin=1
-mv "$TX/plugin" "$PLUGIN" || fail 'cannot publish plugin directory'
 for f in bootstrap.npm nbtpm-inspect nbtpm nbtpm-boot-guard; do diff "$SRC/$f" "$HELPER/$f" >/dev/null || fail "final helper verification failed: $f"; done
-for f in libNpmManager.so NpmManager.manifest NpmManager.xml NpmManager_ALL_Texts.zip NpmManager_ALL_Images.zip; do diff "$SRC/$f" "$PLUGIN/$f" >/dev/null || fail "final plugin verification failed: $f"; done
+absent "$PLUGIN" || fail 'plugin path appeared during helper install'
 [ "$(cat "$PROFILE")" = "NBTPM-DEVICE-1 $fingerprint deny-local-packages" ] || fail 'device profile verification failed'
 lines "NBTPM-INSTALL-1" "operation=$OPERATION" "digest=$DIGEST" "phase=verified" "fingerprint=$fingerprint" > "$JOURNAL" || fail 'cannot update journal'
 if command -v sync >/dev/null 2>&1; then sync || fail 'cannot sync completed install'; fi

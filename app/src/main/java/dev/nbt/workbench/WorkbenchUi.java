@@ -26,7 +26,7 @@ final class WorkbenchUi {
     final RadioGroup transport;
     private final RadioButton enetChoice,wifiChoice;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,precheckManager,stageManager,fakeWritable,removeStore,reconcileManager,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
@@ -92,8 +92,6 @@ final class WorkbenchUi {
         connect=button(card,"Connect automatically",true);actions.add(connect);
         findExistingSsh=button(card,"Find already enabled SSH",false);actions.add(findExistingSsh);
         disconnect=button(card,"Disconnect",false);
-        Button reportFromSsh=button(card,"Collect HU report without installing",false);actions.add(reportFromSsh);diagnostics.add(reportFromSsh);reportFromSsh.setOnClickListener(v->requestReport());
-        Button storeFromSsh=button(card,"Collect store plan report",false);actions.add(storeFromSsh);diagnostics.add(storeFromSsh);storeFromSsh.setOnClickListener(v->requestStorePlan());
         card=card(page,"Enable SSH automatically","ENET only. The diagnostic gateway and vehicle identity are discovered without SSH. No HU IP entry is required. Confirm the vehicle, then the app activates SSH, locates its address and connects.");
         enable=button(card,"Find car & enable SSH",true);actions.add(enable);
         LinearLayout activationAdvanced=column();activationAdvanced.setVisibility(View.GONE);
@@ -114,16 +112,15 @@ final class WorkbenchUi {
         hint(card,"Local ZIPs must contain a complete manager bootstrap kit. Generic plugin ZIPs and installer scripts are refused. Use a trusted build.");
         card=card(page,"Native startup is still restricted","The included store is a development snapshot. Its native firmware allowlist is empty. Files can be installed, but the store will not start in iDrive until its native firmware and startup requirements are met.");
 
-        page=page("Install","The app checks the HU before presenting the final confirmation.");
-        card=card(page,"Install the selected store","Tools go to /opt/nbtpm and the plugin to HMI Plugins/NpmManager. Existing installations are refused. HMI is not restarted automatically.");
+        page=page("Install","Read-only checks come first. Diagnostics are copied only after you confirm.");
+        card=card(page,"Read-only checks","These commands do not remount, copy files, or start HMI.");
+        compareHmi=button(card,"Compare HMI binary",true);actions.add(compareHmi);diagnostics.add(compareHmi);
+        findLauncher=button(card,"Find HMI startup",false);actions.add(findLauncher);diagnostics.add(findLauncher);
+        card=card(page,"Install diagnostics","Tools go to /opt/nbtpm. libNpmManager.so stays on the phone and Plugins/NpmManager is not created. Existing installations are refused.");
         installState=text("Connect SSH and select a valid store kit first.",14,MUTED);card.addView(installState);
-        Button reportInstead=button(card,"Collect report instead of installing",false);actions.add(reportInstead);diagnostics.add(reportInstead);reportInstead.setOnClickListener(v->requestReport());
-        stageManager=button(card,"Install now",true);actions.add(stageManager);
-        fakeWritable=button(card,"Fake system writable",false);actions.add(fakeWritable);diagnostics.add(fakeWritable);
-        removeStore=button(card,"Remove store",false);actions.add(removeStore);diagnostics.add(removeStore);
-        precheckManager=button(card,"Run checks only",false);actions.add(precheckManager);diagnostics.add(precheckManager);
-        hint(card,"The installer verifies copies and the read-only volume state. The native startup restrictions stay in place. Installation and recovery have not been qualified on your HU.");
-        reconcileManager=button(card,"Check previous installation",false);actions.add(reconcileManager);diagnostics.add(reconcileManager);
+        stageManager=button(card,"Install diagnostics",true);actions.add(stageManager);
+        removeStore=button(card,"Remove diagnostics",false);actions.add(removeStore);diagnostics.add(removeStore);
+        hint(card,"Install copies nbtpm-inspect, nbtpm and nbtpm-boot-guard, then returns the volume to read-only. HMI is not restarted.");
 
         page=page("Activity","Progress, installation results and recovery references.");
         card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");
@@ -167,8 +164,6 @@ final class WorkbenchUi {
     }
     void offerAccess(){if(current==0)select(1);}
     void offerVersion(){if(current==1)select(2);}
-    private void requestReport(){collectReport.performClick();}
-    private void requestStorePlan(){collectStorePlan.performClick();}
     private void requestConnection(){select(1);connect.performClick();}
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
@@ -182,7 +177,7 @@ final class WorkbenchUi {
         boolean ready=(current==0&&(vehicleReady||connectedNow))||(current==1&&connectedNow)||(current==2&&kitReady);
         next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
         stageManager.setEnabled(!busyNow&&connectedNow&&kitReady&&!wifiMode());
-        installState.setText(wifiMode()?"CarPlay Wi-Fi is read-only. Disconnect and select ENET in Connect for initial installation.":!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to check this HU and review installation. Native HMI startup remains restricted.");
+        installState.setText(wifiMode()?"CarPlay Wi-Fi is read-only. Disconnect and select ENET in Connect for initial installation.":!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to install diagnostics into /opt/nbtpm. The HMI plugin stays on the phone.");
     }
     boolean wifiMode(){return transport.getCheckedRadioButtonId()==wifiChoice.getId();}
     void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
