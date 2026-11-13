@@ -1,14 +1,20 @@
 # NBT Store Installer for Android
 
-Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only.
+Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET, with read-only access over existing CarPlay Wi-Fi. Dark theme only.
 
-**Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: Ethernet-bound SSH, mandatory host-key fingerprint verification, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics, disconnect, and opt-in legacy SSH algorithms. Credentials remain in memory and are not saved.
+**Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: network-bound SSH over ENET or existing Wi-Fi, mandatory host-key fingerprint verification, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics, disconnect, and opt-in legacy SSH algorithms. Wi-Fi sessions allow diagnostics only. Credentials remain in memory and are not saved.
 
 Ethernet discovery finds vehicle identity and SSH address candidates. SSH activation rechecks the selected gateway and uses a confirmed relay session. The initial installer places manager files in their final directories. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation, log export and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). Offline protocol tests are included. See [reference inspection](docs/REFERENCE.md). A debug APK can be built locally. Phone and HU testing is still pending.
 
 ## Diagnose before installing
 
 Connect using existing SSH, then choose **Collect HU report** in Activity (also linked from SSH and Install). Save the result with **Save report JSON**. The collector does not upload or execute a program, install the store, remount a volume, clear recovery markers or enable SSH. An incomplete report remains exportable and is labelled as incomplete. See [DIAGNOSTIC_REPORT.md](docs/DIAGNOSTIC_REPORT.md).
+
+## CarPlay Wi-Fi
+
+Keep the phone connected to the car's existing CarPlay Wi-Fi. Select **CarPlay Wi-Fi · read-only access** in Connect, then **Check CarPlay Wi-Fi SSH**. Connect with the HU's Wi-Fi address, credentials and independently verified SSH fingerprint. The address used over ENET may not work over Wi-Fi.
+
+Discovery checks only port 22 on at most four on-link CarPlay/gateway candidates. A manual on-link private IPv4 address and SSH port are supported. The app does not join a network, read Wi-Fi credentials, query vehicle identity over Wi-Fi, activate SSH or change the HU firewall. Initial installation stays ENET-only. Wireless Android Auto does not prove that SSH is reachable. See [WIRELESS_ACCESS.md](docs/WIRELESS_ACCESS.md).
 
 ## Build
 
@@ -28,13 +34,15 @@ For Android Studio, open this directory and select JDK 17 as the Gradle JDK. For
 
 Output: `app/build/outputs/apk/debug/app-debug.apk`. This APK uses a development signing key. General third-party plugin installation is unavailable. SSH activation sends diagnostic commands after confirmation.
 
+Android controls permission to install APKs from each source and Play Protect checks. The app cannot suppress these prompts; signing an APK does not make it a verified download. See [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance).
+
 The project uses the maintained JSch fork. Dependency source: https://github.com/mwiede/jsch
 Build compatibility: https://developer.android.com/build/releases/about-agp
 
 ## Steps
 
-1. **Connect:** search for the car or enter addresses manually.
-2. **SSH:** use existing SSH or confirm relay activation, then connect with a verified host key.
+1. **Connect:** choose ENET or existing CarPlay Wi-Fi, check access or enter addresses manually.
+2. **SSH:** use existing SSH or confirm relay activation over ENET, then connect with a verified host key.
 3. **Version:** the bundled snapshot is selected automatically. Use **Choose local store ZIP** to select another trusted manager bootstrap kit, or **Use bundled version** to switch back.
 4. **Install:** **Install now** checks the HU and opens the final confirmation. **Run checks only** is available separately.
 
@@ -58,7 +66,7 @@ A diagnostic gateway is not necessarily the SSH host. A banner does not prove th
 
 ## Connection
 
-The current preview requires an Android Ethernet `Network`, an enabled SSH server (or the experimental activation below), its address, username/password, and a host-key fingerprint verified through an existing trusted connection. The diagnostic gateway and SSH host can be different machines. Ethernet tethering is not yet supported by the network binding implementation.
+The current preview requires an accessible Android Ethernet or Wi-Fi `Network`, an enabled SSH server (or the experimental ENET activation below), its address, username/password, and a host-key fingerprint verified through an existing trusted connection. The diagnostic gateway and SSH host can be different machines. Initial installation and activation require Ethernet. Ethernet tethering is not yet supported by the network binding implementation.
 
 All project text is English. No parent repository source or build output is required.
 
@@ -87,6 +95,9 @@ With JDK 17+ and Python:
 ```sh
 python tests/test_bundled_store.py
 python tests/test_manager_bundle.py
+python tests/test_wifi_access.py
+python tests/test_hu_report.py
+python tests/test_hu_collector.py
 ```
 
 The native transaction tests require a POSIX host and mock QNX-specific commands. No test connects to a real HU.

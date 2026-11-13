@@ -22,6 +22,7 @@ final class ManagerSetup {
     }
     static String newOperation() { return UUID.randomUUID().toString().replace("-",""); }
     static String install(SshClient ssh,ManagerBundle.ImportedBundle bundle,Plan plan,String operation,String template,Consumer<String> progress) throws Exception {
+        ssh.requireWiredInstall();
         if(!operation.matches("[0-9a-f]{32}")) throw new IOException("Invalid setup operation");
         String installer=installScript(operation,bundle.digest(),template);
         ManagerBundle.revalidate(bundle);

@@ -120,7 +120,7 @@ public final class AutoDiscovery {
         }
     }
 
-    private static boolean hasSshBanner(Network network, String host, long overallDeadline) {
+    static boolean hasSshBanner(Network network, String host, long overallDeadline) {
         long probeDeadline = Math.min(overallDeadline,
                 System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SOCKET_TIMEOUT_MS));
         try (Socket socket = new Socket()) {

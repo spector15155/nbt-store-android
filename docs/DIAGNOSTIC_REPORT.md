@@ -4,7 +4,7 @@ This is the first investigation step before native store installation. It does n
 
 ## Collect and save
 
-1. Connect ENET and establish an existing SSH session with a verified host key. SSH activation is a separate optional operation and is not part of collection.
+1. Select ENET or existing CarPlay Wi-Fi and establish an existing SSH session with a verified host key. SSH activation is a separate ENET-only optional operation and is not part of collection. See [WIRELESS_ACCESS.md](WIRELESS_ACCESS.md).
 2. Open **Activity → Collect HU report**. Shortcuts are also available on SSH and Install.
 3. Wait for completion. The collector reads through the existing connection and routes to `hu-omap` when SSH terminates on `hu-jacinto`.
 4. Choose **Save report JSON** and select a destination in Android's document picker. No report is sent automatically. A cloud destination selected in the picker is managed by that provider.
@@ -41,3 +41,13 @@ python tests/test_hu_collector.py
 ```
 
 These tests use synthetic firmware and a fake SSH/SFTP transport. They never access a vehicle or change a real mount.
+
+## Android export check
+
+Build `:app:assembleDebugAndroidTest`, install both debug APKs on an API 29+ emulator, then run:
+
+```sh
+adb -s emulator-5554 shell am instrument -w dev.nbt.workbench.test/dev.nbt.workbench.ReportExportInstrumentation
+```
+
+The check supplies a synthetic report and intercepts the document-picker result. It verifies the app's save button, callback and actual ContentResolver write, then deletes its own fixture document. It uses no SSH or vehicle. It does not test interaction with the system picker or cloud providers. Production export supports API 26+.

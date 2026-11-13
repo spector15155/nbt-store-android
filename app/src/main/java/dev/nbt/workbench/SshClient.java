@@ -23,8 +23,13 @@ final class SshClient implements AutoCloseable {
     private volatile Session session;
     private volatile long sessionGeneration;
     private volatile String verifiedEndpoint = "";
+    private volatile boolean readOnlyConnection=true;
     void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy) throws Exception {
+        connect(network,host,port,user,password,pin,legacy,false);
+    }
+    void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy,boolean readOnly) throws Exception {
         close(); Commands.host(host); Commands.pin(pin);
+        readOnlyConnection=readOnly;
         final long attemptGeneration = sessionGeneration;
         if (port < 1 || port > 65535 || !user.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException("Invalid port or username");
         JSch jsch = new JSch();
@@ -76,6 +81,7 @@ final class SshClient implements AutoCloseable {
         if (s == null || !s.isConnected()) throw new IOException("Connect first");
         if (command == null || command.isEmpty()) throw new IllegalArgumentException("Command is required");
         if (stdin == null) stdin = new byte[0];
+        if(readOnlyConnection)ReadOnlySshPolicy.check(command,stdin);
         if (stdin.length > 128 * 1024) throw new IllegalArgumentException("Input limit is 128 KiB");
         if (timeoutMillis < 1 || timeoutMillis > 120_000) throw new IllegalArgumentException("Timeout must be between 1 and 120000 ms");
 
@@ -123,6 +129,7 @@ final class SshClient implements AutoCloseable {
     }
 
     void uploadRam(File source, String remoteDirectory, String leaf, int maxBytes) throws Exception {
+        requireWiredInstall();
         if (source == null || !source.isFile()) throw new IOException("Source file is unavailable");
         if (maxBytes < 1) throw new IllegalArgumentException("Invalid upload size limit");
         if (remoteDirectory == null || !remoteDirectory.matches("(?:/dev/shmem|/net/hu-omap/dev/shmem)/nbtpm-setup-[0-9a-f]{32}"))
@@ -289,6 +296,10 @@ final class SshClient implements AutoCloseable {
         return (ChannelSftp)current.openChannel("sftp");
     }
     long generation() { return sessionGeneration; }
+    boolean isReadOnlyConnection(){return readOnlyConnection;}
+    void requireWiredInstall()throws IOException{
+        if(!isConnected() || readOnlyConnection)throw new IOException("Initial installation requires a verified ENET SSH session; Wi-Fi is read-only.");
+    }
     String verifiedEndpoint() { return verifiedEndpoint; }
 
     private static void checkTransfer(long deadline) throws IOException {
@@ -297,5 +308,5 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = ""; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = ""; readOnlyConnection=true; sessionGeneration++; if (s != null) s.disconnect(); }
 }

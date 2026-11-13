@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -47,7 +48,7 @@ class HuCollectorTest(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        cls.classpath = str(cls.classes) + ";" + str(jsch)
+        cls.classpath = os.pathsep.join((str(cls.classes), str(jsch)))
 
     @classmethod
     def tearDownClass(cls):

@@ -10,6 +10,7 @@
 | AW006 | Partial | Read-only HU report collection and JSON export implemented. No VIN, MAC, SSH endpoint, credentials, profile/log contents or firmware binaries are exported. Log export and debugger attachment remain pending. |
 | AW007 | Unsupported | vLinker BM Bluetooth diagnostic adapters do not have a documented transparent IP/SSH transport. Require a proven transport implementation before enabling this option. |
 | AW008 | Pending | APK build and Android Lint are configured with SDK 35/JDK 17. Phone tests remain: lifecycle, Ethernet loss, authentication failure, host-key changes, and output limits. |
+| AW009 | Experimental | Existing CarPlay Wi-Fi supports read-only SSH diagnostics. Discovery probes at most four on-link gateway/CarPlay candidates; manual targets must be private and on-link. SSH commands are allowlisted and uploads/install are refused. Android 16 network visibility, SSH reachability and connection-loss behavior need physical validation. No wireless activation, catalog or package installation yet. |
 
 ## SSH activation
 
