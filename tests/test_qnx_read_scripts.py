@@ -40,6 +40,7 @@ class ReadScriptTests(unittest.TestCase):
         source=subprocess.run(["java","-cp",self.classes.name,"dev.nbt.workbench.ReadScriptDriver",kind,str(index)],check=True,capture_output=True,text=True).stdout
         source=source.replace("PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin",f"PATH='{self.posix}/test-bin':/bin:/usr/bin")
         source=source.replace("/fs/sda0",self.posix+"/fs/sda0").replace("'/fs'","'"+self.posix+"/fs'")
+        source=source.replace("/fs/sda1",self.posix+"/fs/sda1")
         source=source.replace("/var/opt",self.posix+"/var/opt").replace("'/var'","'"+self.posix+"/var'")
         source=re.sub(r"(?<!sda0)/opt/conn", self.posix+"/opt/conn", source)
         source=source.replace("'/opt'", "'"+self.posix+"/opt'")
@@ -101,6 +102,67 @@ class ReadScriptTests(unittest.TestCase):
         self.assertIn(b"pending_transaction=absent",result.stdout)
         self.assertEqual(after-before,{Path("read.sh")})
 
+    def make_shell_link(self,target,link):
+        link.parent.mkdir(parents=True,exist_ok=True)
+        target_posix=self.posix+"/"+str(target.relative_to(self.root)).replace("\\","/")
+        link_posix=self.posix+"/"+str(link.relative_to(self.root)).replace("\\","/")
+        env=dict(os.environ)
+        if os.name=="nt" and target.is_dir():
+            env.update(NBTPM_TEST_LINK=str(link),NBTPM_TEST_TARGET=str(target))
+            created=subprocess.run(["powershell","-NoProfile","-NonInteractive","-Command",'New-Item -ItemType Junction -Path $env:NBTPM_TEST_LINK -Target $env:NBTPM_TEST_TARGET -ErrorAction Stop | Out-Null'],env=env,capture_output=True)
+            if created.returncode!=0:self.skipTest("Windows junction unavailable")
+            result=subprocess.run([self.shell,"-c",'test -L "$1"',"link-test",link_posix],capture_output=True)
+        else:
+            if os.name=="nt":env["MSYS"]="winsymlinks:sys"
+            result=subprocess.run([self.shell,"-c",'ln -s "$1" "$2" && test -L "$2"',"link-test",target_posix,link_posix],env=env,capture_output=True)
+        if result.returncode!=0:self.skipTest("Shell symlink creation unavailable: "+result.stderr.decode("utf-8","replace"))
+
+    def test_known_var_alias_reads_real_markers_and_logs_without_writes(self):
+        state=self.root/"fs/sda1/opt/nbtpm";state.mkdir(parents=True)
+        (state/"device.conf").write_text("test-profile")
+        (state/"manager.log").write_text("marker from the real log\n")
+        self.make_shell_link(self.root/"fs/sda1",self.root/"var")
+        result=self.run_script("STATES")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b"device_profile=present",result.stdout)
+        self.assertIn(b"hmi_arm=absent",result.stdout)
+        result=self.run_script("LOGS")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b"marker from the real log",result.stdout)
+        self.assertEqual((state/"device.conf").read_text(),"test-profile")
+        result=self.run_script("PATH_LAYOUT")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b"NBTPM-PATH-LAYOUT-1",result.stdout)
+        self.assertIn(b"END-NBTPM-PATH-LAYOUT",result.stdout)
+
+    def test_unapproved_var_alias_is_refused(self):
+        outside=self.root/"other/opt/nbtpm";outside.mkdir(parents=True)
+        (outside/"manager.log").write_text("MUST-NOT-BE-READ")
+        (self.root/"fs/sda1").mkdir()
+        self.make_shell_link(self.root/"other",self.root/"var")
+        result=self.run_script("LOGS")
+        self.assertIn(b"unsafe_symlink",result.stdout)
+        self.assertNotIn(b"MUST-NOT-BE-READ",result.stdout)
+
+    def test_log_symlink_below_approved_var_root_is_refused(self):
+        state=self.root/"fs/sda1/opt/nbtpm";state.mkdir(parents=True)
+        outside=self.root/"outside-log";outside.write_text("MUST-NOT-BE-READ")
+        self.make_shell_link(self.root/"fs/sda1",self.root/"var")
+        self.make_shell_link(outside,state/"manager.log")
+        result=self.run_script("LOGS")
+        self.assertIn(b"unsafe_symlink",result.stdout)
+        self.assertNotIn(b"MUST-NOT-BE-READ",result.stdout)
+
+    def test_state_directory_link_below_approved_var_root_is_refused(self):
+        (self.root/"fs/sda1/opt").mkdir(parents=True)
+        outside=self.root/"other-state";outside.mkdir()
+        (outside/"manager.log").write_text("MUST-NOT-BE-READ")
+        self.make_shell_link(self.root/"fs/sda1",self.root/"var")
+        self.make_shell_link(outside,self.root/"fs/sda1/opt/nbtpm")
+        result=self.run_script("LOGS")
+        self.assertIn(b"unsafe_symlink",result.stdout)
+        self.assertNotIn(b"MUST-NOT-BE-READ",result.stdout)
+
     def test_store_readiness_reads_usb_and_boot_marker_without_writing(self):
         plugins=self.root/"fs/sda0/opt/hmi/ID5/data/ro/Plugins/NbtAad"
         plugins.mkdir(parents=True)
@@ -132,6 +194,35 @@ class ReadScriptTests(unittest.TestCase):
         self.assertIn("END-NBTPM-STORE-READY\n",text)
         self.assertNotIn("nbt-aa-tile hook",text)
         self.assertEqual(after-before,{Path("read.sh")})
+
+    def test_installed_plugin_and_helper_reads_are_exact_and_missing_is_not_empty_success(self):
+        plugin=self.root/"fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/libNpmManager.so"
+        helper=self.root/"fs/sda0/opt/nbtpm/nbtpm-inspect"
+        for path in (plugin,helper):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b"exact\x00payload\xff")
+        for index in (0,5):
+            result=self.run_script("INSTALLED_FILE",index)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(result.stdout,b"exact\x00payload\xff")
+        result=self.run_script("INSTALLED_FILE",1)
+        self.assertEqual(result.returncode,71)
+        self.assertEqual(result.stdout,b"")
+        result=self.run_script("INSTALLATION")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b"plugin_install_lock=absent",result.stdout)
+        self.assertIn(b"libNpmManager.so",result.stdout)
+        self.assertIn(b"END-NBTPM-INSTALLATION",result.stdout)
+
+    def test_hmi_reads_only_request_named_process_and_memory_listing(self):
+        pidin=self.bin/"pidin"
+        pidin.write_text('#!/bin/sh\n[ "$1" = -p ] && [ "$2" = HmiMain3D ] || exit 91\ncase "$3" in -F) [ "$4" = "%a %n" ] || exit 92; echo "123 /opt/hmi/ID5/bin/HmiMain3D";; memory) echo "libNpmManager.so @40000000 32K";; *) exit 93;; esac\n',newline="\n")
+        pidin.chmod(0o755)
+        for kind,expected in (("HMI_PROCESS",b"123 /opt/hmi/ID5/bin/HmiMain3D"),("HMI_MEMORY",b"libNpmManager.so @40000000 32K")):
+            result=self.run_script(kind)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn(expected,result.stdout)
+            self.assertEqual(result.stderr,b"")
 
     def test_launcher_probe_lists_no_bodies_when_tools_are_missing(self):
         result=self.run_script("LAUNCHER")

@@ -22,7 +22,9 @@ public final class MainActivity extends Activity {
     private volatile int unlockGeneration;
     private CheckBox legacy;
     private boolean busy;
-    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105;
+    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105, SAVE_STORE_CHECK = 106, SAVE_FIRMWARE_REVIEW = 107;
+    private long pendingFirmwareGeneration=-1;
+    private byte[] lastStoreCheck,pendingStoreCheck;
     private HuDiagnosticReport lastHuReport;
     private byte[] pendingReportExport,pendingLogExport,lastStorePlan,pendingStorePlan;
     private SessionLog sessionLog;
@@ -76,6 +78,10 @@ public final class MainActivity extends Activity {
         ui.findLauncher.setOnClickListener(v->findLauncher());
         ui.removeStore.setOnClickListener(v->confirmRemoveStore());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
+        ui.checkStore.setOnClickListener(v->checkStore());
+        ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
+        ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
+        restoreStoreCheck();
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
         ui.logs.setOnClickListener(v -> diagnostic(Commands.LOGS));
         ui.status.setOnClickListener(v -> diagnostic(Commands.STATUS));
@@ -210,7 +216,8 @@ public final class MainActivity extends Activity {
                     try(InputStream asset=getAssets().open("plugin-install.sh")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=asset.read(buffer))!=-1){if(bytes.size()+n>120000)throw new IOException("Plugin installer asset exceeds limit");bytes.write(buffer,0,n);}template=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII);}
                     String destination=ManagerSetup.installPlugin(ssh,selected,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
                     boolean saved=getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","PLUGIN_FILES_INSTALLED_STARTUP_BLOCKED\n"+receipt).commit();
-                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nThe firmware allowlist is still empty, so the menu item is not created."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
+                    runOnUiThread(()->{if(!isDestroyed()){ui.storeCheck(lastStoreCheck!=null,"Files installed. After the next normal HMI start, connect SSH and tap Check store. Any saved report predates this installation.");ui.select(3);}});
+                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nThe firmware allowlist is still empty, so the menu item is not created.\nNext: Install > Check store after the next normal HMI start."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
                 });
             }).show();
     }
@@ -224,6 +231,53 @@ public final class MainActivity extends Activity {
                 ui.select(4);
                 run(()->ManagerSetup.remove(ssh));
             }).show();
+    }
+    private android.util.AtomicFile storeCheckFile(){return new android.util.AtomicFile(new File(getFilesDir(),"store-check.txt"));}
+    private void restoreStoreCheck(){
+        try(InputStream input=storeCheckFile().openRead()){
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;
+            while((count=input.read(buffer))!=-1){if(bytes.size()+count>256*1024)throw new IOException("Saved check exceeds limit");bytes.write(buffer,0,count);}
+            lastStoreCheck=bytes.toByteArray();
+            if(lastStoreCheck.length>0)ui.storeCheck(true,"A check report from an earlier session is saved on this phone. Run Check store for the current HU and selected kit, or save the previous snapshot below.");
+        }catch(IOException ignored){lastStoreCheck=null;}
+    }
+    private void checkStore(){
+        if(busy || !ssh.isConnected() || managerBundle==null){show("Connect SSH and select a store kit before checking the installed store.");return;}
+        ManagerBundle.ImportedBundle selected=managerBundle;
+        ui.storeCheck(false,"Checking the installed store without changes to the HU...");
+        run(()->{
+            try{
+                StoreVerification.Result result=StoreVerification.collect(ssh,selected,appVersion,message->runOnUiThread(()->{if(!isDestroyed()){ui.storeCheck(false,message);show(message);}}),true);
+                byte[] report=sessionLog.redact(result.report()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                if(report.length>256*1024)throw new IOException("Store check report exceeds limit");
+                lastStoreCheck=report;
+                android.util.AtomicFile file=storeCheckFile();java.io.FileOutputStream destination=null;boolean persisted=false;
+                try{destination=file.startWrite();destination.write(report);file.finishWrite(destination);persisted=true;}
+                catch(IOException failed){file.failWrite(destination);sessionLog.record("STORE CHECK","Private report save failed",failed.getClass().getSimpleName());}
+                String summary=result.summary()+"\n\nSnapshot only; check again after reconnecting or making changes."+
+                        (persisted?"\nReport saved privately on this phone. Use Save check report to export it.":"\nPrivate save failed. Use Save check report now to retain the report.");
+                runOnUiThread(()->{if(!isDestroyed())ui.storeCheck(true,summary);});
+                return summary;
+            }catch(Exception failure){
+                runOnUiThread(()->{if(!isDestroyed())ui.storeCheck(lastStoreCheck!=null,"Check did not finish. Check SSH and retry. Any previously saved report is an older snapshot; Save session log in Activity for the new error.");});
+                throw failure;
+            }
+        });
+    }
+    private void exportFirmwareReview(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting firmware for review.");return;}
+        pendingFirmwareGeneration=ssh.generation();
+        String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("application/zip");
+        picker.putExtra(Intent.EXTRA_LOCAL_ONLY,true);picker.putExtra(Intent.EXTRA_TITLE,"nbt-firmware-review-"+stamp+".zip");
+        try{startActivityForResult(picker,SAVE_FIRMWARE_REVIEW);}catch(android.content.ActivityNotFoundException e){pendingFirmwareGeneration=-1;show("No document picker available to export firmware");}
+    }
+    private void saveStoreCheck(){
+        if(busy || lastStoreCheck==null)return;
+        pendingStoreCheck=lastStoreCheck.clone();
+        String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-store-check-"+stamp+".txt");
+        try{startActivityForResult(picker,SAVE_STORE_CHECK);}catch(android.content.ActivityNotFoundException e){pendingStoreCheck=null;show("No document picker available to save the check report");}
     }
     private void compareHmi(){
         if(busy || !ssh.isConnected()){show("Connect SSH before comparing the HMI binary.");return;}
@@ -554,6 +608,29 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==SAVE_FIRMWARE_REVIEW){
+            long generation=pendingFirmwareGeneration;pendingFirmwareGeneration=-1;
+            if(result!=RESULT_OK || data==null || data.getData()==null)return;
+            if(generation<0 || generation!=ssh.generation() || !ssh.isEthernetConnection()){
+                show("Firmware export request expired or SSH changed. Reconnect and select Export firmware review ZIP again. No firmware was read; the selected document may be empty.");return;
+            }
+            Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected a destination from Android's document picker");return;}
+            run(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
+                    if(out==null)throw new IOException("Cannot open firmware archive destination");
+                    return FirmwareReviewArchive.write(ssh,generation,out,appVersion,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
+                }catch(Exception failure){
+                    throw new IOException("Firmware export did not complete. The selected ZIP may be partial; do not use it. Check ENET and phone storage before retrying. "+failure.getClass().getSimpleName(),failure);
+                }
+            });return;
+        }
+        if(request==SAVE_STORE_CHECK){
+            byte[] snapshot=pendingStoreCheck;pendingStoreCheck=null;
+            if(result!=RESULT_OK || data==null || data.getData()==null)return;
+            if(snapshot==null){show("Export snapshot was lost after screen recreation. The private report remains available; save it again.");return;}
+            Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected a destination from Android's document picker");return;}
+            run(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Cannot open report destination");out.write(snapshot);out.flush();}return "Store check report saved. Nothing was sent automatically. Review addresses and redacted remote output before sharing.";});return;
+        }
         if(request==SAVE_ENET){
             byte[] snapshot=pendingEnetExport;pendingEnetExport=null;
             if(result!=RESULT_OK || data==null || data.getData()==null)return;

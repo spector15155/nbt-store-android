@@ -30,6 +30,9 @@ final class WorkbenchUi {
     private boolean reportReady,storeReady;
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
+    final Button checkStore,saveStoreCheck,exportFirmware;
+    private final TextView storeCheckStatus;
+    private boolean storeCheckReady;
     final Button collectHuNetwork,saveEnetReport;
     private final TextView enetReportStatus,ethernetStatus,carStatus,huStatus,liveDetail;
     private boolean enetReportReady;
@@ -110,11 +113,17 @@ final class WorkbenchUi {
         hint(card,"Local ZIPs must contain a complete manager bootstrap kit. Generic plugin ZIPs and installer scripts are refused. Use a trusted build.");
         card=card(page,"Native startup is still restricted","The included store is a development snapshot. Its native firmware allowlist is empty. Files can be installed, but the store will not start in iDrive until its native firmware and startup requirements are met.");
 
-        page=page("Install","Read-only checks come first. Diagnostics are copied only after you confirm.");
+        page=page("Install","Install, then check the store here. You can return to any step at any time.");
+        card=card(page,"Check installed store","After the car has started normally, connect SSH and check the installed files, HMI process, startup markers and firmware. Reading firmware can take a few minutes. No restart or changes to the HU.");
+        storeCheckStatus=text("No check yet. Results are snapshots; run again after reconnecting or changing files.",14,INK);card.addView(storeCheckStatus);
+        checkStore=button(card,"Check store",true);actions.add(checkStore);diagnostics.add(checkStore);
+        saveStoreCheck=button(card,"Save check report",false);
+        exportFirmware=button(card,"Export firmware review ZIP",false);actions.add(exportFirmware);diagnostics.add(exportFirmware);
+        hint(card,"For offline compatibility review: saves HmiMain3D and the two framework libraries with hashes to a ZIP on your phone. Allow a few minutes and enough phone storage. Does not enable the store or modify firmware.");
         card=card(page,"Read-only checks","These commands do not remount, copy files, or start HMI.");
-        compareHmi=button(card,"Compare HMI binary",true);actions.add(compareHmi);diagnostics.add(compareHmi);
+        compareHmi=button(card,"Compare HMI binary",false);actions.add(compareHmi);diagnostics.add(compareHmi);
         findLauncher=button(card,"Find HMI startup",false);actions.add(findLauncher);diagnostics.add(findLauncher);
-        card=card(page,"Install diagnostics","Tools go to /opt/nbtpm. libNpmManager.so stays on the phone and Plugins/NpmManager is not created. Existing installations are refused.");
+        card=card(page,"Install store files","Install diagnostics to /opt/nbtpm, then the five plugin files to Plugins/NpmManager. Each action refuses an existing destination. HMI is not restarted.");
         installState=text("Connect SSH and select a valid store kit first.",14,MUTED);card.addView(installState);
         stageManager=button(card,"Install diagnostics",true);actions.add(stageManager);
         installPlugin=button(card,"Install plugin files",true);actions.add(installPlugin);
@@ -165,6 +174,7 @@ final class WorkbenchUi {
     private void requestConnection(){select(1);connect.performClick();}
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
+    void storeCheck(boolean ready,String summary){storeCheckReady=ready;storeCheckStatus.setText(summary);saveStoreCheck.setEnabled(ready&&!busyNow);}
     void enetReport(boolean ready,String summary){enetReportReady=ready;enetReportStatus.setText(summary);saveEnetReport.setEnabled(ready&&!busyNow);}
     void liveEthernet(String ethernet,String car,String hu,String detail){
         ethernetStatus.setText("Ethernet: "+ethernet);ethernetStatus.setTextColor("Connected".equals(ethernet)?TEAL:MUTED);
@@ -181,7 +191,8 @@ final class WorkbenchUi {
         next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
         stageManager.setEnabled(!busyNow&&connectedNow&&kitReady);
         installPlugin.setEnabled(!busyNow&&connectedNow&&kitReady);
-        installState.setText(!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to install diagnostics into /opt/nbtpm. The HMI plugin stays on the phone.");
+        checkStore.setEnabled(!busyNow&&connectedNow&&kitReady);
+        installState.setText(!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Already installed? Use Check store above. Otherwise install diagnostics first, then plugin files.");
     }
     void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
     void update(boolean busy,boolean connected,boolean unlocking){
@@ -192,6 +203,7 @@ final class WorkbenchUi {
         connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy);disconnect.setEnabled(connected||busy);
         cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);
         exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveEnetReport.setEnabled(enetReportReady&&!busy);
+        saveStoreCheck.setEnabled(storeCheckReady&&!busy);
         enable.setEnabled(!busy&&!connected);findExistingSsh.setEnabled(!busy&&!connected);
         manualGateway.setEnabled(!busy&&!connected);gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected);
         proxyHost.setEnabled(!busy&&!connected);proxyPort.setEnabled(!busy&&!connected);

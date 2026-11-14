@@ -2,7 +2,12 @@ package dev.nbt.workbench;
 
 /** Finite read-only shell commands. No remote input is interpolated into a command. */
 final class QnxReadCommands {
-    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER }
+    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT }
+    static final String[] INSTALLED_NAMES={"libNpmManager.so","NpmManager.manifest","NpmManager.xml","NpmManager_ALL_Texts.zip","NpmManager_ALL_Images.zip","nbtpm-inspect","nbtpm","nbtpm-boot-guard","bootstrap.npm"};
+    static String installedPath(int index){
+        if(index<0 || index>=INSTALLED_NAMES.length)throw new IllegalArgumentException("Unknown installed file");
+        return (index<5?"/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/":"/fs/sda0/opt/nbtpm/")+INSTALLED_NAMES[index];
+    }
     static final String[] NETWORK_NAMES={"identity","interfaces","routes","sockets","interface_stats","pf_rules","pf_nat","forwarding","available_tools"};
     private static final String[] NETWORK_READS={
         "uname -s; uname -n; uname -r; uname -m; uname -p; echo \"SOCK=${SOCK-unset}\"",
@@ -12,7 +17,7 @@ final class QnxReadCommands {
         "for p in /dev/socket /sock2/dev/socket /sock3/dev/socket /usr/libexec/sftp-server /usr/lib/ssh/sftp-server /usr/sbin/sshd /proc/boot/sshd; do if [ -e \"$p\" ]; then ls -ld \"$p\"; fi; done"
     };
     static final String[] FILES={"/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
-    static final String[] COMPARE_FILES={"/fs/sda0/opt/hmi/ID5/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
+    static final String[] COMPARE_FILES={"/fs/sda0/opt/hmi/ID5/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so","/fs/sda0/opt/hmi/bin/zipped/HmiMain3D"};
     static final String[][] STATES={
         {"manager_core","/fs/sda0/opt/nbtpm"},
         {"manager_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"},
@@ -25,10 +30,17 @@ final class QnxReadCommands {
     };
     private static final String ENV="PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin; export PATH; LC_ALL=C; export LC_ALL; unset LD_PRELOAD\n";
     private static final String GUARD="""
+        trusted_var_alias() {
+          [ -d '/fs' ] && [ ! -L '/fs' ] && [ -d '/fs/sda1' ] && [ ! -L '/fs/sda1' ] || return 1
+          resolved_var=$( (cd -P '/var' && pwd -P) 2>/dev/null) || return 1
+          [ "$resolved_var" = '/fs/sda1' ]
+        }
         check_path() {
           result=present
           for p do
-            if [ -L "$p" ]; then result=unsafe_symlink; return; fi
+            if [ -L "$p" ]; then
+              if [ "$p" != '/var' ] || ! trusted_var_alias; then result=unsafe_symlink; return; fi
+            fi
             if [ ! -e "$p" ]; then result=absent; return; fi
             if [ "$p" != "$last" ]; then
               if [ ! -d "$p" ]; then result=unexpected_type; return; fi
@@ -50,6 +62,7 @@ final class QnxReadCommands {
         if(kind==Kind.NETWORK)return NETWORK_READS.length;
         if(kind==Kind.METADATA || kind==Kind.FILE)return FILES.length;
         if(kind==Kind.COMPARE)return COMPARE_FILES.length;
+        if(kind==Kind.INSTALLED_FILE)return INSTALLED_NAMES.length;
         return 1;
     }
     static String entryNetworkCommand(int index){
@@ -59,7 +72,7 @@ final class QnxReadCommands {
     static boolean allowed(String command,boolean fileOnly){
         if(!fileOnly)for(int i=0;i<NETWORK_READS.length;i++)if(entryNetworkCommand(i).equals(command))return true;
         for(boolean remote:new boolean[]{false,true})for(Kind kind:Kind.values()){
-            if(fileOnly && kind!=Kind.FILE && kind!=Kind.COMPARE)continue;
+            if(fileOnly && kind!=Kind.FILE && kind!=Kind.COMPARE && kind!=Kind.INSTALLED_FILE)continue;
             int count=itemCount(kind);
             for(int index=0;index<count;index++)if(command(remote,kind,index).equals(command))return true;
         }
@@ -69,6 +82,30 @@ final class QnxReadCommands {
         if(index<0 || index>=itemCount(kind))throw new IllegalArgumentException("Unknown fixed diagnostic item");
         String body;
         switch(kind){
+            case PATH_LAYOUT:
+                StringBuilder paths=new StringBuilder("echo NBTPM-PATH-LAYOUT-1\n");
+                for(String p:new String[]{"/var","/fs","/fs/sda1","/var/opt","/var/opt/nbtpm","/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/bin","/fs/sda0/opt/hmi/bin/zipped","/fs/sda0/opt/hmi/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin","/fs/sda0/opt/hmi/ID5/bin/zipped","/fs/sda0/opt/hmi/ID5/bin/zipped/HmiMain3D"})
+                    paths.append("echo ").append(quote("path="+p)).append("\nls -ldn ").append(quote(p)).append(" 2>&1 || echo unavailable\n");
+                body=paths+"echo END-NBTPM-PATH-LAYOUT\n";break;
+            case INSTALLATION:
+                StringBuilder layout=new StringBuilder(GUARD+"echo NBTPM-INSTALLATION-1\n");
+                for(int i=0;i<INSTALLED_NAMES.length;i++){
+                    String file=installedPath(i);
+                    layout.append(check(file)).append("echo \"file_").append(i).append("=$result\"\n")
+                            .append("if [ \"$result\" = present ]; then ls -ldn ").append(quote(file)).append("; fi\n");
+                }
+                layout.append(check("/fs/sda0/opt/nbtpm-plugin.lock")).append("echo \"plugin_install_lock=$result\"\n")
+                        .append("echo END-NBTPM-INSTALLATION\n");
+                body=layout.toString();break;
+            case INSTALLED_FILE:
+                String installed=installedPath(index);
+                body=GUARD+check(installed)+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(installed)+" ] && [ -r "+quote(installed)+" ] || exit 72\nexec cat "+quote(installed)+"\n";
+                break;
+            case HMI_PROCESS:
+                body="command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin -p HmiMain3D -F '%a %n'\n";break;
+            case HMI_MEMORY:
+                // QNX 6.5 supports memory; 'libs' requires a newer QNX version.
+                body="command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin -p HmiMain3D memory\n";break;
             case NETWORK: body=NETWORK_READS[index]+"\n";break;
             case RUNTIME:
                 body="echo NBTPM-RUNTIME-1\necho \"os=$(uname -s || echo unavailable)\"\necho \"release=$(uname -r || echo unavailable)\"\necho \"machine=$(uname -m || echo unavailable)\"\necho \"processor=$(uname -p || echo unavailable)\"\necho END-NBTPM-RUNTIME\n";break;
