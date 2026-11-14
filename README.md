@@ -4,7 +4,7 @@ Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENE
 
 **Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: Ethernet-bound SSH, automatic standard NBT Evo credentials, remembered SSH host keys, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics and disconnect. Custom credentials remain in memory and are not saved.
 
-Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. The current installer deploys diagnostic tools under /opt/nbtpm and keeps the experimental HMI plugin on the phone. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
+Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. Install diagnostics deploys tools under /opt/nbtpm. The separate Install plugin files action verifies and publishes the five PluginApp files next to NbtAad. Neither action enables the native menu or restarts HMI. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
 
 ## Save a diagnostic session
 
@@ -118,6 +118,8 @@ python tests/test_session_log.py
 python tests/test_enet_activation_discovery.py
 python tests/test_unlock_session.py
 python tests/test_enet_status.py
+python tests/test_staging_transfer.py
+python tests/test_plugin_install.py
 python tests/test_qnx_read_scripts.py
 ```
 

@@ -26,6 +26,7 @@ final class SshClient implements AutoCloseable {
         return t;
     });
     private volatile Session session;
+    private volatile Session sftpUnavailableFor;
     private volatile long sessionGeneration;
     private volatile String verifiedEndpoint = "";
     private volatile boolean ethernetConnection;
@@ -160,92 +161,89 @@ final class SshClient implements AutoCloseable {
         return "built-in SSH operation [script/input not logged]";
     }
 
-    void uploadRam(File source, String remoteDirectory, String leaf, int maxBytes) throws Exception {
+    void uploadRam(File source,String remoteDirectory,String leaf,int maxBytes)throws Exception {
         requireWiredInstall();
-        if (source == null || !source.isFile()) throw new IOException("Source file is unavailable");
-        if (maxBytes < 1) throw new IllegalArgumentException("Invalid upload size limit");
-        if (remoteDirectory == null || !remoteDirectory.matches("(?:/fs/sda0/opt|/net/hu-omap/fs/sda0/opt)/nbtpm-setup-[0-9a-f]{32}"))
-            throw new IllegalArgumentException("Invalid staging directory");
-        if (!"bootstrap.npm".equals(leaf) && !"nbtpm-inspect".equals(leaf) && !"nbtpm".equals(leaf)
-                && !"nbtpm-boot-guard".equals(leaf) && !"libNpmManager.so".equals(leaf)
-                && !"NpmManager.manifest".equals(leaf) && !"NpmManager.xml".equals(leaf)
-                && !"NpmManager_ALL_Texts.zip".equals(leaf) && !"NpmManager_ALL_Images.zip".equals(leaf))
-            throw new IllegalArgumentException("Invalid staging filename");
-        if (source.length() > maxBytes) throw new IOException("Upload exceeds size limit");
-        Session s = session;
-        if (s == null || !s.isConnected()) throw new IOException("Connect first");
-        try {
-            uploadRamSftp(s, source, remoteDirectory, leaf, maxBytes);
-        } catch (Exception sftpFailure) {
-            noteFailure("SFTP upload", sftpFailure instanceof Exception ? (Exception) sftpFailure : new IOException(sftpFailure));
-            uploadByShell(s, source, remoteDirectory + "/" + leaf, maxBytes);
+        StagingTarget target=StagingTarget.parse(remoteDirectory,leaf);
+        if(source==null || !source.isFile())throw new IOException("Source file is unavailable");
+        if(maxBytes<1 || maxBytes>32*1024*1024 || source.length()>maxBytes)throw new IOException("Upload exceeds size limit");
+        Session current=session;
+        if(current==null || !current.isConnected())throw new IOException("Connect first");
+        if(sftpUnavailableFor!=current){
+            try{uploadRamSftp(current,source,target.directory(),target.leaf(),maxBytes);return;}
+            catch(SftpUnavailable unavailable){noteFailure("SFTP unavailable; using verified SSH streaming for this session",unavailable);}
+        }
+        uploadByShell(current,source,target,maxBytes);
+    }
+    private static final class SftpUnavailable extends IOException {
+        SftpUnavailable(Exception cause){super("SFTP subsystem could not be opened",cause);}
+    }
+    private ChannelSftp openTransferSftp(Session current)throws SftpUnavailable {
+        ChannelSftp channel=null;
+        try{
+            channel=(ChannelSftp)current.openChannel("sftp");channel.connect(8000);return channel;
+        }catch(Exception failure){
+            if(channel!=null)channel.disconnect();sftpUnavailableFor=current;throw new SftpUnavailable(failure);
         }
     }
-
-    /** Reference installer path: stream the file with {@code cat > path} when the HU has no SFTP subsystem. */
-    private void uploadByShell(Session s, File source, String target, int maxBytes) throws Exception {
-        if (!target.matches("(?:/fs/sda0/opt|/net/hu-omap/fs/sda0/opt)/nbtpm-setup-[0-9a-f]{32}/[A-Za-z0-9._-]+"))
-            throw new IOException("Refusing shell upload outside staging");
-        byte[] local = java.nio.file.Files.readAllBytes(source.toPath());
-        if (local.length > maxBytes || local.length != source.length()) throw new IOException("Upload exceeds size limit");
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        digest.update(local);
-        byte[] expected = digest.digest();
-        shellTransfer(s, shellCat(target, true), local, null, 180000);
-        MessageDigest remote = MessageDigest.getInstance("SHA-256");
-        shellTransfer(s, shellCat(target, false), null, remote, 180000);
-        if (!MessageDigest.isEqual(expected, remote.digest()))
-            throw new IOException("Shell upload readback did not match source");
+    /** Like v0.5: shell streaming when no SFTP subsystem exists, with private staging and bounded readback. */
+    private void uploadByShell(Session current,File source,StagingTarget target,int maxBytes)throws Exception {
+        byte[] local;
+        try(InputStream input=new FileInputStream(source)){
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;
+            while((count=input.read(buffer))!=-1){if(count>maxBytes-bytes.size())throw new IOException("Source grew beyond upload limit");bytes.write(buffer,0,count);}
+            local=bytes.toByteArray();
+        }
+        if(local.length!=source.length())throw new IOException("Source changed before upload");
+        byte[] expected=MessageDigest.getInstance("SHA-256").digest(local);
+        shellTransfer(current,target.shellCommand(true),local,null,0,180000);
+        MessageDigest remote=MessageDigest.getInstance("SHA-256");
+        long read=shellTransfer(current,target.shellCommand(false),null,remote,local.length,180000);
+        if(read!=local.length || !MessageDigest.isEqual(expected,remote.digest()))throw new IOException("Shell upload readback did not match source");
     }
-
-    /** Jacinto cannot create files through /net/hu-omap/var because /var is a symlink. Run cat on hu-omap. */
-    private static String shellCat(String target, boolean write) {
-        boolean remote = target.startsWith("/net/hu-omap/");
-        String path = remote ? target.substring("/net/hu-omap".length()) : target;
-        String cat = (write ? "cat > '" : "cat '") + path + "'";
-        if (!remote) return cat;
-        return "on -f /net/hu-omap/ /bin/sh -c \"" + cat + "\"";
-    }
-
-    private int shellTransfer(Session s, String command, byte[] stdin, MessageDigest sink, int timeoutMillis) throws Exception {
-        if (!ethernetConnection) throw new IOException("Installation requires ENET");
-        ChannelExec channel = (ChannelExec) s.openChannel("exec");
-        ByteArrayOutputStream error = new ByteArrayOutputStream();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
-        try {
+    private long shellTransfer(Session current,String command,byte[] stdin,MessageDigest sink,long outputLimit,int timeoutMillis)throws Exception {
+        requireWiredInstall();
+        if(current!=session)throw new IOException("SSH session changed before transfer");
+        ChannelExec channel=(ChannelExec)current.openChannel("exec");
+        ByteArrayOutputStream error=new ByteArrayOutputStream();long[] received={0};
+        AtomicReference<IOException> failed=new AtomicReference<>();
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        ScheduledFuture<?> closer=CHANNEL_CLOSER.schedule(channel::disconnect,timeoutMillis,TimeUnit.MILLISECONDS);
+        String label=stdin==null?"SSH staging readback":"SSH staging upload";
+        try{
             channel.setCommand(command);
-            if (stdin != null) channel.setInputStream(new ByteArrayInputStream(stdin));
-            OutputStream output = new OutputStream() {
-                public void write(int value) { write(new byte[]{(byte) value}, 0, 1); }
-                public void write(byte[] data, int offset, int length) {
-                    if (sink != null && length > 0) sink.update(data, offset, length);
+            if(stdin!=null)channel.setInputStream(new ByteArrayInputStream(stdin));
+            channel.setOutputStream(observed(new OutputStream(){
+                public void write(int value)throws IOException{write(new byte[]{(byte)value},0,1);}
+                public void write(byte[] bytes,int offset,int length)throws IOException{
+                    checkTransfer(deadline);
+                    if(current!=session)throw new IOException("SSH session changed during transfer");
+                    if(length>outputLimit-received[0])throw new IOException("Shell transfer output exceeds declared size");
+                    received[0]+=length;if(sink!=null)sink.update(bytes,offset,length);
                 }
-            };
-            channel.setOutputStream(output);
-            channel.setErrStream(error);
+            },failed));
+            channel.setErrStream(observed(limited(error,new java.util.concurrent.atomic.AtomicLong(),8192),failed));
             channel.connect(8000);
-            while (!channel.isClosed()) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("SSH command interrupted");
-                if (System.nanoTime() >= deadline) throw new IOException("Shell transfer timed out");
-                Thread.sleep(50);
+            while(!channel.isClosed()){
+                checkTransfer(deadline);if(current!=session)throw new IOException("SSH session changed during transfer");
+                if(failed.get()!=null)throw failed.get();Thread.sleep(50);
             }
-            int code = channel.getExitStatus();
-            if (code < 0) throw new IOException("Shell transfer ended without an exit status");
-            String stderr = error.toString("UTF-8").trim();
-            commandObserver.accept("shell transfer " + command, new Result(code, sink == null ? "[upload bytes not logged]" : "[readback hashed; not logged]", stderr));
-            if (code != 0) throw new IOException("Shell transfer failed (exit " + code + ")" + (stderr.isEmpty() ? "" : ": " + stderr));
-            return code;
-        } finally { channel.disconnect(); }
+            if(failed.get()!=null)throw failed.get();checkTransfer(deadline);requireWiredInstall();
+            int code=channel.getExitStatus();String stderr=error.toString("UTF-8").trim();
+            commandObserver.accept(label,new Result(code,"[file bytes omitted; output bytes="+received[0]+"]",stderr));
+            if(code!=0)throw new IOException("Shell transfer failed (exit "+code+")"+(stderr.isEmpty()?"":": "+stderr));
+            return received[0];
+        }catch(Exception failure){
+            commandObserver.accept(label,new Result(-1,"[file bytes omitted]",error.toString("UTF-8")+"\n"+failure.getClass().getSimpleName()+": "+failure.getMessage()));throw failure;
+        }finally{closer.cancel(false);channel.disconnect();}
     }
 
     private void uploadRamSftp(Session s, File source, String remoteDirectory, String leaf, int maxBytes) throws Exception {
-        ChannelSftp ch = (ChannelSftp) s.openChannel("sftp");
+        ChannelSftp ch = openTransferSftp(s);
         long deadline = System.nanoTime() + 30_000_000_000L;
         AtomicReference<IOException> transferFailure = new AtomicReference<>();
         ScheduledFuture<?> closer = CHANNEL_CLOSER.schedule(ch::disconnect, 30, TimeUnit.SECONDS);
         try {
             checkTransfer(deadline);
-            ch.connect(8000);
             checkTransfer(deadline);
             SftpATTRS directoryAttrs = ch.lstat(remoteDirectory);
             if (directoryAttrs.isLink() || !directoryAttrs.isDir()) throw new IOException("Staging path is not a real directory");
@@ -324,18 +322,14 @@ final class SshClient implements AutoCloseable {
     }
 
     void verifyInstallParents(boolean throughOmap) throws Exception {
-        Session s=session;
+        requireWiredInstall();Session s=session;
         if(s==null || !s.isConnected())throw new IOException("Connect first");
+        if(sftpUnavailableFor==s){verifyInstallParentsShell(throughOmap);return;}
         String prefix=throughOmap?"/net/hu-omap":"";
-        ChannelSftp ch=(ChannelSftp)s.openChannel("sftp");
+        ChannelSftp ch;
+        try{ch=openTransferSftp(s);}catch(SftpUnavailable failure){noteFailure("SFTP unavailable; checking parents through SSH",failure);verifyInstallParentsShell(throughOmap);return;}
         ScheduledFuture<?> closer=CHANNEL_CLOSER.schedule(ch::disconnect,15,TimeUnit.SECONDS);
         try {
-            try { ch.connect(8000); }
-            catch (Exception connectFailure) {
-                noteFailure("SFTP parent check", connectFailure);
-                verifyInstallParentsShell(throughOmap);
-                return;
-            }
             String[] paths={"/fs","/fs/sda0","/fs/sda0/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/ID5","/fs/sda0/opt/hmi/ID5/data","/fs/sda0/opt/hmi/ID5/data/ro","/fs/sda0/opt/hmi/ID5/data/ro/Plugins","/var","/var/opt"};
             for(String path:paths){
                 SftpATTRS attrs=ch.lstat(prefix+path);
@@ -440,5 +434,5 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() { Session s = session; session = null; sftpUnavailableFor=null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
 }

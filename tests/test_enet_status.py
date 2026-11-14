@@ -136,7 +136,7 @@ class EnetStatusTests(unittest.TestCase):
         for name,source in {**STUBS,"EnetStatusDriver":DRIVER}.items():
             path=directory/(name+".java");path.write_text(source,encoding="utf-8");sources.append(path)
         subprocess.run(["javac","-encoding","UTF-8","-cp",cls.classpath,"-d",str(directory),*map(str,sources),
-                        *map(str,(JAVA/(name+".java") for name in ("EthernetAccess","EthernetProbe","HuReachability","AutoDiscovery","VehicleDiscovery","Commands","HsfzGuard","EnetEvidence","SessionLog","SshClient","SshHostTrust","SshTrustRepository","BootstrapPreflight","QnxReadCommands")))],check=True,capture_output=True,text=True)
+                        *map(str,(JAVA/(name+".java") for name in ("EthernetAccess","EthernetProbe","HuReachability","AutoDiscovery","VehicleDiscovery","Commands","HsfzGuard","EnetEvidence","SessionLog","StagingTarget","SshClient","SshHostTrust","SshTrustRepository","BootstrapPreflight","QnxReadCommands")))],check=True,capture_output=True,text=True)
 
     def invoke(self,scenario):
         with tempfile.TemporaryDirectory() as directory:

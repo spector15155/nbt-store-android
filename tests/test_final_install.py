@@ -136,6 +136,16 @@ class FinalInstallTests(unittest.TestCase):
         self.assertFalse((self.root / "var/opt/nbtpm/device.conf").exists())
         self.assertFalse((self.root / "var/opt/nbtpm/volume-uncertain").exists())
 
+    def test_existing_transaction_base_does_not_block_a_new_operation(self):
+        base = self.root / "fs/sda0/opt/nbtpm-bootstrap"
+        old = base / ("b" * 32)
+        old.mkdir(parents=True)
+        (old / "keep").write_text("previous attempt")
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((old / "keep").read_text(), "previous attempt")
+        self.assertFalse((self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager").exists())
+
     def test_existing_plugin_directory_refuses_before_remount(self):
         plugin = self.root / "fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager"
         plugin.mkdir()

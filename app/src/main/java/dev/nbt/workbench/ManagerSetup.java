@@ -21,39 +21,60 @@ final class ManagerSetup {
         return new Plan(command,session,System.nanoTime(),report);
     }
     static String newOperation() { return UUID.randomUUID().toString().replace("-",""); }
-    static String install(SshClient ssh,ManagerBundle.ImportedBundle bundle,Plan plan,String operation,String template,Consumer<String> progress) throws Exception {
-        ssh.requireWiredInstall();
-        if(!operation.matches("[0-9a-f]{32}")) throw new IOException("Invalid setup operation");
-        String installer=installScript(operation,bundle.digest(),template);
-        ManagerBundle.revalidate(bundle);
-        checkSession(ssh,plan);
-        if(System.nanoTime()-plan.createdNanos()>60_000_000_000L) throw new IOException("Precheck expired; run it again");
+    static String install(SshClient ssh,ManagerBundle.ImportedBundle bundle,Plan plan,String operation,String template,Consumer<String> progress)throws Exception {
+        ssh.requireWiredInstall();String installer=installScript(operation,bundle.digest(),template);
+        ManagerBundle.revalidate(bundle);checkSession(ssh,plan);
+        if(System.nanoTime()-plan.createdNanos()>60_000_000_000L)throw new IOException("Precheck expired; run it again");
         Plan fresh=inspect(ssh);
-        if(fresh.session()!=plan.session() || !fresh.command().equals(plan.command()) || fresh.report().blocked())
-            throw new IOException("Connection or recovery state blocks initial setup");
-        ssh.verifyInstallParents(plan.command().startsWith("on "));
-        String ram="/fs/sda0/opt/nbtpm-setup-"+operation;
-        String transfer=(plan.command().startsWith("on ")?"/net/hu-omap":"")+ram;
-        progress.accept("Creating private staging directory");
-        String create="set -eu\numask 077\n[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
-            "mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n"+
-            "[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n[ ! -e '"+ram+"' ] && [ ! -L '"+ram+"' ] || exit 43\nmkdir '"+ram+"'\nchmod 700 '"+ram+"'\n";
-        requireSuccess(ssh.execute(plan.command(),create.getBytes(StandardCharsets.US_ASCII),15000),"RAM staging creation");
+        if(fresh.session()!=plan.session() || !fresh.command().equals(plan.command()) || fresh.report().blocked())throw new IOException("Connection or recovery state blocks initial setup");
+        boolean remote=plan.command().startsWith("on ");String stage=StagingTarget.directory(operation,false,remote);
         int helpers=0;
-        for(File file:bundle.files()) {
-            if(!helperFile(file.getName())) continue;
-            checkSession(ssh,plan);
-            progress.accept("Transferring and verifying "+file.getName());
-            ssh.uploadRam(file,transfer,file.getName(),32*1024*1024);
-            helpers++;
+        for(File file:bundle.files())if(helperFile(file.getName())){StagingTarget.parse(stage,file.getName());helpers++;}
+        if(helpers!=4)throw new IOException("Diagnostic kit is incomplete");
+        ssh.verifyInstallParents(remote);
+        try(StagingTransaction transaction=new StagingTransaction(ssh,plan.command())){
+            progress.accept("Creating private diagnostic staging directory");transaction.begin(stage);
+            for(File file:bundle.files())if(helperFile(file.getName())){
+                checkSession(ssh,plan);progress.accept("Transferring and verifying "+file.getName());
+                ssh.uploadRam(file,stage,file.getName(),ManagerBundle.MAX_FILE_BYTES);
+            }
+            checkSession(ssh,plan);ManagerBundle.revalidate(bundle);
+            progress.accept("Installing diagnostics into /opt/nbtpm. The HMI plugin is not copied.");
+            SshClient.Result result=ssh.execute(plan.command(),installer.getBytes(StandardCharsets.US_ASCII),120000);
+            requireSuccess(result,"Diagnostic installation");
+            if(!result.output().trim().equals("INSTALLED_HELPER_ONLY="+operation))throw new IOException("Unexpected completion response; inspect operation "+operation+" before retrying");
         }
-        if(helpers!=4) throw new IOException("Diagnostic kit is incomplete; the HMI plugin was not sent");
-        checkSession(ssh,plan);
-        progress.accept("Installing diagnostics into /opt/nbtpm. The HMI plugin is not copied.");
-        SshClient.Result result=ssh.execute(plan.command(),installer.getBytes(StandardCharsets.US_ASCII),120000);
-        requireSuccess(result,"Diagnostic installation");
-        if(!result.output().trim().equals("INSTALLED_HELPER_ONLY="+operation)) throw new IOException("Unexpected completion response; inspect operation "+operation+" before retrying");
         return "/fs/sda0/opt/nbtpm";
+    }
+    static String installPlugin(SshClient ssh,ManagerBundle.ImportedBundle bundle,String operation,String template,Consumer<String> progress)throws Exception {
+        ssh.requireWiredInstall();String installer=installScript(operation,bundle.digest(),template);
+        ManagerBundle.revalidate(bundle);Plan plan=inspect(ssh);BootstrapPreflight.Report state=plan.report();
+        if(state.pending() || state.uncertain() || state.manager() || state.setupLock() || state.guardState())throw new IOException("Existing plugin or unresolved operation blocks plugin installation; inspect state before retrying");
+        if(!state.androidAuto())throw new IOException("The existing NbtAad plugin was not found; this installation adapter is not qualified for that layout");
+        boolean remote=plan.command().startsWith("on ");String stage=StagingTarget.directory(operation,true,remote);
+        int files=0;
+        for(File file:bundle.files())if(pluginFile(file.getName())){StagingTarget.parse(stage,file.getName());files++;}
+        if(files!=5)throw new IOException("Plugin kit is incomplete");
+        String pluginGuard="set -eu\n[ ! -e /fs/sda0/opt/nbtpm-plugin.lock ] && [ ! -L /fs/sda0/opt/nbtpm-plugin.lock ] || { echo 'Unresolved plugin operation: inspect /fs/sda0/opt/nbtpm-plugin.lock' >&2; exit 48; }\n";
+        requireSuccess(ssh.execute(plan.command(),pluginGuard.getBytes(StandardCharsets.US_ASCII),15000),"Plugin operation check");
+        ssh.verifyInstallParents(remote);boolean publicationAttempted=false;
+        try(StagingTransaction transaction=new StagingTransaction(ssh,plan.command())){
+            progress.accept("Creating private plugin staging directory");transaction.beginPlugin(stage);
+            for(File file:bundle.files())if(pluginFile(file.getName())){
+                checkSession(ssh,plan);progress.accept("Transferring and verifying "+file.getName());
+                ssh.uploadRam(file,stage,file.getName(),ManagerBundle.MAX_FILE_BYTES);
+            }
+            checkSession(ssh,plan);ManagerBundle.revalidate(bundle);
+            progress.accept("Publishing the five verified plugin files next to NbtAad. HMI is not restarted.");publicationAttempted=true;
+            SshClient.Result result=ssh.execute(plan.command(),installer.getBytes(StandardCharsets.US_ASCII),120000);
+            requireSuccess(result,"Plugin file installation");
+            if(!result.output().trim().equals("PLUGIN_INSTALLED="+operation))throw new IOException("Unexpected plugin completion response");
+        }catch(Exception failure){
+            String phase=publicationAttempted?"Publication was attempted; inspect the target and operation receipt before any retry":"No plugin publication command was sent; staging is retained for inspection";
+            IOException error=new IOException("Plugin installation "+operation+": "+phase+". "+failure.getMessage(),failure);
+            for(Throwable cleanup:failure.getSuppressed())error.addSuppressed(cleanup);throw error;
+        }
+        return "/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager";
     }
     static String installScript(String operation,String digest,String template) throws IOException {
         if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}"))throw new IOException("Invalid install identity");
@@ -107,6 +128,7 @@ final class ManagerSetup {
             "move_if /fs/sda0/opt/nbtpm \"$dest/nbtpm\"\n"+
             "move_if /var/opt/nbtpm \"$dest/var-nbtpm\"\n"+
             "move_if /var/opt/nbtpm-bootstrap.lock \"$dest/bootstrap.lock\"\n"+
+            "move_if /fs/sda0/opt/nbtpm-bootstrap \"$dest/nbtpm-bootstrap\"\n"+
             "for d in /fs/sda0/opt/nbtpm-setup-* /var/opt/nbtpm-setup-* /var/opt/nbtpm-bootstrap-*.state /var/opt/nbtpm-bootstrap-*.lock-done /var/opt/nbtpm-bootstrap-*.lock-failed; do\n"+
             "  [ -e \"$d\" ] || [ -L \"$d\" ] || continue\n"+
             "  base=${d##*/}\n"+
@@ -119,6 +141,10 @@ final class ManagerSetup {
             throw new IOException("Remove failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
         return "Store files moved aside to /fs/sda0/opt/nbtpm-removed-"+id+"\nAndroid Auto was not removed.\n"+result.output();
     }
+    private static boolean pluginFile(String name) {
+        return "libNpmManager.so".equals(name) || "NpmManager.manifest".equals(name) || "NpmManager.xml".equals(name)
+            || "NpmManager_ALL_Texts.zip".equals(name) || "NpmManager_ALL_Images.zip".equals(name);
+    }
     private static boolean helperFile(String name) {
         return "bootstrap.npm".equals(name) || "nbtpm-inspect".equals(name) || "nbtpm".equals(name) || "nbtpm-boot-guard".equals(name);
     }
@@ -126,6 +152,6 @@ final class ManagerSetup {
         if(!ssh.isConnected() || ssh.generation()!=plan.session() || Thread.currentThread().isInterrupted()) throw new IOException("SSH session changed or setup cancelled; no automatic retry");
     }
     private static void requireSuccess(SshClient.Result result,String operation) throws IOException {
-        if(result.exitCode()!=0) throw new IOException(operation+" failed (exit "+result.exitCode()+"). No automatic retry. "+result.output());
+        if(result.exitCode()!=0) throw new IOException(operation+" failed (exit "+result.exitCode()+"). No automatic retry. "+result.output()+"\n"+result.stderr());
     }
 }

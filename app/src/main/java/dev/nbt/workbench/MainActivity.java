@@ -90,8 +90,12 @@ public final class MainActivity extends Activity {
         });
         ui.useBundled.setOnClickListener(v -> loadBundledStore());
         ui.stageManager.setOnClickListener(v -> prepareManagerInstall());
+        ui.installPlugin.setOnClickListener(v -> confirmPluginInstall());
         String receipt=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
         if(!receipt.isEmpty())show("Previous initial setup operation:\n"+receipt+"\nNo automatic retry. Read the operation result before changing or restarting the HU.");
+        String pluginReceipt=getPreferences(MODE_PRIVATE).getString("plugin_setup_receipt","");
+        if(!pluginReceipt.isEmpty())sessionLog.record("INSTALLATION","Previous plugin file operation",pluginReceipt);
+        if(pluginReceipt.startsWith("UNCONFIRMED"))show("Previous plugin file operation is unconfirmed:\n"+pluginReceipt+"\nInspect its staging journal and target before retrying. Nothing was retried automatically.");
         watchConnectionNetwork();
         loadBundledStore();
     }
@@ -188,6 +192,27 @@ public final class MainActivity extends Activity {
                 throw e;
             }
         });
+    }
+    private void confirmPluginInstall() {
+        if(busy || managerBundle==null)return;
+        if(!ssh.isEthernetConnection()){show("Plugin files require a verified ENET connection.");return;}
+        ManagerBundle.ImportedBundle selected=managerBundle;
+        new AlertDialog.Builder(this).setTitle("Copy the five plugin files?")
+            .setMessage("This transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. Android Auto stays in place. An existing NpmManager directory is refused.\n\nHMI is not restarted. The native firmware allowlist is still empty, so copying these files does not enable a store menu item.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Plugin install cancelled",""))
+            .setPositiveButton("Install plugin files",(d,w)->{
+                String operation=ManagerSetup.newOperation();
+                ui.select(4);
+                run(() -> {
+                    String receipt="operation="+operation+"\npath=/fs/sda0/opt/nbtpm-plugin-"+operation+"\ndigest="+selected.digest();
+                    if(!getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save plugin operation receipt; nothing sent");
+                    String template;
+                    try(InputStream asset=getAssets().open("plugin-install.sh")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=asset.read(buffer))!=-1){if(bytes.size()+n>120000)throw new IOException("Plugin installer asset exceeds limit");bytes.write(buffer,0,n);}template=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII);}
+                    String destination=ManagerSetup.installPlugin(ssh,selected,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
+                    boolean saved=getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","PLUGIN_FILES_INSTALLED_STARTUP_BLOCKED\n"+receipt).commit();
+                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nThe firmware allowlist is still empty, so the menu item is not created."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
+                });
+            }).show();
     }
     private void confirmRemoveStore(){
         if(busy || !ssh.isConnected()){show("Connect SSH over ENET before removing the store.");return;}
@@ -477,7 +502,7 @@ public final class MainActivity extends Activity {
         final boolean unlockJob=unlocking;final int generation=unlockGeneration;
         worker.execute(()->{
             String result;boolean success=false;
-            try{result=job.call();success=true;}catch(Exception e){result=e.getClass().getSimpleName()+": "+e.getMessage();sessionLog.record("ERROR","Operation failed",exceptionDetail(e));}
+            try{result=job.call();success=true;}catch(Exception e){result=e.getClass().getSimpleName()+": "+e.getMessage()+cleanupWarning(e);sessionLog.record("ERROR","Operation failed",exceptionDetail(e));}
             sessionLog.record("OPERATION",success?"Completed":"Failed","Duration ms: "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
             final String text=result;final boolean completed=success;
             runOnUiThread(()->{
@@ -493,8 +518,14 @@ public final class MainActivity extends Activity {
     private void show(String s) { if(sessionLog!=null)sessionLog.record("UI","Message",s);if(ui!=null)ui.message(s); }
     private static String exceptionDetail(Throwable error){
         StringBuilder text=new StringBuilder();int depth=0;
-        while(error!=null && depth++<4){text.append(error.getClass().getName()).append(": ").append(error.getMessage()).append('\n');int count=0;for(StackTraceElement frame:error.getStackTrace()){if(count++>=8)break;text.append("  at ").append(frame).append('\n');}error=error.getCause();}
+        while(error!=null && depth++<4){text.append(error.getClass().getName()).append(": ").append(error.getMessage()).append('\n');int suppressed=0;for(Throwable cleanup:error.getSuppressed()){if(suppressed++>=2)break;text.append("Suppressed cleanup error: ").append(cleanup.getClass().getSimpleName()).append(": ").append(cleanup.getMessage()).append('\n');}int count=0;for(StackTraceElement frame:error.getStackTrace()){if(count++>=8)break;text.append("  at ").append(frame).append('\n');}error=error.getCause();}
         return text.toString();
+    }
+    private static String cleanupWarning(Throwable error){
+        for(int depth=0;error!=null && depth<4;depth++,error=error.getCause()){
+            if(error.getSuppressed().length>0)return "\nCleanup could not be confirmed: "+error.getSuppressed()[0].getMessage()+"\nDo not retry automatically; inspect the operation and volume state.";
+        }
+        return "";
     }
     private void collectHuNetwork(){
         if(busy || !ssh.isConnected()){show("Connect existing SSH over ENET first. This collector never enables SSH or changes networking.");return;}

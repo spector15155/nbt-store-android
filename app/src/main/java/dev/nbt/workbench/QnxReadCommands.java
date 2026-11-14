@@ -12,7 +12,7 @@ final class QnxReadCommands {
         "for p in /dev/socket /sock2/dev/socket /sock3/dev/socket /usr/libexec/sftp-server /usr/lib/ssh/sftp-server /usr/sbin/sshd /proc/boot/sshd; do if [ -e \"$p\" ]; then ls -ld \"$p\"; fi; done"
     };
     static final String[] FILES={"/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
-    static final String[] COMPARE_FILES={"/fs/sda0/opt/hmi/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
+    static final String[] COMPARE_FILES={"/fs/sda0/opt/hmi/ID5/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin/HmiMain3D","/fs/sda0/opt/hmi/ID5/lib/libAppFramework.A.so","/fs/sda0/opt/hmi/ID5/lib/libCoreFramework.A.so"};
     static final String[][] STATES={
         {"manager_core","/fs/sda0/opt/nbtpm"},
         {"manager_manifest","/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/NpmManager.manifest"},
@@ -129,7 +129,7 @@ final class QnxReadCommands {
               echo "pidin=unavailable"
             fi
             """);
-        for(String dir:new String[]{"/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/bin","/fs/sda0/opt/hmi/ID5/bin","/proc/boot"}){
+        for(String dir:new String[]{"/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/bin","/fs/sda0/opt/hmi/scripts","/fs/sda0/opt/hmi/ID5/bin","/proc/boot"}){
             body.append("if [ -d ").append(quote(dir)).append(" ] && [ ! -L ").append(quote(dir)).append(" ]; then\n");
             body.append("  n=0\n  for item in ").append(quote(dir)).append("/*; do\n");
             body.append("    [ -e \"$item\" ] || continue\n    n=$((n+1))\n    [ \"$n\" -le 30 ] || break\n    base=${item##*/}\n");
@@ -141,6 +141,15 @@ final class QnxReadCommands {
             body.append("  c=$(grep -c HmiMain3D ").append(quote(file)).append(" 2>/dev/null || true)\n");
             body.append("  echo \"hits=").append(file).append(" $c\"\nelse\n  echo \"hits=").append(file).append(" absent\"\nfi\n");
         }
+        String scripts="/fs/sda0/opt/hmi/scripts";
+        body.append("if [ -d ").append(quote(scripts)).append(" ] && [ ! -L ").append(quote(scripts)).append(" ]; then\n");
+        body.append("  n=0\n  for item in ").append(quote(scripts)).append("/*; do\n");
+        body.append("    [ -f \"$item\" ] && [ ! -L \"$item\" ] || continue\n");
+        body.append("    n=$((n+1))\n    [ \"$n\" -le 20 ] || break\n    base=${item##*/}\n");
+        body.append("    case $base in *[!A-Za-z0-9._+-]*) continue;; esac\n");
+        body.append("    c=$(grep -c HmiMain3D \"$item\" 2>/dev/null || true)\n");
+        body.append("    echo \"hits=").append(scripts).append("/$base $c\"\n");
+        body.append("  done\nfi\n");
         body.append("echo END-NBTPM-LAUNCHER\n");
         return body.toString();
     }

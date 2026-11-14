@@ -59,7 +59,7 @@ for p in "$SRC" /fs /fs/sda0 /fs/sda0/opt /fs/sda0/opt/hmi /fs/sda0/opt/hmi/ID5 
 done
 for p in "$HELPER" "$PLUGIN"; do absent "$p" || fail "initial install refuses existing final path: $p"; done
 safe_dir "$STATE" || { absent "$STATE" || fail 'unsafe state directory'; mkdir "$STATE" || fail 'cannot create state directory'; safe_dir "$STATE" || fail 'unsafe state directory'; }
-for p in "$TXBASE" "$TX" "$LOCK" "$JOURNAL" "$UNCERTAIN" "$PROFILE" "$PROFILE_TMP" /fs/sda0/opt/nbtpm/pending "$STATE/hmi-disabled" "$STATE/hmi-attempt" "$STATE/hmi-arm" "$STATE/boot-trial" "$STATE/boot-attempt" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-done" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-failed"; do
+for p in "$TX" "$LOCK" "$JOURNAL" "$UNCERTAIN" "$PROFILE" "$PROFILE_TMP" /fs/sda0/opt/nbtpm/pending "$STATE/hmi-disabled" "$STATE/hmi-attempt" "$STATE/hmi-arm" "$STATE/boot-trial" "$STATE/boot-attempt" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-done" "/var/opt/nbtpm-bootstrap-$OPERATION.lock-failed"; do
     absent "$p" || fail "existing recovery state blocks installation: $p"
 done
 [ ! -e "$LOCK" ] && [ ! -L "$LOCK" ] || fail 'bootstrap lock already exists; inspect stale operation'
@@ -192,8 +192,11 @@ chmod 755 "$TX/helper" || fail 'cannot set directory permissions'
 capabilities=$("$TX/helper/nbtpm-inspect" capabilities) || fail 'staged diagnostic capability check failed'
 [ "$capabilities" = 'NBTPM-INSPECT-2 fingerprint readonly' ] || fail 'diagnostic lacks required read-only checks'
 inspect_output=$("$TX/helper/nbtpm-inspect" fingerprint) || fail 'staged diagnostic fingerprint failed'
-fingerprint=${inspect_output#Fingerprint (NOT an approval): }
-[ "$fingerprint" != "$inspect_output" ] || fail 'unexpected fingerprint output'
+prefix='Fingerprint (NOT an approval): '
+case "$inspect_output" in
+    "$prefix"[0-9a-f]*) fingerprint=${inspect_output#"$prefix"} ;;
+    *) fail 'unexpected fingerprint output' ;;
+esac
 [ "${#fingerprint}" -eq 64 ] || fail 'unexpected fingerprint length'
 case "$fingerprint" in *[!0-9a-f]*|'') fail 'unexpected fingerprint format';; esac
 expected_line="Fingerprint (NOT an approval): $fingerprint"

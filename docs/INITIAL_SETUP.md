@@ -1,45 +1,49 @@
-# Initial manager installation
+# Installation over ENET
 
-The Android installer places manager files in their final locations. It is experimental and has not been tested on a real HU. An unqualified native library can crash HMI before its startup checks run.
+Use the bundled kit selected by default, or a trusted local manager ZIP. Connect existing ENET SSH first. The app uses the same QNX node route and SFTP/shell-streaming approach inspected in nbt-aa-installer-v0.5.apk. A successful copy does not establish native HMI compatibility.
 
-The compiled firmware allowlist and one-shot arm checks are unchanged. The allowlist is currently empty: the result is **installed, HMI startup blocked**, not a working store entry. Installation does not approve firmware, arm the plugin, configure boot recovery or restart HMI.
+## Two installation actions
 
-## Build the kit
+- **Install diagnostics** deploys four helper files under `/fs/sda0/opt/nbtpm`, creates a deny-by-default device profile and leaves the HMI plugin on the phone. Existing helper/profile/recovery state blocks a fresh helper installation.
+- **Install plugin files** transfers the five PluginApp files and publishes `/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager` next to NbtAad. Existing diagnostics can remain installed. Existing NpmManager, pending/uncertain operations, unresolved plugin locks and unsupported layouts are refused.
 
-Build the separate native project with `-LabBuild`, then run from this Android project:
+Neither action restarts HMI, changes Android Auto, modifies boot scripts or bypasses the native firmware gate. The current native allowlist is empty: plugin files can be installed, but this does not create a working store menu item.
 
-```powershell
-python tools/build_manager_bundle.py --manager-root ../nbt-plugin-manager --output build/nbtpm-initial-setup.zip
+The supplied 2026-11-14 log shows diagnostics installed successfully at 12:52:26 UTC. The following plugin action stopped before its first upload with `Invalid staging directory`. It does not show a completed plugin installation. Installing the diagnostics again is not needed for that state; use the separate plugin action after checking the current target.
+
+The later `nbt-session-20261114-144654.log.txt` confirms a completed 0.14.4 plugin-file installation on hu-omap at 14:46:49 UTC: all five shell uploads/readbacks succeeded, the script returned `PLUGIN_INSTALLED`, and Java cleanup received `NBTPM-READONLY-REMOUNT-ACK`. SFTP was unavailable and the expected shell fallback worked. The user reports HMI started successfully afterward. This is one-device evidence of file delivery and reported stock-HMI startup, not proof that NpmManager's constructor/init ran, that its menu works, or that independent recovery is qualified. No native allowlist entry was added.
+
+## Delivery and verification
+
+The kit has one manifest and eight fixed payloads. Scripts come from the APK, not from the ZIP. Archive bounds, hashes and ARM ELF headers are checked on the phone. These checks establish integrity, not publisher identity or firmware ABI qualification.
+
+Diagnostic staging is `/fs/sda0/opt/nbtpm-setup-<32 hex digits>`; plugin staging is `/fs/sda0/opt/nbtpm-plugin-<32 hex digits>`. Each directory is private (0700). Remote transfer addresses may have the fixed `/net/hu-omap` prefix. One shared validator checks the directory and its permitted file set before the volume is remounted.
+
+SFTP is tried once until subsystem failure is established for the SSH session. The installer then uses guarded shell streaming on hu-omap. Metadata/refusal errors after SFTP connected do not trigger an overwrite through shell fallback. Shell writes refuse existing files/symlinks, check private staging ownership, and verify bounded readback size and SHA-256. A changed source, session or failed readback stops publication.
+
+A Java-side staging transaction attempts read-only restoration after staging creation, upload, validation or final-script failure. This covers failures before the native installer script starts. Changed/lost SSH prevents confirmation and is reported; no automatic reconnect or replay occurs. Remount acknowledgement alone is not an independent filesystem-durability or power-loss guarantee.
+
+## Plugin publication and failures
+
+All five plugin files are copied and verified in a private directory outside the HMI plugin tree, then published as one directory. Handled publication failures quarantine only files attributable to that operation. Android Auto is not a destination. No partially copied NpmManager directory is exposed by the copy phase.
+
+The plugin journal is `/fs/sda0/opt/nbtpm-plugin-<operation>/install.state`. The cooperative lock is `/fs/sda0/opt/nbtpm-plugin.lock`. Failed/unconfirmed read-only restoration or rollback retains the lock. Do not delete an unknown lock or automatically retry. Successful/handled-failure lock records and staging remain under that operation for inspection.
+
+The diagnostic journal remains `/var/opt/nbtpm-bootstrap-<operation>.state`, with its existing setup lock and uncertainty marker. An existing transaction-base directory is not by itself a failed transaction; individual pending state and operation records matter. No historical staging, backups or recovery evidence are automatically erased.
+
+The phone saves an unconfirmed operation receipt before delivery and updates it only after confirmed completion. Errors include the operation reference and cleanup failures in the session log. A closed connection, timeout, interrupted script or power loss can leave unconfirmed state; host tests cannot establish independent boot recovery.
+
+## Build and checks
+
+Build a native kit with `tools/build_manager_bundle.py` from a trusted native build. The diagnostic executable must advertise `NBTPM-INSPECT-2 fingerprint readonly`. License/notice distribution and native qualification remain the native project's responsibility.
+
+Host checks:
+
+```sh
+python tests/test_staging_transfer.py
+python tests/test_plugin_install.py
+python tests/test_final_install.py
+python tests/test_enet_status.py
 ```
 
-Use a current kit: `nbtpm-inspect capabilities` must advertise `NBTPM-INSPECT-2 fingerprint readonly`. An older or nonexecutable diagnostic tool is refused before the application volume becomes writable.
-
-The ZIP contains `bootstrap.npm` and eight fixed payloads, with no installer scripts. Android uses its own packaged installer. Hashes prove integrity, not publisher identity. Use a trusted local build: its diagnostic executable will run as root. Distribute the native LICENSE and NOTICE alongside a kit.
-
-## Phone workflow
-
-1. **Package → Choose manager setup ZIP:** validate and cache the kit locally.
-2. **Access:** connect using an independently verified SSH host key.
-3. **Review → Check HU for initial setup:** read-only QNX/node/root/layout and conflict checks on hu-omap.
-4. Within 60 seconds, choose **Install manager to HU** and confirm the actual verified SSH endpoint and effects. The kit and target are checked again before transfer.
-5. Read Activity. Only verified copies and read-only restoration produce an installed result. There is no automatic restart or retry.
-
-This is an initial installer. Existing core/plugin directories, a device profile, guard state or unresolved setup lock block installation. It does not update an existing manager or overwrite unmanaged files.
-
-## Final paths
-
-- `/fs/sda0/opt/nbtpm/`: manager, diagnostic reader, boot guard and bootstrap manifest.
-- `/fs/sda0/opt/hmi/ID5/data/ro/Plugins/NpmManager/`: library, manifest, XML and two resource ZIPs.
-- `/var/opt/nbtpm/device.conf`: exact diagnostic fingerprint with `deny-local-packages`. A fingerprint identifies files; it does not qualify the ABI or permit unsigned package changes.
-
-Temporary RAM uploads and same-volume transaction directories allow verification before publication. The complete plugin directory is published last. SFTP uploads are read back; persistent copies are compared with `diff`. The installer executes only the diagnostic reader, never the manager or boot guard. It temporarily remounts `/fs/sda0` writable, then verifies its read-only flag independently with `statvfs`.
-
-## Failures
-
-The initial baseline is **manager absent**, so there is no old manager version to back up. Handled failures quarantine only operation-owned published directories and remove only the profile created by this operation. Factory plugins and Android Auto are not installation targets. Transaction files are retained as evidence.
-
-The journal is `/var/opt/nbtpm-bootstrap-<operation>.state`. The setup lock and `volume-uncertain` marker prevent silent retries after incomplete or ambiguous changes. Power loss, SIGKILL or lost SSH can prevent cleanup; this is not independent boot recovery. Directory durability and actual power-loss behavior remain untested on hardware.
-
-A private phone receipt is saved before transfer. **Check previous setup operation** compares the journal and bootstrap manifest to the receipt; it does not revalidate every payload, prove UI startup or clear recovery state. Legacy inactive-staging receipts remain readable. Passwords are not saved. Transaction cleanup/quotas are not implemented. Missing SFTP support stops delivery without an unverified fallback.
-
-Tests cover bundle rejection, protocol parsing and the transaction in temporary POSIX trees with mocked QNX commands. Native QNX ARM builds and Android assembly/lint are checked separately. None of these checks establish safe installation or a working store on your HU.
+The Java checks exercise production path validation, no-SFTP transfer and the full controller using in-memory SSH. Script checks rewrite HU paths into temporary trees and simulate QNX tools/failures. None accesses a vehicle. Actual target installation, loader behavior, disconnect recovery and power loss remain unqualified.

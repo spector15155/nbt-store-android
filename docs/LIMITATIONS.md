@@ -31,3 +31,7 @@ USB-C Ethernet + ENET is the initial target. Keep vehicle-network routing separa
 
 Vgate describes vLinker BM as a Bluetooth OBD diagnostic adapter, not an Ethernet bridge: https://www.vgatemall.com/products-detail/i-16/
 A separate diagnostic transport may be possible, but package upload and SSH require an independently demonstrated IP path.
+
+## Installation delivery
+
+Version 0.14.4 fixes setup/plugin staging-policy drift exposed by the supplied log. Both upload paths share an exact directory/file validator, use private staging, and retain bounded readback checks. Missing SFTP is cached per SSH session. Java-side cleanup covers errors before the final script and reports unconfirmed read-only restoration. Plugin publication retains an operation journal/lock and does not restart HMI. A successful file installation is not a working menu or hardware/recovery qualification. See [INITIAL_SETUP.md](INITIAL_SETUP.md).

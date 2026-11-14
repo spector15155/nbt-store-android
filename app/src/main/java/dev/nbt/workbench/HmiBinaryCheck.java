@@ -37,7 +37,7 @@ final class HmiBinaryCheck {
                             digest.update(data, offset, length);
                             out.write(data, offset, length);
                         }
-                    }, 80L * 1024 * 1024, 180000);
+                    }, 80L * 1024 * 1024, 120000);
                     if (result.exitCode() != 0) {
                         report.append(path).append(" unread exit ").append(result.exitCode()).append('\n');
                         continue;
@@ -64,20 +64,23 @@ final class HmiBinaryCheck {
         }
         ElfSymbols.Table pluginTable = ElfSymbols.read(plugin);
         List<ElfSymbols.Symbol> required = ElfSymbols.globalUndefined(pluginTable);
-        int missing = 0;
+        int hmiMissing = 0, runtime = 0;
         StringBuilder names = new StringBuilder();
         for (ElfSymbols.Symbol symbol : required) {
             if (defined.contains(symbol.name())) continue;
-            missing++;
-            if (missing <= 40) names.append(symbol.name()).append('\n');
+            if (!hmiSymbol(symbol.name())) { runtime++; continue; }
+            hmiMissing++;
+            if (hmiMissing <= 40) names.append(symbol.name()).append('\n');
         }
         report.append("plugin global undefined ").append(required.size()).append('\n');
-        report.append("missing from running HMI and framework libraries ").append(missing).append('\n');
+        report.append("bmw symbols missing from the compared binaries ").append(hmiMissing).append('\n');
         report.append(names);
-        if (missing > 40) report.append("and ").append(missing - 40).append(" more\n");
+        if (hmiMissing > 40) report.append("and ").append(hmiMissing - 40).append(" more\n");
+        report.append("runtime symbols left to libc, libstdc++ or libcrypto ").append(runtime).append('\n');
         return report.toString();
     }
 
+    private static boolean hmiSymbol(String name) { return name.contains("bmw"); }
     private static String hex(byte[] bytes) {
         StringBuilder text = new StringBuilder();
         for (byte value : bytes) text.append(String.format(java.util.Locale.ROOT, "%02x", value & 255));

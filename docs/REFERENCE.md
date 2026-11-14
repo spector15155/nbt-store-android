@@ -29,3 +29,9 @@ The repository's captured protocol notes specify server data tag 0x81, log tag 0
 A relay client is implemented behind per-session vehicle confirmation, with separate network routing, cancellation, and command filtering. Local verification is offline. The supplied 0.12.0 phone log confirms ENET discovery, provider connection/request, standard SSH login, hu-jacinto to hu-omap routing and read-only setup checks. It does not confirm completed activation, report hashes, file installation or recovery. The 0.12.1 fixes need another physical check. APK findings establish client behavior, not the safety or availability of the remote service.
 
 The inspected UI exposes car search, SSH activation, bundled/downloaded version selection and Install now. Our UI follows that sequence with a bundled store snapshot and optional local manager ZIP. It does not copy the APK code, fetch remote store releases, or bypass native startup checks.
+
+## Installation parity
+
+Rechecked the local v0.5 APK for the 2026-11-14 failure. Its SHA-256 still matches the value above. `f2/p.r()` caches SFTP availability per session; `f2/p.s()` falls back to `cat > path`, with a 180-second transfer deadline. `B/X.java` selects the HU filesystem, tries remount forms, and uses a write test rather than assuming a successful remount exit means writable storage.
+
+Our transport uses the same no-SFTP delivery mechanism through the verified hu-omap route. Version 0.14.4 shares one strict validator for diagnostic and plugin staging paths; the former setup-only validator rejected the new plugin path before transmitting its first file. Private staging, no-overwrite checks, bounded readback hashing, complete-directory publication and Java-side read-only cleanup remain additional controls. SFTP ownership/type failures do not fall through into a shell overwrite. Native startup checks and the empty firmware allowlist are unchanged.

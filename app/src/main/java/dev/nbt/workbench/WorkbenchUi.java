@@ -24,7 +24,7 @@ final class WorkbenchUi {
     final EditText host,port,user,password,pin,gateway,proxyHost,proxyPort;
     final CheckBox legacy,customCredentials,manualGateway;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,installPlugin,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
@@ -117,8 +117,9 @@ final class WorkbenchUi {
         card=card(page,"Install diagnostics","Tools go to /opt/nbtpm. libNpmManager.so stays on the phone and Plugins/NpmManager is not created. Existing installations are refused.");
         installState=text("Connect SSH and select a valid store kit first.",14,MUTED);card.addView(installState);
         stageManager=button(card,"Install diagnostics",true);actions.add(stageManager);
+        installPlugin=button(card,"Install plugin files",true);actions.add(installPlugin);
         removeStore=button(card,"Remove diagnostics",false);actions.add(removeStore);diagnostics.add(removeStore);
-        hint(card,"Install copies nbtpm-inspect, nbtpm and nbtpm-boot-guard, then returns the volume to read-only. HMI is not restarted.");
+        hint(card,"Install plugin files transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. HMI is not restarted. Menu activation still requires native firmware qualification.");
 
         page=page("Activity","Progress, installation results and recovery references.");
         card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");
@@ -179,6 +180,7 @@ final class WorkbenchUi {
         boolean ready=(current==0&&(vehicleReady||connectedNow))||(current==1&&connectedNow)||(current==2&&kitReady);
         next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
         stageManager.setEnabled(!busyNow&&connectedNow&&kitReady);
+        installPlugin.setEnabled(!busyNow&&connectedNow&&kitReady);
         installState.setText(!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to install diagnostics into /opt/nbtpm. The HMI plugin stays on the phone.");
     }
     void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
