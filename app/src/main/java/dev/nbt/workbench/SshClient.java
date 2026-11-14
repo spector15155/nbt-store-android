@@ -1,6 +1,7 @@
 package dev.nbt.workbench;
 
 import android.net.Network;
+import android.net.ConnectivityManager;
 import com.jcraft.jsch.*;
 import java.io.*;
 import java.net.*;
@@ -27,21 +28,16 @@ final class SshClient implements AutoCloseable {
     private volatile Session session;
     private volatile long sessionGeneration;
     private volatile String verifiedEndpoint = "";
-    private volatile boolean readOnlyConnection=true;
+    private volatile boolean ethernetConnection;
+    private volatile ConnectivityManager ethernetManager;
+    private volatile Network ethernetNetwork;
     private volatile String verifiedFingerprint="";
     static final class HostKeyRequired extends IOException {
         final String fingerprint;
         HostKeyRequired(String fingerprint){super("Confirm the new HU SSH key before signing in");this.fingerprint=fingerprint;}
     }
-    void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy) throws Exception {
-        connect(network,host,port,user,password,pin,legacy,false);
-    }
-    void connect(Network network, String host, int port, String user, String password, String pin, boolean legacy,boolean readOnly) throws Exception {
-        connect(network,host,port,user,password,SshHostTrust.pinned(pin),legacy,readOnly);
-    }
-    void connect(Network network,String host,int port,String user,String password,SshHostTrust trust,boolean legacy,boolean readOnly)throws Exception{
-        close(); Commands.host(host);
-        readOnlyConnection=readOnly;
+    void connect(ConnectivityManager cm,Network network,String host,int port,String user,String password,SshHostTrust trust,boolean legacy)throws Exception{
+        close(); Commands.host(host);EthernetAccess.require(cm,network);
         final long attemptGeneration = sessionGeneration;
         if (port < 1 || port > 65535 || !user.matches("[a-zA-Z0-9_-]{1,32}")) throw new IllegalArgumentException("Invalid port or username");
         JSch jsch = new JSch();
@@ -57,6 +53,7 @@ final class SshClient implements AutoCloseable {
         }
         s.setSocketFactory(new com.jcraft.jsch.SocketFactory() {
             public Socket createSocket(String h, int p) throws IOException {
+                EthernetAccess.require(cm,network);
                 Socket sock = network.getSocketFactory().createSocket();
                 try { sock.connect(new InetSocketAddress(h, p), 8000); return sock; }
                 catch (IOException e) { sock.close(); throw e; }
@@ -70,6 +67,8 @@ final class SshClient implements AutoCloseable {
             if(repository.accepted()==null)throw new IOException("SSH did not establish a trusted host key");
             synchronized(this) {
                 if (session != s || sessionGeneration != attemptGeneration) throw new IOException("SSH connection cancelled");
+                EthernetAccess.require(cm,network);
+                ethernetManager=cm;ethernetNetwork=network;ethernetConnection=true;
                 verifiedEndpoint = host + ":" + port;
                 verifiedFingerprint=repository.accepted();
             }
@@ -122,7 +121,7 @@ final class SshClient implements AutoCloseable {
         if(s==null || !s.isConnected())throw new IOException("Connect first");
         if(command==null || command.isEmpty())throw new IllegalArgumentException("Command is required");
         if(stdin==null)stdin=new byte[0];
-        if(readOnlyConnection)ReadOnlySshPolicy.check(command,stdin);
+        requireEthernet();
         if(stdin.length>128*1024)throw new IllegalArgumentException("Input limit is 128 KiB");
         if(timeoutMillis<1 || timeoutMillis>120000)throw new IllegalArgumentException("Timeout must be between 1 and 120000 ms");
         AtomicReference<IOException> failure=new AtomicReference<>();
@@ -209,7 +208,7 @@ final class SshClient implements AutoCloseable {
     }
 
     private int shellTransfer(Session s, String command, byte[] stdin, MessageDigest sink, int timeoutMillis) throws Exception {
-        if (readOnlyConnection) throw new IOException("Installation requires ENET");
+        if (!ethernetConnection) throw new IOException("Installation requires ENET");
         ChannelExec channel = (ChannelExec) s.openChannel("exec");
         ByteArrayOutputStream error = new ByteArrayOutputStream();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
@@ -422,9 +421,15 @@ final class SshClient implements AutoCloseable {
         return (ChannelSftp)current.openChannel("sftp");
     }
     long generation() { return sessionGeneration; }
-    boolean isReadOnlyConnection(){return readOnlyConnection;}
+    boolean isEthernetConnection(){return isConnected() && ethernetConnection;}
+    private void requireEthernet()throws IOException{
+        ConnectivityManager cm=ethernetManager;Network network=ethernetNetwork;
+        if(!ethernetConnection || cm==null || network==null)throw new IOException("Commands require a verified ENET SSH connection");
+        EthernetAccess.require(cm,network);
+    }
     void requireWiredInstall()throws IOException{
-        if(!isConnected() || readOnlyConnection)throw new IOException("Initial installation requires a verified ENET SSH session; Wi-Fi is read-only.");
+        if(!isConnected() || !ethernetConnection)throw new IOException("Initial installation requires a verified ENET SSH session");
+        requireEthernet();
     }
     String verifiedEndpoint() { return verifiedEndpoint; }
     String verifiedFingerprint(){return verifiedFingerprint;}
@@ -435,5 +440,5 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = "";verifiedFingerprint=""; readOnlyConnection=true; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() { Session s = session; session = null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
 }

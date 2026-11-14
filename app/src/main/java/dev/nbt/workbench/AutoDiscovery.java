@@ -276,13 +276,13 @@ public final class AutoDiscovery {
         return first != 0 && first != 127 && first < 224;
     }
 
-    private static boolean isLocal(String address, LinkProperties links) {
+    static boolean isLocal(String address, LinkProperties links) {
         for (LinkAddress link : links.getLinkAddresses())
             if (address.equals(link.getAddress().getHostAddress())) return true;
         return false;
     }
 
-    private static boolean isUsableOnLink(InetAddress address, LinkProperties links) {
+    static boolean isUsableOnLink(InetAddress address, LinkProperties links) {
         if (!(address instanceof Inet4Address)) return false;
         long target = ipv4ToLong((Inet4Address) address);
         if (!isUsableCandidate(target)) return false;

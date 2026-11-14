@@ -23,18 +23,16 @@ final class WorkbenchUi {
     private final List<Button> actions=new ArrayList<>(),diagnostics=new ArrayList<>(),steps=new ArrayList<>();
     final EditText host,port,user,password,pin,gateway,proxyHost,proxyPort;
     final CheckBox legacy,customCredentials,manualGateway;
-    final RadioGroup transport;
-    private final RadioButton enetChoice,wifiChoice;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,wifiSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
-    final Button collectWireless,collectHuNetwork,saveWireless;
-    private final TextView wirelessStatus;
-    private boolean wirelessReady;
+    final Button collectHuNetwork,saveEnetReport;
+    private final TextView enetReportStatus,ethernetStatus,carStatus,huStatus,liveDetail;
+    private boolean enetReportReady;
     private final ProgressBar progress;
     private final Button back,next;
     private boolean connectedNow,kitReady,vehicleReady,busyNow;
@@ -60,20 +58,20 @@ final class WorkbenchUi {
         cancel=plainButton("Cancel SSH activation");cancel.setTextColor(TEAL);cancel.setOnClickListener(null);cancel.setVisibility(View.GONE);root.addView(cancel);
         pages=column();root.addView(pages,new LinearLayout.LayoutParams(-1,0,1));
 
-        LinearLayout page=page("Connect","Use ENET for initial setup, or existing CarPlay Wi-Fi for read-only access.");
-        LinearLayout card=card(page,"Connection","Choose the connection before checking access. Changing it clears the previous address and fingerprint.");
-        transport=new RadioGroup(a);transport.setOrientation(RadioGroup.VERTICAL);
-        enetChoice=new RadioButton(a);enetChoice.setId(View.generateViewId());enetChoice.setText("ENET · initial setup and diagnostics");enetChoice.setTextColor(INK);enetChoice.setMinHeight(dp(48));transport.addView(enetChoice);
-        wifiChoice=new RadioButton(a);wifiChoice.setId(View.generateViewId());wifiChoice.setText("CarPlay Wi-Fi · read-only access");wifiChoice.setTextColor(INK);wifiChoice.setMinHeight(dp(48));transport.addView(wifiChoice);
-        transport.check(enetChoice.getId());card.addView(transport);
+        LinearLayout page=page("Connect","Connect the phone to the vehicle using USB-C Ethernet and ENET.");
+        LinearLayout card=card(page,"Live ENET connection","Updates while this app is visible. Checks pause during activation, installation and other operations.");
+        ethernetStatus=text("Ethernet: checking...",15,INK);card.addView(ethernetStatus);
+        carStatus=text("Car: not checked",15,INK);card.addView(carStatus);
+        huStatus=text("HU: not checked",15,INK);card.addView(huStatus);
+        liveDetail=text("Waiting for Ethernet information.",12,MUTED);card.addView(liveDetail);
         routeHelp=text("Connect USB-C Ethernet → ENET → vehicle OBD port. Internet is needed only for relay SSH activation.",13,MUTED);card.addView(routeHelp);
-        wifiSettings=button(card,"Open Android Wi-Fi settings",false);
-        card=card(page,"Check access","ENET finds the diagnostic gateway even when SSH is closed. After activation the app locates SSH and connects. Wi-Fi uses already enabled SSH only.");
-        detect=button(card,"Search for the car",false);actions.add(detect);
+        tetherSettings=button(card,"Open Ethernet tethering settings",false);
+        hint(card,"Enable Ethernet tethering manually if your phone/setup requires it. Some phones hide tethered Ethernet from apps; the status will report that access is unavailable rather than assume the car is reachable.");
+        detect=button(card,"Check Ethernet now",false);actions.add(detect);
         detected=text("No vehicle selected yet.",14,MUTED);detected.setPadding(0,dp(12),0,dp(6));card.addView(detected);
-        hint(card,"Searching does not enable SSH or install anything. If several vehicles or SSH servers respond, you choose the target.");
+        hint(card,"Car identification and a read-only HU query do not require SSH. HU visibility does not prove SSH access or firmware compatibility.");
         Button quickConnect=button(card,"Connect automatically",true);actions.add(quickConnect);quickConnect.setOnClickListener(v->requestConnection());
-        card=card(page,"What you need","Initial installation and SSH activation use ENET. Wireless diagnostics require an existing SSH server reachable from the CarPlay Wi-Fi. Wireless Android Auto alone does not prove SSH access.");
+        card=card(page,"What you need","Installation, diagnostics and SSH activation use ENET. Separate mobile data or Internet access is needed only for relay activation.");
         hint(card,"This APK includes a store kit. You can also select a local manager ZIP on the Version step.");
 
         page=page("SSH access","Use existing SSH access, or enable it after confirming the vehicle.");
@@ -126,12 +124,11 @@ final class WorkbenchUi {
         card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");
         saveSessionLog=button(card,"Save session log",true);
         hint(card,"The bounded log is kept privately on the phone across restarts where possible. Saving opens Android's document picker; nothing is sent automatically. Firmware bytes and relay diagnostic traffic are not logged.");
-        card=card(page,"Wireless investigation","Collect phone Wi-Fi diagnostics without SSH, then HU network details through existing ENET SSH. Both are kept in one private report across disconnects and app restarts.");
-        wirelessStatus=text("No wireless evidence collected yet.",13,MUTED);card.addView(wirelessStatus);
-        collectWireless=button(card,"Collect Wi-Fi diagnostics",true);actions.add(collectWireless);
+        card=card(page,"ENET network report","Save the live Ethernet status and optional read-only HU network details collected through existing ENET SSH.");
+        enetReportStatus=text("No ENET report collected yet.",13,MUTED);card.addView(enetReportStatus);
         collectHuNetwork=button(card,"Collect HU network via SSH",false);actions.add(collectHuNetwork);diagnostics.add(collectHuNetwork);
-        saveWireless=button(card,"Save wireless report",false);
-        hint(card,"Wi-Fi collection checks SSH banners on up to 256 private on-link addresses for at most 25 seconds. No login, activation or service payload is sent. HU collection only reads interface, route, socket and filter information. Missing tools are reported. Addresses and public SSH fingerprints remain; recognized secrets and MACs are redacted. Nothing is sent automatically.");
+        saveEnetReport=button(card,"Save ENET report",false);
+        hint(card,"HU collection reads interface, route, socket and filter information. Missing tools are reported. Addresses and public SSH fingerprints remain; recognized secrets and MACs are redacted. Nothing is sent automatically.");
         card=card(page,"HU diagnostic report","Read firmware hashes, file metadata and recovery-marker presence through existing SSH. No upload, executable deployment, installation or remount is performed.");
         reportStatus=text("No report collected in this session.",13,MUTED);card.addView(reportStatus);
         collectReport=button(card,"Collect HU report",true);actions.add(collectReport);diagnostics.add(collectReport);
@@ -167,7 +164,12 @@ final class WorkbenchUi {
     private void requestConnection(){select(1);connect.performClick();}
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
-    void wireless(boolean ready,String summary){wirelessReady=ready;wirelessStatus.setText(summary);saveWireless.setEnabled(ready&&!busyNow);}
+    void enetReport(boolean ready,String summary){enetReportReady=ready;enetReportStatus.setText(summary);saveEnetReport.setEnabled(ready&&!busyNow);}
+    void liveEthernet(String ethernet,String car,String hu,String detail){
+        ethernetStatus.setText("Ethernet: "+ethernet);ethernetStatus.setTextColor("Connected".equals(ethernet)?TEAL:MUTED);
+        carStatus.setText("Car: "+car);carStatus.setTextColor(car.startsWith("Identified")?TEAL:MUTED);
+        huStatus.setText("HU: "+hu);huStatus.setTextColor(hu.startsWith("Visible:")?TEAL:MUTED);liveDetail.setText(detail);
+    }
     void vehicleReady(){vehicleReady=true;refreshSteps();}
     void managerKit(boolean ready,String summary){kitReady=ready;managerStatus.setText(summary);refreshSteps();}
     private void refreshSteps(){
@@ -176,20 +178,23 @@ final class WorkbenchUi {
         stepLabel.setText(current==4?"Steps ▾":(current+1)+" / 4 ▾");next.setVisibility(current>=3?View.INVISIBLE:View.VISIBLE);
         boolean ready=(current==0&&(vehicleReady||connectedNow))||(current==1&&connectedNow)||(current==2&&kitReady);
         next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
-        stageManager.setEnabled(!busyNow&&connectedNow&&kitReady&&!wifiMode());
-        installState.setText(wifiMode()?"CarPlay Wi-Fi is read-only. Disconnect and select ENET in Connect for initial installation.":!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to install diagnostics into /opt/nbtpm. The HMI plugin stays on the phone.");
+        stageManager.setEnabled(!busyNow&&connectedNow&&kitReady);
+        installState.setText(!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Ready to install diagnostics into /opt/nbtpm. The HMI plugin stays on the phone.");
     }
-    boolean wifiMode(){return transport.getCheckedRadioButtonId()==wifiChoice.getId();}
     void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
-    void selectTransport(boolean wifi){transport.check(wifi?wifiChoice.getId():enetChoice.getId());}
-    void routeChanged(){
-        manualGateway.setChecked(false);
-        vehicleReady=false;detected.setText("No target selected for this connection.");
-        detect.setText(wifiMode()?"Check CarPlay Wi-Fi SSH":"Search for the car");
-        routeHelp.setText(wifiMode()?"Keep the phone on the existing CarPlay Wi-Fi used by Android Auto. The app does not join or reconfigure networks. SSH must already be enabled; no relay or installation is available over Wi-Fi.":"Connect USB-C Ethernet → ENET → vehicle OBD port. Internet is needed only for relay SSH activation.");
-        update(busyNow,connectedNow,false);
+    void update(boolean busy,boolean connected,boolean unlocking){
+        busyNow=busy;connectedNow=connected;connection.setText(connected?"HU connected / ENET":"Connect your head unit");
+        progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);
+        for(Button button:actions)button.setEnabled(!busy);
+        for(Button button:diagnostics)button.setEnabled(!busy&&connected);
+        connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy);disconnect.setEnabled(connected||busy);
+        cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);
+        exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveEnetReport.setEnabled(enetReportReady&&!busy);
+        enable.setEnabled(!busy&&!connected);findExistingSsh.setEnabled(!busy&&!connected);
+        manualGateway.setEnabled(!busy&&!connected);gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected);
+        proxyHost.setEnabled(!busy&&!connected);proxyPort.setEnabled(!busy&&!connected);
+        tetherSettings.setEnabled(!busy);forgetHost.setEnabled(!busy&&!connected);refreshSteps();
     }
-    void update(boolean busy,boolean connected,boolean unlocking){busyNow=busy;connectedNow=connected;connection.setText(connected?(wifiMode()?"HU connected · Wi-Fi read-only":"HU connected · ENET"):"Connect your head unit");progress.setVisibility(busy?View.VISIBLE:View.INVISIBLE);for(Button b:actions)b.setEnabled(!busy);for(Button b:diagnostics)b.setEnabled(!busy&&connected);connect.setEnabled(!busy&&!connected);detect.setEnabled(!busy&&!connected);disconnect.setEnabled(connected||busy);cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveWireless.setEnabled(wirelessReady&&!busy);enable.setEnabled(!busy&&!connected&&!wifiMode());findExistingSsh.setEnabled(!busy&&!connected);findExistingSsh.setVisibility(wifiMode()?View.GONE:View.VISIBLE);manualGateway.setEnabled(!busy&&!connected&&!wifiMode());gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected&&!wifiMode());proxyHost.setEnabled(!busy&&!connected&&!wifiMode());proxyPort.setEnabled(!busy&&!connected&&!wifiMode());enetChoice.setEnabled(!busy&&!connected);wifiChoice.setEnabled(!busy&&!connected);wifiSettings.setEnabled(!busy&&!connected);forgetHost.setEnabled(!busy&&!connected);refreshSteps();}
     void message(String message){output.setText(message);String first=message.split("\\n",2)[0];operation.setText((first.length()>75?first.substring(0,72)+"…":first)+" · Activity →");}
     private LinearLayout page(String title,String subtitle){ScrollView s=new ScrollView(activity);s.setFillViewport(true);LinearLayout c=column();c.setPadding(dp(18),dp(20),dp(18),dp(20));TextView h=text(title,28,INK);h.setTypeface(null,Typeface.BOLD);c.addView(h);hint(c,subtitle);s.addView(c);pages.addView(s,new LinearLayout.LayoutParams(-1,-1));screens.add(s);return c;}
     private LinearLayout card(LinearLayout p,String title,String subtitle){LinearLayout c=column();c.setPadding(dp(18),dp(18),dp(18),dp(18));c.setBackground(shape(SURFACE,16));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(16);p.addView(c,lp);TextView t=text(title,18,INK);t.setTypeface(null,Typeface.BOLD);c.addView(t);hint(c,subtitle);return c;}

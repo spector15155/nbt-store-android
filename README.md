@@ -1,10 +1,10 @@
 # NBT Store Installer for Android
 
-Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET, with read-only access over existing CarPlay Wi-Fi. Dark theme only.
+Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only.
 
-**Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: network-bound SSH over ENET or existing Wi-Fi, automatic standard NBT Evo credentials, remembered SSH host keys, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics and disconnect. Wi-Fi sessions allow diagnostics only. Custom credentials remain in memory and are not saved.
+**Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: Ethernet-bound SSH, automatic standard NBT Evo credentials, remembered SSH host keys, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics and disconnect. Custom credentials remain in memory and are not saved.
 
-Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. The initial installer places manager files in their final directories. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
+Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. The current installer deploys diagnostic tools under /opt/nbtpm and keeps the experimental HMI plugin on the phone. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
 
 ## Save a diagnostic session
 
@@ -14,15 +14,17 @@ Reproduce the errors, then choose **Activity → Save session log**. The log inc
 
 Connect using existing SSH, then choose **Collect HU report** in Activity (also linked from SSH and Install). Save the result with **Save report JSON**. The collector uses existing OS utilities without uploading a helper, installing the store, remounting a volume, clearing recovery markers or enabling SSH. An incomplete report remains exportable and is labelled as incomplete. See [DIAGNOSTIC_REPORT.md](docs/DIAGNOSTIC_REPORT.md).
 
-SFTP is optional for report collection: if the subsystem cannot start, fixed read-only shell commands stream the three firmware files into hashes on the phone. Text frames use `echo`, so missing `printf` does not block collection. The report records transport and metadata limits. The installer still requires SFTP; state prechecks alone do not test transfer availability or installation-parent permissions.
+SFTP is optional for report collection: if the subsystem cannot start, fixed read-only shell commands stream the three firmware files into hashes on the phone. Text frames use `echo`, so missing `printf` does not block collection. The report records transport and metadata limits. The installer also has a bounded shell-transfer fallback with readback verification. State prechecks alone do not establish transfer success or native compatibility.
 
-## CarPlay Wi-Fi
+## Live ENET connection
 
-To investigate missing access, use **Activity → Collect Wi-Fi diagnostics**, then **Collect HU network via SSH** over working ENET SSH, and **Save wireless report**. The combined private report survives transport changes and app restarts. It includes phone networks/routes, a bounded local SSH survey and fixed HU interface/socket/filter reads. No vehicle settings change. See [WIRELESS_DIAGNOSTICS.md](docs/WIRELESS_DIAGNOSTICS.md).
+The Connect page updates Ethernet, car and HU status while the app is visible. Link callbacks clear stale status when the adapter or addresses change. Read-only checks repeat after a five-second idle interval and pause during other operations or when the app goes into the background.
 
-Keep the phone connected to the car's existing CarPlay Wi-Fi. Select **CarPlay Wi-Fi · read-only access** in Connect, then **Connect automatically** in SSH. The app finds SSH and uses standard NBT Evo credentials. A new key requires one first-use confirmation, then is remembered. No password or fingerprint typing is needed for a standard HU. Advanced settings support custom credentials, address, port and a verified fingerprint. The address used over ENET may not work over Wi-Fi.
+Vehicle identity comes from UDP 6811. HU visibility requires an addressed response to a fixed read-only F190 query through diagnostic TCP 6801. A closed SSH port does not mean the HU is absent. No automatic SSH login, activation, coding or installation runs as part of monitoring. A visible HU is not firmware qualification.
 
-Discovery checks only port 22 on at most four on-link CarPlay/gateway candidates. A manual on-link private IPv4 address and SSH port are supported. The app does not join a network, read Wi-Fi credentials, query vehicle identity over Wi-Fi, activate SSH or change the HU firewall. Initial installation stays ENET-only. Wireless Android Auto does not prove that SSH is reachable. See [WIRELESS_ACCESS.md](docs/WIRELESS_ACCESS.md).
+**Open Ethernet tethering settings** opens the phone's tethering page, with a general Settings fallback on unsupported phones. Enable the switch manually if your setup requires it. Some phones expose a tethered adapter without an Android Ethernet Network; the app reports unavailable access in that case. It does not silently use another transport.
+
+**Activity / Collect HU network via SSH** collects optional interface, route, socket and filter details through existing ENET SSH. **Save ENET report** combines these with the latest link status. See [ENET_CONNECTION.md](docs/ENET_CONNECTION.md). CarPlay Wi-Fi vehicle access and its survey/export tools have been removed.
 
 ## Build
 
@@ -49,7 +51,7 @@ Build compatibility: https://developer.android.com/build/releases/about-agp
 
 ## Steps
 
-1. **Connect:** choose ENET or existing CarPlay Wi-Fi. ENET vehicle discovery works while SSH is closed.
+1. **Connect:** attach USB-C Ethernet and ENET, check the live Ethernet/car/HU status and open tethering settings if needed.
 2. **SSH:** choose **Connect automatically**. Over ENET with no address set, the app identifies the vehicle, asks for activation confirmation, then finds SSH and connects. Confirm a new HU key once. Use **Find already enabled SSH** to connect without activation.
 3. **Version:** the bundled snapshot is selected automatically. Use **Choose local store ZIP** to select another trusted manager bootstrap kit, or **Use bundled version** to switch back.
 4. **Install:** **Install now** checks the HU and opens the final confirmation. **Run checks only** is available separately.
@@ -64,7 +66,7 @@ No release lookup or download runs when selecting the bundled version. The snaps
 python tools/embed_manager_bundle.py --manager-root ../nbt-plugin-manager --version 0.1.0-dev
 ```
 
-Native startup is still restricted; bundling does not qualify a firmware profile. Fields and output are not persisted across activity recreation. Custom credentials are not saved. Public server-key fingerprints and the chosen connection mode are saved privately in the app. Restoring the mode never initiates a connection.
+Native startup is still restricted; bundling does not qualify a firmware profile. Fields and output are not persisted across activity recreation. Custom credentials are not saved. Public server-key fingerprints and ENET diagnostic snapshots are saved privately in the app. An old connection-mode preference is discarded; no login starts when restoring the app.
 
 ## Automatic discovery
 
@@ -72,15 +74,15 @@ ENET vehicle search uses UDP 6811 identification and a TCP 6801 reachability che
 
 After provider success, the app checks the diagnostic gateway and known on-link HU addresses for SSH, then falls back to a bounded subnet search. That search takes up to 20 seconds with eight workers and at most 256 addresses. Wider links use the phone's local /24 plus 169.254.199.99 and 169.254.199.119 when on-link. **Find already enabled SSH** runs the read-only SSH search without activation. No activation is repeated automatically.
 
-A diagnostic gateway is not necessarily the SSH host. A banner does not prove that a server is the HU or authenticate it. Automatic connection uses the standard credentials found in the reference APK. First-use trust is a user decision, not independent vehicle identification. Saved keys are enforced on later connections; the same known key may be recognized at a new ENET/Wi-Fi address. Changing the discovered address clears only the optional manual fingerprint. Discovery can miss hosts; manual entry remains available.
+A diagnostic gateway is not necessarily the SSH host. A banner does not prove that a server is the HU or authenticate it. Automatic connection uses the standard credentials found in the reference APK. First-use trust is a user decision, not independent vehicle identification. Saved keys are enforced on later connections; the same known key may be recognized at a different ENET address. Changing the discovered address clears only the optional manual fingerprint. Discovery can miss hosts; manual entry remains available.
 
 ## Connection
 
-The current preview requires an accessible Android Ethernet or Wi-Fi `Network`. **Connect automatically** starts vehicle identification and confirmed activation over ENET when no SSH address is set. Wi-Fi uses existing SSH only. Automatic login tries one credential set. Standard credentials are built into the APK as in the reference installer; this does not reset or discover a changed password. Custom credentials are under Advanced settings.
+The current preview requires one accessible, non-VPN Android Ethernet `Network` with IPv4. **Connect automatically** starts vehicle identification and confirmed activation over ENET when no SSH address is set. Automatic login tries one credential set. Standard credentials are built into the APK as in the reference installer; this does not reset or discover a changed password. Custom credentials are under Advanced settings.
 
 Unknown SSH keys are rejected before password authentication. A first-use dialog can remember a new key and resume that connection within 60 seconds on the same network. A remembered endpoint's changed key is blocked, including when another address trusts the new key. An optional manual pin cannot silently replace a saved key. **Forget saved key for this address** is a separate confirmed action. Only public fingerprints are stored, with a limit of 64 addresses.
 
-NBT Evo compatibility is enabled by default: RSA/SHA-1 host signatures, HMAC-SHA1 and DH group14-SHA1 are appended to modern SSH defaults. It can be disabled in Advanced settings. No CBC/3DES ciphers or DH group1 are added. Initial installation and activation require Ethernet. Ethernet tethering is not yet supported.
+NBT Evo compatibility is enabled by default: RSA/SHA-1 host signatures, HMAC-SHA1 and DH group14-SHA1 are appended to modern SSH defaults. It can be disabled in Advanced settings. No CBC/3DES ciphers or DH group1 are added. Initial installation and activation require Ethernet. A Settings shortcut is provided for Ethernet tethering; downstream adapters without an app-accessible Android Network remain unsupported.
 
 All project text is English. No parent repository source or build output is required.
 
@@ -109,14 +111,13 @@ With JDK 17+ and Python:
 ```sh
 python tests/test_bundled_store.py
 python tests/test_manager_bundle.py
-python tests/test_wifi_access.py
 python tests/test_hu_report.py
 python tests/test_hu_collector.py
 python tests/test_ssh_onboarding.py
 python tests/test_session_log.py
 python tests/test_enet_activation_discovery.py
 python tests/test_unlock_session.py
-python tests/test_wireless_diagnostics.py
+python tests/test_enet_status.py
 python tests/test_qnx_read_scripts.py
 ```
 

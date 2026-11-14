@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private volatile int unlockGeneration;
     private CheckBox legacy;
     private boolean busy;
-    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_WIRELESS = 104, SAVE_STORE_PLAN = 105;
+    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105;
     private HuDiagnosticReport lastHuReport;
     private byte[] pendingReportExport,pendingLogExport,lastStorePlan,pendingStorePlan;
     private SessionLog sessionLog;
@@ -34,8 +34,16 @@ public final class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback networkWatcher;
     private boolean activationConfirmed;
     private String appVersion="unknown";
-    private WirelessEvidence wirelessEvidence;
-    private byte[] pendingWirelessExport;
+    private EnetEvidence enetEvidence;
+    private byte[] pendingEnetExport;
+    private final android.os.Handler liveHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable liveTick=this::checkEthernetLive;
+    private boolean foreground,liveChecking;
+    private long liveEpoch;
+    private EthernetProbe liveProbe;
+    private String liveText="No Ethernet check has completed yet.\n";
+    private String lastLiveLog="";
+    private String liveEthernetLabel="Not checked";
     public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
@@ -43,32 +51,24 @@ public final class MainActivity extends Activity {
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
         appVersion=version;
         sessionLog=SessionLog.open(getFilesDir(),version);
-        wirelessEvidence=new WirelessEvidence(getFilesDir(),version);
+        enetEvidence=new EnetEvidence(getFilesDir(),version);
         sessionLog.hideSecret(ConnectionDefaults.credentials(false,"","").password());
         ui = new WorkbenchUi(this);
         ui.observeActions(label->sessionLog.record("ACTION",label,""));
         ssh.observeCommands((label,result)->sessionLog.record("SSH",label,"Exit: "+result.exitCode()+"\nSTDOUT:\n"+result.output()+"\nSTDERR:\n"+result.stderr()));
         ui.saveSessionLog.setOnClickListener(v->saveSessionLog());
-        ui.collectWireless.setOnClickListener(v->collectWireless());
         ui.collectHuNetwork.setOnClickListener(v->collectHuNetwork());
-        ui.saveWireless.setOnClickListener(v->saveWireless());
-        ui.wireless(wirelessEvidence.ready(),wirelessEvidence.ready()?"Previous wireless evidence is available. Collect another snapshot or save the report.":"Collect phone Wi-Fi and HU network snapshots, then save one report.");
+        ui.saveEnetReport.setOnClickListener(v->saveEnetReport());
+        ui.enetReport(enetEvidence.ready(),"Save live Ethernet status and optional HU network details in one ENET report.");
         hostTrust=new SshTrustStore(this);
         host=ui.host; port=ui.port; user=ui.user; password=ui.password; pin=ui.pin; gateway=ui.gateway; legacy=ui.legacy;
         ui.proxyHost.setText(getPreferences(MODE_PRIVATE).getString("relay_proxy_host",""));
         ui.proxyPort.setText(getPreferences(MODE_PRIVATE).getString("relay_proxy_port",""));
-        ui.transport.setOnCheckedChangeListener((group,id)->{
-            cancelUnlock();activationConfirmed=false;managerPlan=null;host.setText("");pin.setText("");password.setText("");gateway.setText("");port.setText("22");ui.routeChanged();
-            sessionLog.record("CONNECTION","Mode selected",ui.wifiMode()?"CarPlay Wi-Fi":"ENET");
-            getPreferences(MODE_PRIVATE).edit().putBoolean("wifi_mode",ui.wifiMode()).apply();
-        });
-        ui.wifiSettings.setOnClickListener(v->{
-            try{startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));}
-            catch(android.content.ActivityNotFoundException e){show("Open Wi-Fi in Android settings and keep the existing CarPlay connection.");}
-        });
+        getPreferences(MODE_PRIVATE).edit().remove("wifi_mode").apply();
+        ui.tetherSettings.setOnClickListener(v->openTetherSettings());
         ui.connect.setOnClickListener(v -> startSimpleConnect());
         ui.forgetHost.setOnClickListener(v -> forgetSavedHost());
-        ui.detect.setOnClickListener(v -> discover());
+        ui.detect.setOnClickListener(v -> requestLiveCheck());
         ui.collectReport.setOnClickListener(v->collectHuReport());
         ui.exportReport.setOnClickListener(v->saveHuReport());
         ui.collectStorePlan.setOnClickListener(v->collectStorePlan());
@@ -93,12 +93,11 @@ public final class MainActivity extends Activity {
         String receipt=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
         if(!receipt.isEmpty())show("Previous initial setup operation:\n"+receipt+"\nNo automatic retry. Read the operation result before changing or restarting the HU.");
         watchConnectionNetwork();
-        ui.selectTransport(getPreferences(MODE_PRIVATE).getBoolean("wifi_mode",false));
         loadBundledStore();
     }
     private void startSimpleConnect(){
         if(busy || ssh.isConnected())return;
-        if(host.getText().toString().trim().isEmpty()){if(ui.wifiMode() || activationConfirmed)findSshForConnect();else prepareUnlock();return;}
+        if(host.getText().toString().trim().isEmpty()){if(activationConfirmed)findSshForConnect();else prepareUnlock();return;}
         if(!validHost(host) || !validPort())return;
         String manual=pin.getText().toString().trim();
         try{if(!manual.isEmpty())Commands.pin(manual);}catch(Exception e){pin.setError(e.getMessage());return;}
@@ -107,22 +106,22 @@ public final class MainActivity extends Activity {
         catch(IllegalArgumentException e){show(e.getMessage());return;}
         sessionLog.hideSecret(credentials.password());
         password.setText("");
-        connectSsh(host.getText().toString().trim(),Integer.parseInt(port.getText().toString().trim()),credentials,manual,legacy.isChecked(),ui.wifiMode(),unlockGeneration,null);
+        connectSsh(host.getText().toString().trim(),Integer.parseInt(port.getText().toString().trim()),credentials,manual,legacy.isChecked(),unlockGeneration,null);
     }
     private void findSshForConnect(){
-        boolean wifi=ui.wifiMode();int generation=unlockGeneration;
+        int generation=unlockGeneration;
         java.util.List<String> found=new java.util.ArrayList<>();
         run(()->{
-            Network network=wifi?CarWifi.network(this):ethernet();
+            Network network=ethernet();
             LinkProperties links=((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).getLinkProperties(network);
-            found.addAll(wifi?CarWifi.discover(network,links,message->sessionLog.record("DISCOVERY","Wi-Fi probe",message)):AutoDiscovery.sshHosts(network,links));
-            if(generation!=unlockGeneration || !network.equals(wifi?CarWifi.network(this):ethernet()))throw new IOException("Connection search cancelled or network changed");
-            return found.isEmpty()?(wifi?"No SSH reply over CarPlay Wi-Fi. SSH must already be enabled and reachable. Use ENET to enable or investigate access; no firewall changes were made.":"No SSH reply over ENET. Use Find car & enable SSH if activation is needed. No login or activation was attempted."):"SSH found. Preparing automatic sign-in...";
+            found.addAll(AutoDiscovery.sshHosts(network,links));
+            if(generation!=unlockGeneration || !network.equals(ethernet()))throw new IOException("Connection search cancelled or network changed");
+            return found.isEmpty()?"No SSH reply over ENET. Use Find car & enable SSH if activation is needed. No login or activation was attempted.":"SSH found. Preparing automatic sign-in...";
         },()->{
-            if(generation!=unlockGeneration || wifi!=ui.wifiMode())return;
+            if(generation!=unlockGeneration)return;
             if(found.size()==1)connectDiscoveredHost(found.get(0));
             else if(found.size()>1)new AlertDialog.Builder(this).setTitle("Choose your HU SSH address")
-                .setItems(found.toArray(new String[0]),(d,i)->{if(generation==unlockGeneration && wifi==ui.wifiMode())connectDiscoveredHost(found.get(i));})
+                .setItems(found.toArray(new String[0]),(d,i)->{if(generation==unlockGeneration)connectDiscoveredHost(found.get(i));})
                 .setNegativeButton("Cancel",(cancelDialog,cancelWhich)->sessionLog.record("ACTION","Dialog cancelled","")).show();
         });
     }
@@ -130,25 +129,22 @@ public final class MainActivity extends Activity {
         String explicitPin=pin.getText().toString();
         setDiscoveredHost(address);pin.setText(explicitPin);startSimpleConnect();
     }
-    private void connectSsh(String address,int sshPort,ConnectionDefaults.Credentials credentials,String manual,boolean compatibility,boolean wifi,int generation,Network requiredNetwork){
+    private void connectSsh(String address,int sshPort,ConnectionDefaults.Credentials credentials,String manual,boolean compatibility,int generation,Network requiredNetwork){
         if(busy || generation!=unlockGeneration)return;
         SshClient.HostKeyRequired[] challenge={null};Network[] attempted={null};
         String endpoint=address+":"+sshPort;
         run(()->{
-            if(wifi && networkWatcher==null)throw new IOException("Wi-Fi monitoring is unavailable. Restart the app or use ENET.");
-            Network selected=wifi?CarWifi.network(this):ethernet();
+            Network selected=ethernet();
             if(requiredNetwork!=null && !selected.equals(requiredNetwork))throw new IOException("Network changed while confirming the SSH key. Connect again.");
-            if(wifi)CarWifi.requireHost(((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).getLinkProperties(selected),address);
             if(generation!=unlockGeneration)throw new IOException("Connection cancelled");
             SshHostTrust trust=SshHostTrust.from(endpoint,manual,hostTrust.snapshot());
-            sessionLog.record("CONNECTION","SSH attempt",endpoint+" over "+(wifi?"CarPlay Wi-Fi":"ENET")+"; compatibility="+compatibility+"; credentials omitted");
+            sessionLog.record("CONNECTION","SSH attempt",endpoint+" over ENET; compatibility="+compatibility+"; credentials omitted");
             attempted[0]=selected;sshNetwork=selected;
             try{
-                ssh.connect(selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility,wifi);
-                if(generation!=unlockGeneration || !selected.equals(wifi?CarWifi.network(this):ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
-                if(wifi)CarWifi.requireHost(((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).getLinkProperties(selected),address);
+                ssh.connect((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE),selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility);
+                if(generation!=unlockGeneration || !selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
                 hostTrust.remember(endpoint,ssh.verifiedFingerprint());
-                return wifi?"Connected over CarPlay Wi-Fi. SSH key matches a trusted key. Collect a report or read status/logs. Wireless installation is not available yet.":"Connected over ENET. SSH key checked. Continue to Version or Install.";
+                return "Connected over ENET. SSH key checked. Continue to Version or Install.";
             }catch(SshClient.HostKeyRequired e){challenge[0]=e;sshNetwork=null;return "New HU SSH key. Confirm it once to continue; no password was sent.";}
             catch(Exception e){ssh.close();sshNetwork=null;throw e;}
         },()->{
@@ -158,13 +154,13 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("Trust this HU SSH key?")
                     .setMessage("Address: "+endpoint+"\nKey: "+challenge[0].fingerprint+"\n\nThis is a first-use trust decision, not independent vehicle identification. Continue only on your car's connection and verify the key separately if uncertain. The app remembers this public key and rejects later changes. Passwords are not saved.")
                     .setNegativeButton("Cancel",(cancelDialog,cancelWhich)->sessionLog.record("ACTION","Dialog cancelled","")).setPositiveButton("Remember and connect",(d,w)->{
-                        if(android.os.SystemClock.elapsedRealtime()>expires || generation!=unlockGeneration || wifi!=ui.wifiMode()){show("Key confirmation expired or connection changed. Connect again.");return;}
+                        if(android.os.SystemClock.elapsedRealtime()>expires || generation!=unlockGeneration){show("Key confirmation expired or connection changed. Connect again.");return;}
                         sessionLog.record("TRUST","New key accepted",endpoint+" "+challenge[0].fingerprint);
                         try{hostTrust.remember(endpoint,challenge[0].fingerprint);}
                         catch(Exception e){show(e.getMessage());return;}
-                        connectSsh(address,sshPort,credentials,manual,compatibility,wifi,generation,attempted[0]);
+                        connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
                     }).show();
-            }else if(ssh.isConnected()){if(wifi)ui.select(4);else ui.offerVersion();}
+            }else if(ssh.isConnected()){ui.offerVersion();}
         });
     }
     private void forgetSavedHost(){
@@ -195,7 +191,7 @@ public final class MainActivity extends Activity {
     }
     private void confirmRemoveStore(){
         if(busy || !ssh.isConnected()){show("Connect SSH over ENET before removing the store.");return;}
-        if(ssh.isReadOnlyConnection() || ui.wifiMode()){show("Removing the store requires ENET.");return;}
+        if(!ssh.isEthernetConnection()){show("Removing the store requires ENET.");return;}
         new AlertDialog.Builder(this).setTitle("Remove diagnostics from the head unit?")
             .setMessage("This moves /opt/nbtpm and any NpmManager plugin directory aside under /fs/sda0/opt/nbtpm-removed-.... Android Auto stays installed. The volume is made writable for the move, then returned read-only. The iDrive menu is not restarted.")
             .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Remove diagnostics cancelled",""))
@@ -276,7 +272,7 @@ public final class MainActivity extends Activity {
     }
     private void prepareManagerInstall() {
         if(busy || managerBundle==null)return;
-        if(ui.wifiMode() || ssh.isReadOnlyConnection()){show("Initial installation requires ENET. CarPlay Wi-Fi is read-only in this version.");ui.select(4);return;}
+        if(!ssh.isEthernetConnection()){show("Initial installation requires a verified ENET connection.");ui.select(4);return;}
         ManagerBundle.ImportedBundle selected=managerBundle;
         run(()->{
             managerPlan=ManagerSetup.inspect(ssh);
@@ -288,7 +284,7 @@ public final class MainActivity extends Activity {
     }
     private void confirmManagerSetup() {
         if(busy || managerBundle==null)return;
-        if(ui.wifiMode() || ssh.isReadOnlyConnection()){show("Disconnect Wi-Fi SSH and select ENET for initial installation.");return;}
+        if(!ssh.isEthernetConnection()){show("Connect SSH over ENET for initial installation.");return;}
         ManagerBundle.ImportedBundle selected=managerBundle;
         ManagerSetup.Plan plan=managerPlan;
         if(plan==null || plan.session()!=ssh.generation() || System.nanoTime()-plan.createdNanos()>60_000_000_000L){show("Run Check HU for initial setup in Review, then confirm within 60 seconds.");ui.select(4);return;}
@@ -311,9 +307,6 @@ public final class MainActivity extends Activity {
                 });
             }).show();
     }
-    private void discover() {
-        if(ui.wifiMode())discoverWifi();else discoverEnetVehicle(false);
-    }
     private void discoverEnetVehicle(boolean offerActivation){
         if(busy || ssh.isConnected())return;
         if(offerActivation)activationConfirmed=false;
@@ -335,7 +328,7 @@ public final class MainActivity extends Activity {
             if(generation!=unlockGeneration || !car.equals(ethernet()))throw new IOException("Vehicle discovery cancelled or ENET changed");
             return vehicles.isEmpty()?"No complete vehicle identity received over ENET. SSH does not need to be enabled for this search. No activation or SSH scan was attempted. Check the ENET connection and ignition, then save the session log.":"Vehicle identification complete. Confirm the selected vehicle to enable SSH; its SSH address is not required.";
         },()->{
-            if(generation!=unlockGeneration || ui.wifiMode() || vehicles.isEmpty())return;
+            if(generation!=unlockGeneration || vehicles.isEmpty())return;
             java.util.function.Consumer<VehicleDiscovery.Vehicle> choose=vehicle->{
                 if(generation!=unlockGeneration)return;
                 setDiscoveredVehicle(vehicle);
@@ -348,26 +341,6 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("Choose your vehicle").setItems(labels,(dialog,index)->choose.accept(vehicles.get(index)))
                     .setNegativeButton("Cancel",(dialog,which)->sessionLog.record("ACTION","Vehicle selection cancelled","")).show();
             }
-        });
-    }
-    private void discoverWifi(){
-        String originalHost=host.getText().toString();int generation=unlockGeneration;
-        run(()->{
-            Network network=CarWifi.network(this);
-            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
-            LinkProperties properties=cm.getLinkProperties(network);
-            java.util.List<String> candidates=CarWifi.candidates(properties);
-            java.util.List<String> hosts=CarWifi.discover(network,properties,message->sessionLog.record("DISCOVERY","Wi-Fi probe",message));
-            if(generation!=unlockGeneration || !network.equals(CarWifi.network(this)))throw new IOException("Wi-Fi check cancelled or network changed; results discarded");
-            if(!candidates.equals(CarWifi.candidates(cm.getLinkProperties(network))))throw new IOException("Wi-Fi addresses changed; check again");
-            runOnUiThread(()->{
-                if(isDestroyed() || generation!=unlockGeneration || !ui.wifiMode())return;
-                ui.detected.setText("Wi-Fi SSH candidates: "+hosts+"\nPhone addresses: "+safeWifiLinks(properties)+"\nNo vehicle identity was queried. A candidate is not yet a verified QNX HU.");
-                if(!host.getText().toString().equals(originalHost))return;
-                if(hosts.size()==1)setDiscoveredHost(hosts.get(0));
-                else if(hosts.size()>1)new AlertDialog.Builder(this).setTitle("Choose a Wi-Fi SSH candidate").setItems(hosts.toArray(new String[0]),(d,i)->setDiscoveredHost(hosts.get(i))).setNegativeButton("Keep manual address",null).show();
-            });
-            return "CarPlay Wi-Fi check finished: "+hosts.size()+" SSH candidates. Addresses: "+hosts+". Phone addresses: "+CarWifi.links(properties)+".\nOnly port 22 on at most four on-link CarPlay/gateway addresses was checked. No login, activation, upload or network change was performed.\n"+(hosts.isEmpty()?"No reply does not prove SSH is disabled. Check the Wi-Fi address and advanced SSH port manually, or use ENET. The firewall or SSH binding may prevent Wi-Fi access; this app does not change either.":"Choose Connect automatically in SSH. Confirm a new HU key once; saved keys are checked automatically.");
         });
     }
     private void setDiscoveredHost(String address) {
@@ -417,7 +390,6 @@ public final class MainActivity extends Activity {
         return new String[]{host,Integer.toString(port)};
     }
     private void prepareUnlock() {
-        if(ui.wifiMode()){show("SSH activation requires ENET. Wi-Fi mode uses existing SSH only.");return;}
         discoverEnetVehicle(true);
     }
     private void confirmUnlock(Network car,VehicleDiscovery.Vehicle selected){
@@ -426,7 +398,7 @@ public final class MainActivity extends Activity {
             .setMessage("VIN: "+selected.vin()+"\nDiagnostic gateway: "+selected.gateway()+"\n\nThe HU SSH address will be found after activation. Confirm this is your vehicle, parked with stable power. The third-party service pretzel.bavarian-aa.uk receives VIN, MAC, diagnostic address and diagnostic traffic, and sends filtered commands to the vehicle. Cancellation cannot undo commands already sent.")
             .setNegativeButton("Cancel",(dialog,which)->sessionLog.record("ACTION","SSH activation cancelled before relay",""))
             .setNeutralButton("SSH already enabled",(dialog,which)->{
-                if(generation!=unlockGeneration || ui.wifiMode())return;
+                if(generation!=unlockGeneration)return;
                 sessionLog.record("ACTION","Use existing SSH without activation","");findSshForConnect();
             })
             .setPositiveButton("Confirm and enable",(dialog,which)->{
@@ -449,7 +421,7 @@ public final class MainActivity extends Activity {
                         },relayProxyHost,relayProxyPort);
                     }finally{session.close();activeUnlock=null;}
                 },()->{
-                    if(generation!=unlockGeneration || ui.wifiMode())return;
+                    if(generation!=unlockGeneration)return;
                     activationConfirmed=true;
                     sessionLog.record("ACTIVATION","Provider success; now locate SSH","No automatic activation retry");
                     findSshAfterActivation(car,selected,generation);
@@ -471,32 +443,26 @@ public final class MainActivity extends Activity {
         },()->{
             if(generation!=unlockGeneration)return;
             if(found.size()==1)connectDiscoveredHost(found.get(0));
-            else if(found.size()>1)new AlertDialog.Builder(this).setTitle("Choose the HU SSH address").setItems(found.toArray(new String[0]),(dialog,index)->{if(generation==unlockGeneration && !ui.wifiMode())connectDiscoveredHost(found.get(index));})
+            else if(found.size()>1)new AlertDialog.Builder(this).setTitle("Choose the HU SSH address").setItems(found.toArray(new String[0]),(dialog,index)->{if(generation==unlockGeneration)connectDiscoveredHost(found.get(index));})
                 .setNegativeButton("Cancel",(dialog,which)->sessionLog.record("ACTION","SSH selection cancelled","")).show();
         });
     }
     private Network ethernet() throws Exception {
         ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
-        Network found=null;
-        for (Network n:cm.getAllNetworks()) {
-            NetworkCapabilities caps=cm.getNetworkCapabilities(n);
-            if (caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
-                if (found!=null) throw new Exception("Multiple Ethernet networks; disconnect extra adapters"); found=n;
-            }
-        }
-        if(found==null) throw new Exception("No Android Ethernet network. Tethering mode may require a different network adapter implementation.");
-        return found;
+        Network network=EthernetAccess.select(cm);EthernetAccess.require(cm,network);return network;
     }
     private void watchConnectionNetwork(){
         ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
         networkWatcher=new ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(Network network){ethernetChanged(network,false);}
+            @Override public void onLinkPropertiesChanged(Network network,LinkProperties links){ethernetChanged(network,false);}
+            @Override public void onCapabilitiesChanged(Network network,NetworkCapabilities caps){ethernetChanged(network,false);}
             @Override public void onLost(Network network){
-                if(!network.equals(sshNetwork))return;
-                ssh.close();sshNetwork=null;cancelUnlock();
-                runOnUiThread(()->{if(!isDestroyed()){managerPlan=null;refresh();show("HU connection network was lost. SSH closed; no automatic reconnect or retry. Any in-progress report must be collected again.");}});
+                ethernetChanged(network,true);
             }
         };
         try{cm.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(),networkWatcher);}
@@ -505,8 +471,9 @@ public final class MainActivity extends Activity {
     private void run(Callable<String> job){run(job,null);}
     private void run(Callable<String> job,Runnable onSuccess){
         if(busy){show("An operation is running");return;}
+        pauseLiveCheck();
         long started=System.nanoTime();sessionLog.record("OPERATION","Started","");
-        busy=true;refresh();show("Working...");
+        busy=true;refresh();renderPendingEthernet("Paused during operation");show("Working...");
         final boolean unlockJob=unlocking;final int generation=unlockGeneration;
         worker.execute(()->{
             String result;boolean success=false;
@@ -518,6 +485,7 @@ public final class MainActivity extends Activity {
                 if(!isDestroyed()){
                     refresh();show(unlockJob&&generation!=unlockGeneration?"Activation cancelled. Commands already sent cannot be undone; no automatic retry.":text);
                     if(completed && onSuccess!=null)onSuccess.run();
+                    if(!busy && foreground)requestLiveCheck();
                 }
             });
         });
@@ -528,35 +496,22 @@ public final class MainActivity extends Activity {
         while(error!=null && depth++<4){text.append(error.getClass().getName()).append(": ").append(error.getMessage()).append('\n');int count=0;for(StackTraceElement frame:error.getStackTrace()){if(count++>=8)break;text.append("  at ").append(frame).append('\n');}error=error.getCause();}
         return text.toString();
     }
-    private static String safeWifiLinks(LinkProperties properties){try{return CarWifi.links(properties).toString();}catch(Exception e){return "unavailable";}}
-    private void collectWireless(){
-        if(busy)return;
-        String[] labels={"Android Auto running","Android Auto stopped","Android Auto state not specified"};
-        new AlertDialog.Builder(this).setTitle("Capture Wi-Fi diagnostics")
-            .setItems(labels,(dialog,index)->{
-                int generation=unlockGeneration;String mode=ui.wifiMode()?"Wi-Fi mode":"ENET mode";ui.select(4);
-                run(()->{
-                    String snapshot=WirelessDiagnostics.phone(this,labels[index]+"; "+mode,appVersion,true,()->generation==unlockGeneration && !isDestroyed(),message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-                    wirelessEvidence.add("phone.0",sessionLog.redact(snapshot));
-                    return "Phone wireless snapshot saved privately. No login, activation or vehicle changes. Collect HU network details through existing ENET SSH, then Save wireless report. You can capture another phone snapshot with Android Auto in a different state.";
-                },()->ui.wireless(wirelessEvidence.ready(),"Phone snapshot captured. Save the combined report, or add HU network details through existing SSH."));
-            }).setNegativeButton("Cancel",null).show();
-    }
     private void collectHuNetwork(){
         if(busy || !ssh.isConnected()){show("Connect existing SSH over ENET first. This collector never enables SSH or changes networking.");return;}
         int generation=unlockGeneration;ui.select(4);
         run(()->{
             HuNetworkCollector.collect(ssh,appVersion,()->generation==unlockGeneration && !isDestroyed(),message->runOnUiThread(()->{if(!isDestroyed())show(message);}),
-                (key,snapshot)->wirelessEvidence.add(key,sessionLog.redact(snapshot)));
-            return "HU network snapshots saved privately, including unavailable checks and exit codes. No configuration, firewall, processes or files on the HU were changed. Add a phone Wi-Fi snapshot, then Save wireless report. Successful collection does not prove wireless access.";
-        },()->ui.wireless(wirelessEvidence.ready(),"HU network evidence captured. Missing tools and failed commands remain visible in the report."));
+                (key,snapshot)->enetEvidence.add(key,sessionLog.redact(snapshot)));
+            return "HU network snapshots saved privately, including unavailable checks and exit codes. No configuration, firewall, processes or files on the HU were changed. Choose Save ENET report to export the snapshots with the current Ethernet status.";
+        },()->ui.enetReport(enetEvidence.ready(),"HU network evidence captured. Missing tools and failed commands remain visible in the report."));
     }
-    private void saveWireless(){
-        if(busy || !wirelessEvidence.ready())return;
-        pendingWirelessExport=wirelessEvidence.bytes();
+    private void saveEnetReport(){
+        if(busy)return;
+        enetEvidence.add("ethernet",sessionLog.redact(liveText));
+        pendingEnetExport=enetEvidence.bytes();
         String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
-        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-wireless-"+stamp+".txt");
-        try{startActivityForResult(picker,SAVE_WIRELESS);}catch(android.content.ActivityNotFoundException e){pendingWirelessExport=null;show("No document picker available to save the wireless report");}
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-enet-"+stamp+".txt");
+        try{startActivityForResult(picker,SAVE_ENET);}catch(android.content.ActivityNotFoundException e){pendingEnetExport=null;show("No document picker available to save the ENET report");}
     }
     private void saveSessionLog(){
         if(busy)return;
@@ -568,12 +523,12 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request==SAVE_WIRELESS){
-            byte[] snapshot=pendingWirelessExport;pendingWirelessExport=null;
+        if(request==SAVE_ENET){
+            byte[] snapshot=pendingEnetExport;pendingEnetExport=null;
             if(result!=RESULT_OK || data==null || data.getData()==null)return;
-            if(snapshot==null){show("Export snapshot was lost after screen recreation. The private wireless snapshots remain available; save again.");return;}
+            if(snapshot==null){show("Export snapshot was lost after screen recreation. The private ENET snapshots remain available; save again.");return;}
             Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected a destination from Android's document picker");return;}
-            run(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Cannot open report destination");out.write(snapshot);out.flush();}return "Wireless report saved. Nothing was sent automatically. Review addresses and redacted remote output before sharing.";});return;
+            run(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Cannot open report destination");out.write(snapshot);out.flush();}return "ENET report saved. Nothing was sent automatically. Review addresses and redacted remote output before sharing.";});return;
         }
         if(request==SAVE_SESSION_LOG){
             byte[] snapshot=pendingLogExport;pendingLogExport=null;
@@ -626,7 +581,84 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private void openTetherSettings(){
+        if(busy)return;
+        String[] actions={"android.settings.TETHER_SETTINGS","com.android.settings.TETHER_SETTINGS",android.provider.Settings.ACTION_WIRELESS_SETTINGS,android.provider.Settings.ACTION_SETTINGS};
+        for(String action:actions){
+            try{
+                Intent settings=new Intent(action);settings.putExtra(":settings:fragment_args_key","enable_ethernet_tethering");
+                startActivity(settings);sessionLog.record("SETTINGS","Opened Ethernet tethering settings",action);
+                show("In phone settings, look for Hotspot & tethering > Ethernet tethering. The switch depends on the phone and connected adapter. Return here to check ENET access; the app does not toggle tethering automatically.");return;
+            }catch(android.content.ActivityNotFoundException | SecurityException ignored){}
+        }
+        show("This phone exposes no supported Settings shortcut. Open Settings > Hotspot & tethering and look for Ethernet tethering manually.");
+    }
+    private void pauseLiveCheck(){
+        liveEpoch++;liveHandler.removeCallbacks(liveTick);liveChecking=false;
+        EthernetProbe probe=liveProbe;liveProbe=null;if(probe!=null)probe.close();
+    }
+    private void requestLiveCheck(){
+        pauseLiveCheck();
+        if(!foreground || isDestroyed())return;
+        if(busy){renderPendingEthernet("Paused during operation");return;}
+        renderPendingEthernet("Checking...");liveHandler.postDelayed(liveTick,300);
+    }
+    private void renderPendingEthernet(String state){
+        String link,detail;
+        try{
+            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);Network network=EthernetAccess.select(cm);
+            link="Detected";detail=EthernetAccess.signature(cm.getLinkProperties(network));
+        }catch(Exception e){link="Unavailable";detail=e.getMessage();}
+        liveEthernetLabel=link;ui.liveEthernet(link,state,state,detail);
+        liveText="Captured UTC: "+java.time.Instant.now()+"\nApp: "+appVersion+"\nEthernet: "+link+"\nCar: "+state+"\nHU: "+state+"\n"+detail+"\n";
+        ui.enetReport(true,"Save the latest ENET status and any previously collected HU network snapshots. Capture times may differ.");
+    }
+    private void checkEthernetLive(){
+        if(!foreground || isDestroyed() || busy || liveChecking)return;
+        liveChecking=true;long epoch=liveEpoch;EthernetProbe probe=new EthernetProbe();liveProbe=probe;
+        worker.execute(()->{
+            EthernetProbe.Result result=null;String problem=null;
+            try{result=probe.check((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE));}
+            catch(Exception e){problem=e.getClass().getSimpleName()+": "+e.getMessage();}
+            finally{probe.close();}
+            EthernetProbe.Result snapshot=result;String error=problem;
+            runOnUiThread(()->{
+                if(liveProbe==probe)liveProbe=null;
+                if(isDestroyed() || !foreground || epoch!=liveEpoch || busy)return;
+                liveChecking=false;
+                boolean valid=snapshot!=null;
+                if(valid)try{
+                    ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);EthernetAccess.require(cm,snapshot.network());
+                    valid=snapshot.signature().equals(EthernetAccess.signature(cm.getLinkProperties(snapshot.network())));
+                }catch(Exception e){valid=false;}
+                if(valid){
+                    ui.liveEthernet(snapshot.ethernet(),snapshot.car(),snapshot.hu(),snapshot.signature()+"\nChecked: "+snapshot.capturedAt()+"\nSSH: "+(ssh.isConnected()?"connected":"not connected"));
+                    liveText="App: "+appVersion+"\n"+snapshot.text();
+                }else{
+                    renderPendingEthernet("Not confirmed");liveText+="Check result: "+(error==null?"Ethernet changed; stale result discarded":error)+"\n";
+                    ui.liveEthernet(liveEthernetLabel,"Not confirmed","Not confirmed",liveText);
+                }
+                String state=valid?snapshot.ethernet()+"; "+snapshot.car()+"; "+snapshot.hu():String.valueOf(error);
+                if(!state.equals(lastLiveLog)){sessionLog.record("ENET","Live connection status",liveText);lastLiveLog=state;}
+                liveHandler.postDelayed(liveTick,5000);
+            });
+        });
+    }
+    private void ethernetChanged(Network network,boolean lost){
+        runOnUiThread(()->{
+            if(isDestroyed())return;
+            ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            if((lost && network.equals(sshNetwork)) || (sshNetwork!=null && !EthernetAccess.ethernet(cm.getNetworkCapabilities(sshNetwork)))){
+                ssh.close();sshNetwork=null;cancelUnlock();managerPlan=null;refresh();
+                show("ENET connection was lost or changed. SSH closed; no automatic reconnect or installation retry.");
+            }else if(lost && activeUnlock!=null)cancelUnlock();
+            requestLiveCheck();
+        });
+    }
+    @Override protected void onStart(){super.onStart();foreground=true;requestLiveCheck();}
+    @Override protected void onStop(){foreground=false;pauseLiveCheck();super.onStop();}
     protected void onDestroy() {
+        foreground=false;pauseLiveCheck();
         if(networkWatcher!=null){try{((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(networkWatcher);}catch(RuntimeException ignored){}}
         sessionLog.record("LIFECYCLE","Activity destroyed","SSH closed; no automatic reconnect");
         cancelUnlock();ssh.close();sshNetwork=null;worker.shutdownNow();super.onDestroy();

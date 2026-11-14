@@ -4,7 +4,7 @@ This is the first investigation step before native store installation. It does n
 
 ## Collect and save
 
-1. Select ENET or existing CarPlay Wi-Fi and choose **Connect automatically**. Confirm a new SSH key once; remembered keys are checked thereafter. SSH activation is a separate ENET-only optional operation and is not part of collection. See [WIRELESS_ACCESS.md](WIRELESS_ACCESS.md).
+1. Connect ENET and choose **Connect automatically**. Confirm a new SSH key once; remembered keys are checked thereafter. SSH activation is a separate ENET-only optional operation and is not part of collection. See [ENET_CONNECTION.md](ENET_CONNECTION.md).
 2. Open **Activity → Collect HU report**. Shortcuts are also available on SSH and Install.
 3. Wait for completion. The collector reads through the existing connection and routes to `hu-omap` when SSH terminates on `hu-jacinto`.
 4. Choose **Save report JSON** and select a destination in Android's document picker. No report is sent automatically. A cloud destination selected in the picker is managed by that provider.

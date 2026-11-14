@@ -6,7 +6,7 @@
 
 The log records button actions, navigation, connection mode/address, operation duration, exceptions and SSH exit codes. SSH stdout and stderr are separate. Command labels describe the built-in operation; script input, firmware bytes and relay diagnostic frames are omitted.
 
-Wi-Fi checks record the chosen interface, phone addresses, bounded target list and each probe's outcome/duration. Connection refusal, timeout, local routing errors and a non-SSH response can then be distinguished. These results do not independently establish the cause of a firewall or network restriction. Provider updates record only the log-kind byte and payload length; their text is omitted.
+Live ENET monitoring records status changes and checked times. Explicit SSH discovery records probe stage/error and duration where available. Provider updates record only the log-kind byte and payload length; their text is omitted.
 
 Known passwords, private-key blocks and recognizable password/token fields, VINs and MAC addresses are redacted before entering history or private storage. Addresses and snippets from remote logs remain. Review the exported file before sharing.
 

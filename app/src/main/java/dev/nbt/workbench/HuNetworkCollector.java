@@ -32,9 +32,9 @@ final class HuNetworkCollector {
                 String command=entry?QnxReadCommands.entryNetworkCommand(i):QnxReadCommands.command(remote,QnxReadCommands.Kind.NETWORK,i);
                 SshClient.Result result=ssh.execute(command,null,(int)Math.min(4000,remaining));
                 int cap=i==3?16384:(i==1 || i==5 || i==6)?8192:2048;
-                text.append("Exit: ").append(result.exitCode()).append("\nSTDOUT:\n").append(WirelessEvidence.clip(result.output(),cap))
-                    .append("\nSTDERR:\n").append(WirelessEvidence.clip(result.stderr(),512)).append('\n');
-            }catch(Exception e){text.append("Unavailable/incomplete: ").append(WirelessEvidence.clip(e.getClass().getSimpleName()+": "+e.getMessage(),500)).append('\n');}
+                text.append("Exit: ").append(result.exitCode()).append("\nSTDOUT:\n").append(EnetEvidence.clip(result.output(),cap))
+                    .append("\nSTDERR:\n").append(EnetEvidence.clip(result.stderr(),512)).append('\n');
+            }catch(Exception e){text.append("Unavailable/incomplete: ").append(EnetEvidence.clip(e.getClass().getSimpleName()+": "+e.getMessage(),500)).append('\n');}
             text.append("Duration ms: ").append(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)).append('\n');
         }
         return text.toString();

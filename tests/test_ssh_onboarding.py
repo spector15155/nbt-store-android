@@ -64,13 +64,13 @@ public final class SshOnboardingDriver {
             }
             case "snapshot" -> {
                 Map<String,String> saved=new HashMap<>();saved.put("enet:22",key);
-                var trust=SshHostTrust.from("wifi:22","",saved);saved.clear();
+                var trust=SshHostTrust.from("second-enet:22","",saved);saved.clear();
                 require(trust.accepts(key) && !trust.accepts(other));
                 try{SshHostTrust.from("target:22","",Map.of("other:22","invalid"));throw new AssertionError();}catch(IllegalArgumentException expected){}
                 try{SshHostTrust.pinned("invalid");throw new AssertionError();}catch(IllegalArgumentException expected){}
             }
             case "session_pin" -> {
-                var repository=new SshTrustRepository(SshHostTrust.from("wifi:22","",Map.of("first:22",key,"second:22",other)));
+                var repository=new SshTrustRepository(SshHostTrust.from("second-enet:22","",Map.of("first:22",key,"second:22",other)));
                 require(repository.check("target",KEY)==HostKeyRepository.OK);
                 require(repository.check("target",OTHER)==HostKeyRepository.CHANGED);
                 require(repository.accepted().equals(key) && repository.rejected().equals(other));
@@ -109,7 +109,7 @@ class SshOnboardingTests(unittest.TestCase):
     def test_unknown_key_is_refused_not_auto_added(self): self.invoke("new_key")
     def test_saved_key_is_accepted(self): self.invoke("remembered")
     def test_changed_endpoint_key_is_refused_even_if_known_elsewhere(self): self.invoke("changed")
-    def test_same_key_can_be_recognized_across_enet_and_wifi(self): self.invoke("transport_alias")
+    def test_same_key_can_be_recognized_across_enet_addresses(self): self.invoke("transport_alias")
     def test_manual_pin_is_optional_but_cannot_override_a_saved_key(self): self.invoke("manual_pin")
     def test_snapshot_is_immutable_and_malformed_trust_is_rejected(self): self.invoke("snapshot")
     def test_session_cannot_switch_to_a_different_known_key(self): self.invoke("session_pin")
