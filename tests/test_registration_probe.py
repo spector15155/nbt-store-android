@@ -20,7 +20,7 @@ FRAME_DRIVER=r'''
 package dev.nbt.workbench;
 public final class RegistrationFrameDriver{
  public static void main(String[] args)throws Exception{
-  try{var fields=TransportProbe.parseRegistration(java.nio.file.Files.readString(java.nio.file.Path.of(args[0])));System.out.println(fields.get("status"));}
+  try{var fields=TransportProbe.parseRegistration(java.nio.file.Files.readString(java.nio.file.Path.of(args[0])));System.out.println(fields.get("status")+(args.length>1?"|"+fields.get("registered_client")+"|"+fields.get("registered_device")+"|"+fields.get("device"):""));}
   catch(java.io.IOException error){System.out.println("REFUSED");}
  }
 }
@@ -57,9 +57,9 @@ class RegistrationProbeTests(unittest.TestCase):
         for mode in ('wrong-sequence','most-request','bad-frame'):
             text=self.invoke(mode);self.assertIn('did not complete',text);self.assertNotIn('reply verified',text)
 
-    def parse(self,text):
+    def parse(self,text,details=False):
         p=Path(self.temp.name)/'frame.txt';p.write_text(text,encoding='ascii')
-        return subprocess.run(['java','-cp',self.classpath,'dev.nbt.workbench.RegistrationFrameDriver',str(p)],check=True,capture_output=True,text=True).stdout.strip()
+        return subprocess.run(['java','-cp',self.classpath,'dev.nbt.workbench.RegistrationFrameDriver',str(p)]+(['details'] if details else []),check=True,capture_output=True,text=True).stdout.strip()
 
     def frame(self):
         return self.invoke('normal').split('Exit: 0\n',1)[1].split('\nSTDERR:',1)[0]
@@ -83,5 +83,13 @@ class RegistrationProbeTests(unittest.TestCase):
         frame=(ROOT/'tests/fixtures/manual-registration-ipc-result-ok-rejected.txt').read_text(encoding='ascii')
         self.assertEqual(self.parse(frame),'invalid_registration')
         self.assertEqual(self.parse(frame.replace('status=invalid_registration','status=complete')),'REFUSED')
+
+    def test_actual_0949_success_retains_the_assigned_client_address_separately(self):
+        frame=(ROOT/'tests/fixtures/manual-registration-ipc-complete.txt').read_text(encoding='ascii')
+        self.assertEqual(self.parse(frame,details=True),'complete|93|8285|8192')
+        self.assertIn('target=8227,1\n',frame)
+        for old,new in (('unregister_send_rc=0','unregister_send_rc=-1'),('registration_seen=1','registration_seen=0'),
+                        ('most_messages_requested=0','most_messages_requested=1'),('startup_approved=0','startup_approved=1')):
+            with self.subTest(field=old):self.assertEqual(self.parse(frame.replace(old,new)),'REFUSED')
 
 if __name__=='__main__':unittest.main()

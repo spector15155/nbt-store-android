@@ -16,6 +16,8 @@ Already exported the startup libraries? Connect ENET SSH and choose **Install > 
 
 Discovery succeeded on the supplied HU. APK 0.14.17 adds **Install > Check DSI request/reply** for the next transport check: one temporary MOST client registration via DSI, a matching reply and an unregister request. This changes temporary service state; it sends no MOST messages to HMI and does not start plugins. The unregister request has no removal acknowledgement. There is no automatic retry after uncertainty. Save the result using **Activity > Save session log**.
 
+APK 0.14.21 **Install > Check HMI version route** registers, subscribes once, then sends one HMIVersionInfo Get with payload `01 00`. It accepts the Status information only when its DSI type is `0x200` and the address, function and payload match. Other messages on that information are not logged. There is no automatic retry. A Status does not start the store. Save the session log after one attempt.
+
 For the next recovery review, connect SSH over ENET and choose **Install > Export startup review ZIP**. The app saves process/mapping evidence, directory inventories and fixed loader/watchdog/startup file candidates. Missing files are recorded. No software is uploaded or executed, and no HU settings are changed. Share only after a successful export and review the text for identifiers. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md).
 
 ## Check recovery diagnostics

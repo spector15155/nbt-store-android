@@ -59,4 +59,28 @@ echo REGISTRATION-ARGV-CHECKED
         self.assertEqual(result.stdout.strip(),b"REGISTRATION-ARGV-CHECKED")
         self.assertEqual(self.invoke("cleanup").returncode,0)
 
+class VersionRamTests(TransportRamTests):
+    target_class="TransportRamTarget"
+    ram_prefix="nbtpm-transport-"
+
+    @classmethod
+    def setUpClass(cls):
+        original=shared.DRIVER
+        try:
+            shared.DRIVER=original.replace('t.run()','t.runVersion()')
+            super().setUpClass()
+        finally:shared.DRIVER=original
+
+    def test_version_uses_only_fixed_argument(self):
+        self.payload=b'''#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = version-check ] || exit 81
+echo VERSION-ARGV-CHECKED
+'''
+        self.sha=hashlib.sha256(self.payload).hexdigest()
+        self.assertEqual(self.invoke("create").returncode,0)
+        self.assertEqual(self.invoke("upload",self.payload).returncode,0)
+        result=self.invoke("run");self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),b"VERSION-ARGV-CHECKED")
+        self.assertEqual(self.invoke("cleanup").returncode,0)
+
 if __name__=="__main__":unittest.main()

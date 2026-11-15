@@ -28,14 +28,15 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
     String create(){return command("claim","[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] && [ ! -e '"+claim()+"' ] && [ ! -L '"+claim()+"' ] || exit 50\nset -C\necho '"+identity()+"' > '"+claim()+"'\n"+owned()+"echo NBTPM-RAM-CLAIMED-1\n");}
     String upload(){return command("upload",owned()+"[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] || exit 50\nset -C\nexec cat > '"+path()+"'\n");}
     String readback(){return command("readback",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"exec cat '"+path()+"'\n");}
-    String run(){return run(false);}
-    String runRegistration(){return run(true);}
-    private String run(boolean registration){return command("execute",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
+    String run(){return run("discover");}
+    String runRegistration(){return run("register-check");}
+    String runVersion(){return run("version-check");}
+    private String run(String operation){return command("execute",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
             "ram_phase=loader_environment\nif [ \"${LD_DEBUG_OUTPUT+x}\" = x ]; then unset LD_DEBUG_OUTPUT || exit 39; fi\n"+
             "[ \"${LD_DEBUG_OUTPUT+x}\" != x ] || exit 39\n"+
             "LD_LIBRARY_PATH='"+LIBRARY_PATH+"'; export LD_LIBRARY_PATH\nDL_DEBUG=libs; export DL_DEBUG\n"+
             "echo 'NBTPM-TRANSPORT-LOADER-1' >&2\necho 'library_path="+LIBRARY_PATH+"' >&2\necho 'loader_trace=libs_stderr' >&2\n"+
-            "ram_phase=execute\nexec '"+path()+"' "+(registration?"register-check":"discover")+"\n");}
+            "ram_phase=execute\nexec '"+path()+"' "+operation+"\n");}
     String cleanup(){return command("cleanup","if [ ! -e '"+claim()+"' ] && [ ! -L '"+claim()+"' ]; then\n[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] || exit 51\necho NBTPM-RAM-CLEANED-1\nexit 0\nfi\n"+owned()+"if [ -e '"+path()+"' ] || [ -L '"+path()+"' ]; then\n"+
             metadata(path(),"-rw-------|nrw-------|-rwx------|nrwx------",null)+"rm -f '"+path()+"'\nfi\nrm -f '"+claim()+"'\necho NBTPM-RAM-CLEANED-1\n");}
     private static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}

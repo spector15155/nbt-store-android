@@ -31,7 +31,7 @@ final class WorkbenchUi {
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
     final Button checkStore,saveStoreCheck,exportFirmware;
-    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport,checkRegistration;
+    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport,checkRegistration,checkVersion;
     private final TextView recoveryStatus;
     private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
@@ -123,6 +123,9 @@ final class WorkbenchUi {
         card=card(page,"DSI request/reply","Checks the outgoing DSI transport using one temporary MOST client registration after fresh discovery. Separate APK-pinned RAM process; up to 20 seconds. Does not send MOST messages to HMI, load plugins or change startup settings.");
         checkRegistration=button(card,"Check DSI request/reply",false);actions.add(checkRegistration);diagnostics.add(checkRegistration);
         hint(card,"Use ENET SSH while parked. The check verifies the registration reply and submits unregister; removal is not acknowledged. A timeout is inconclusive; there is no automatic retry. Results: Activity > Save session log. Manual store launch remains unavailable.");
+        card=card(page,"HMI version route","One parked request to the discovered HMIControl. Payload 01 00 asks for Status without walking the version-string list. No retry, no plugin load and no startup change.");
+        checkVersion=button(card,"Check HMI version route",false);actions.add(checkVersion);diagnostics.add(checkVersion);
+        hint(card,"Use ENET SSH while parked. The phone sends one Get, accepts one correlated Status, then submits unregister. A timeout is inconclusive. Save the session log. A successful Status does not enable store launch.");
         card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
         recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
         checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);
