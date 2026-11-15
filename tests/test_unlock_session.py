@@ -60,6 +60,26 @@ public final class UnlockListenerDriver {
  static byte[] join(byte[] a,byte[] b){byte[] out=Arrays.copyOf(a,a.length+b.length);System.arraycopy(b,0,out,a.length,b.length);return out;}
  public static void main(String[] args)throws Exception{
   switch(args[0]){
+   case "proxy_routing" -> {
+    boolean[] used={false,false};
+    android.net.Network network=new android.net.Network(){
+     @Override public javax.net.SocketFactory getSocketFactory(){used[0]=true;return javax.net.SocketFactory.getDefault();}
+     @Override public java.net.InetAddress[] getAllByName(String host){used[1]=true;try{return new java.net.InetAddress[]{java.net.InetAddress.getByAddress(new byte[]{10,1,2,3})};}catch(Exception e){throw new AssertionError(e);}}
+    };
+    for(String host:new String[]{"localhost","LOCALHOST","127.0.0.1"}){
+     used[0]=used[1]=false;
+     var proxy=new java.net.Proxy(java.net.Proxy.Type.HTTP,java.net.InetSocketAddress.createUnresolved(host,2080));
+     var client=UnlockSession.relayClient(network,proxy);
+     require(!used[0] && !used[1] && client.proxy().equals(proxy));
+     require(client.dns().lookup(host).get(0).isLoopbackAddress() && !used[1]);
+     try{client.dns().lookup("remote.example");throw new AssertionError();}catch(java.net.UnknownHostException expected){}
+     require(!client.retryOnConnectionFailure() && !client.followRedirects() && !client.followSslRedirects());
+    }
+    for(var proxy:new java.net.Proxy[]{java.net.Proxy.NO_PROXY,new java.net.Proxy(java.net.Proxy.Type.HTTP,java.net.InetSocketAddress.createUnresolved("proxy.example",8080))}){
+     used[0]=used[1]=false;var client=UnlockSession.relayClient(network,proxy);require(used[0] && !used[1]);
+     client.dns().lookup("remote.example");require(used[1]);
+    }
+   }
    case "log_kinds" -> {
     Fixture f=new Fixture();
     for(int kind=0;kind<=255;kind++)f.message(log(kind,"still working; VIN WBA12345678901234"));
@@ -133,6 +153,7 @@ class UnlockSessionTests(unittest.TestCase):
     def test_success_requires_explicit_status_one(self): self.invoke("explicit_completion")
     def test_malformed_logs_and_unknown_tags_still_stop_session(self): self.invoke("malformed_log")
     def test_destructive_commands_remain_blocked(self): self.invoke("destructive_command")
+    def test_loopback_proxy_avoids_network_binding_and_other_routes_stay_bound(self): self.invoke("proxy_routing")
 
 
 if __name__ == "__main__": unittest.main()

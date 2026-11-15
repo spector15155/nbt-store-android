@@ -38,7 +38,11 @@ final class SessionLog {
     synchronized void hideSecret(String value){if(value!=null && !value.isEmpty())secrets.add(value);}
     synchronized void record(String category,String label,String detail){
         String entry=Instant.now()+" "+sanitize("["+category+"] "+label+"\n"+(detail==null?"":detail))+"\n";
-        if(entry.length()>MAX_ENTRY)entry=entry.substring(0,MAX_ENTRY)+"\n[entry truncated]\n";
+        if(entry.length()>MAX_ENTRY){
+            String marker="\n[entry truncated: middle omitted; beginning and end retained]\n";
+            int head=(MAX_ENTRY-marker.length())/2,tail=MAX_ENTRY-marker.length()-head;
+            entry=entry.substring(0,head)+marker+entry.substring(entry.length()-tail);
+        }
         entries.add(entry);characters+=entry.length();
         while(characters>MAX_CHARS && !entries.isEmpty()){characters-=entries.removeFirst().length();dropped++;}
         if(writer!=null && pending==null)pending=writer.schedule(this::persist,200,TimeUnit.MILLISECONDS);

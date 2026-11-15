@@ -35,7 +35,9 @@ public final class SessionLogDriver {
                 String text=log.snapshot();
                 require(!text.contains("oldest-event") && text.contains("entry-599"));
                 require(!text.contains("Older entries discarded: 0") && log.bytes().length<=SessionLog.MAX_EXPORT);
-                log.record("SSH","oversized","x".repeat(100000));require(log.snapshot().contains("entry truncated"));
+                log.record("SSH","oversized","BEGIN-TRACE\n"+"x".repeat(100000)+"\nRegistered start refused: PM010: Application volume is still read-only\npassword=tail-password");
+                text=log.snapshot();require(text.contains("entry truncated") && text.contains("BEGIN-TRACE") && text.contains("Registered start refused: PM010: Application volume is still read-only"));
+                require(!text.contains("tail-password") && log.bytes().length<=SessionLog.MAX_EXPORT);
             }
             case "snapshot" -> {
                 log.record("ACTION","first-button","");byte[] saved=log.bytes();

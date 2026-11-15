@@ -2,6 +2,8 @@
 
 Install and update NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only. Independent project; no commits are required by the build.
 
+APK 0.14.40 also checks a retained preparation directory from an earlier failed installation. It must contain the complete pinned new kit and old helper copies, with an unchanged installed version and only the matching initial journal phase. The app restores and verifies read-only mode, preserves the old preparation, and starts a separate transaction. Incomplete, changed or advanced state stays blocked. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
+
 ## Install or update
 
 1. Connect the phone to the car with USB-C Ethernet and ENET. The app shows live Ethernet, car and HU status. Ethernet tethering settings are linked on Connect.
@@ -9,7 +11,7 @@ Install and update NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme o
 3. Open Install and press **Install / update store**. The bundled store is selected automatically. Version also offers a local manager ZIP.
 4. Wait for the result. The app checks compatibility and inactive state, preserves the previous files and trial records, installs the paired kit and requests one trial launch. Autostart stays off. No automatic HU restart or repeated launch.
 
-The current APK is **0.14.36-dev**, with store **0.1.3-dev**: installed third-party plugins with icons and detail pages. System plugins and the store itself are hidden. Enabled and Autostart settings are currently read-only.
+The current APK is **0.14.40-dev**, with store **0.1.3-dev**: installed third-party plugins with icons and detail pages. System plugins and the store itself are hidden. Enabled and Autostart settings are currently read-only.
 
 If the store was opened since the last HU restart, restart the HU normally and leave the store unopened before updating. The app checks this automatically; no separate diagnostic/report step is required.
 
@@ -29,7 +31,7 @@ The helper pins firmware and store files, journals the attempt, then records the
 
 Activity records progress, SSH results and errors privately on the phone. **Save session log** exports a file; nothing is sent automatically. Advanced diagnostics are collapsed there, including Check store, firmware/startup exports and Export all plugins ZIP. Exports can contain identifiers and proprietary files; review before sharing. Plugin exports are not automatic restore packages.
 
-Stop on an installation error or unknown completion. Backups, transaction markers and trial history are retained. Do not delete them or remove/reinstall to force a retry. A successful launch acknowledgement does not certify UI health or recovery.
+Stop on an installation error or unknown completion. Backups, transaction markers and trial history are retained. Do not delete them or remove/reinstall to force a retry. Only the validated preparation failures described above can be archived by a later explicit installation action. A successful launch acknowledgement does not certify UI health or recovery.
 
 ## Build
 
@@ -43,4 +45,4 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 To update native assets, build the manager UI pair, run its `tools/store_install_kit.py`, build `build/lab/nbtpm-store-install`, then run `python tools/build_store_installer_asset.py` here. Exact kit hashes are compiled into the native installer. Never mix independently built UI and helper files.
 
-Bluetooth companion mode is planned. ENET is the implemented connection path; CarPlay Wi-Fi updating is not supported. General plugin installation and editable HU settings remain future work. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).
+Bluetooth companion mode is planned. The planned main screen is a catalog of plugin packages from one GitHub repository's releases; the phone verifies an asset and sends those bytes to the HU over Bluetooth. Installing or updating the store is the same Bluetooth transfer from Settings. ENET remains first-time enrollment and diagnostics. CarPlay Wi-Fi updating is not supported. General plugin installation and editable HU settings remain future work. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).

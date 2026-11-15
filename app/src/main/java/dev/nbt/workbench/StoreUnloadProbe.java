@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 
 /** Explicit unload-only experiment. Never issues permission, retries or reloads. */
 final class StoreUnloadProbe {
-    record Result(String summary,String report) {}
+    record Result(String summary,String report,boolean observationConfirmed) {}
     private static final String[] KEYS={"hmi_pid","hmi_start_time_ns","hmi_after_pid","hmi_after_start_time_ns","kit_digest","library_sha256","mapping_before","mapping_after","observations","observation_seconds","observation_status"};
     private StoreUnloadProbe() {}
     static Result collect(SshClient ssh,TransportProbeBinary.Verified binary,String operation,Consumer<String> progress)throws Exception {
@@ -24,7 +24,7 @@ final class StoreUnloadProbe {
             check(ssh,generation);claimed=true;SshClient.Result created=ssh.execute(target.create(),null,15000);
             if(created.exitCode()!=0 || !created.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("RAM claim unconfirmed");
             ssh.uploadTransportProbe(binary.bytes(),target);check(ssh,generation);
-            progress.accept("Checking the loaded store, sending one unload and observing HMI for 20 seconds. No reload or restart. Keep ENET connected.");
+            progress.accept("Checking the loaded store first. If allowed, one unload is sent and HMI is observed for 20 seconds. No reload or restart. Keep ENET connected.");
             executed=true;result=ssh.execute(target.runUnload(pid),null,120000);check(ssh,generation);
             if(result.exitCode()!=0)throw new IOException("Unload helper exited with "+result.exitCode());
             fields=parse(result.output());
@@ -37,14 +37,16 @@ final class StoreUnloadProbe {
         }
         String summary;
         if(failed!=null)summary="Live unload is unconfirmed: "+failed.getMessage();
-        else if(!fields.get("status").equals("complete"))summary="Live unload stopped at "+fields.get("stage")+" ("+fields.get("status")+"). See the session log.";
+        else if(!fields.get("status").equals("complete"))summary="Live unload stopped: "+StoreInstaller.nativeFailure(result.stderr(),fields.get("stage")+" ("+fields.get("status")+")")+". See the session log.";
         else if(fields.get("observation_status").equals("unmapped"))summary="Unload acknowledged. The store library was not observed after unloading; the same HMI PID/start time remained observable for "+fields.get("observation_seconds")+" seconds. This is a limited test result, not long-term stability or reload qualification.";
         else if(fields.get("observation_status").equals("still_mapped"))summary="Unload acknowledged, but the store library remains mapped. Full library unloading is not confirmed.";
         else summary="Unload acknowledged, but subsequent HMI identity or module coverage is unconfirmed. A success reply alone does not prove safe unloading.";
-        summary+="\nNo reload, restart, remount or startup-permission reset was requested. The one-time unload journal is retained. This build offers no re-enable action. RAM cleanup: "+cleanup+".";
+        if(fields!=null && fields.get("unload_requests").equals("0"))summary+="\nNo unload request was sent.";
+        summary+="\nNo reload, restart, remount or startup-permission reset was requested. Any recorded unload attempt is retained and blocks repeats. This build offers no re-enable action. RAM cleanup: "+cleanup+".";
         String report="NBT live unload test\nOperation: "+operation+"\nSelected HMI PID: "+pid+"\nHelper SHA-256: "+binary.sha256()+"\n"+
                 (result==null?"No confirmed native result":("Exit: "+result.exitCode()+"\n"+result.output()+"\nSTDERR:\n"+result.stderr()))+"\n"+summary;
-        return new Result(summary,report);
+        boolean confirmed=failed==null && fields.get("status").equals("complete") && fields.get("observation_status").matches("unmapped|still_mapped");
+        return new Result(summary,report,confirmed);
     }
     static Map<String,String> parse(String raw)throws IOException {
         if(raw==null || raw.length()>12000)throw new IOException("Oversized or absent unload frame");

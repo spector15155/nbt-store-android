@@ -14,6 +14,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -86,20 +88,7 @@ public final class UnlockSession implements AutoCloseable {
                 relayProxy = new Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxyHost, proxyPort));
                 report(reporter, "Using an HTTP proxy for the relay server");
             }
-            OkHttpClient ok = new OkHttpClient.Builder()
-                    .socketFactory(internet.getSocketFactory())
-                    .dns(host -> Arrays.asList(internet.getAllByName(host)))
-                    .proxy(relayProxy)
-                    .retryOnConnectionFailure(false)
-                    // This provider does not answer WebSocket pongs; a 20s ping closed live sessions.
-                    // The reference installer also waits up to five minutes with no read timeout.
-                    .pingInterval(0, TimeUnit.SECONDS)
-                    .followRedirects(false)
-                    .followSslRedirects(false)
-                    .callTimeout(0, TimeUnit.MILLISECONDS)
-                    .readTimeout(0, TimeUnit.MILLISECONDS)
-                    .writeTimeout(0, TimeUnit.MILLISECONDS)
-                    .build();
+            OkHttpClient ok = relayClient(internet,relayProxy);
             client = ok;
             if (cancelled || done.isDone()) throw new IOException("Relay operation cancelled; remote completion unknown");
             RelayListener listener = new RelayListener(carSocket, outbound, opened, done, reporter,
@@ -127,6 +116,32 @@ public final class UnlockSession implements AutoCloseable {
             shutdownTransport();
             throw e;
         }
+    }
+
+    private static boolean loopbackHost(String host){return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host);}
+    static OkHttpClient relayClient(Network internet,Proxy relayProxy){
+        boolean local=relayProxy.type()==Proxy.Type.HTTP && relayProxy.address() instanceof InetSocketAddress &&
+                loopbackHost(((InetSocketAddress)relayProxy.address()).getHostString());
+        return new OkHttpClient.Builder()
+                    // A phone-local proxy must be reached on loopback, not bound
+                    // to cellular/VPN/ENET. The proxy owns its onward routing.
+                    .socketFactory(local?javax.net.SocketFactory.getDefault():internet.getSocketFactory())
+                    .dns(host -> {
+                        if(!local)return Arrays.asList(internet.getAllByName(host));
+                        if(!loopbackHost(host))throw new UnknownHostException("Local HTTP proxy route accepts loopback only");
+                        return java.util.Collections.singletonList(InetAddress.getByAddress(new byte[]{127,0,0,1}));
+                    })
+                    .proxy(relayProxy)
+                    .retryOnConnectionFailure(false)
+                    // This provider does not answer WebSocket pongs; a 20s ping closed live sessions.
+                    // The reference installer also waits up to five minutes with no read timeout.
+                    .pingInterval(0, TimeUnit.SECONDS)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
+                    .callTimeout(0, TimeUnit.MILLISECONDS)
+                    .readTimeout(0, TimeUnit.MILLISECONDS)
+                    .writeTimeout(0, TimeUnit.MILLISECONDS)
+                    .build();
     }
 
     private void startPumps(Socket socket, WebSocket ws, ArrayBlockingQueue<byte[]> queue,

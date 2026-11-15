@@ -25,7 +25,7 @@ FRAME_DRIVER=r'''
 package dev.nbt.workbench;
 public class InstallFrameDriver {
  public static void main(String[] a)throws Exception {
-  try{System.out.print(a[0].equals("pid")?StoreInstaller.pid(a[1]):StoreInstaller.parse(java.nio.file.Files.readString(java.nio.file.Path.of(a[0])),a[1]).get("status"));}
+  try{System.out.print(a[0].equals("reason")?StoreInstaller.nativeFailure(a[1],"unload_permission (permission_denied)"):a[0].equals("pid")?StoreInstaller.pid(a[1]):StoreInstaller.parse(java.nio.file.Files.readString(java.nio.file.Path.of(a[0])),a[1]).get("status"));}
   catch(java.io.IOException error){System.out.print("REFUSED");}
  }
 }
@@ -47,6 +47,10 @@ class StoreInstallerTests(unittest.TestCase):
   return subprocess.run(['java','-cp',self.cp,'dev.nbt.workbench.InstallDriver',mode,str(ROOT/'app/src/main/assets/store/manager.zip'),str(ROOT/'app/src/main/assets/store-install/installer.bin')],check=True,capture_output=True,text=True).stdout
  def test_one_launch_after_nine_verified_payloads(self):
   text=self.invoke('normal');self.assertIn('COUNTS 10 1 10',text);self.assertIn('Store installed.',text);self.assertEqual(self.parse(FRAME),'complete')
+ def test_permission_error_exposes_the_native_preparation_failure(self):
+  trace='libs: irrelevant loader output\n'*400+'Registered start refused: PM010: Application volume is still read-only\n'
+  result=subprocess.run(['java','-cp',self.cp,'dev.nbt.workbench.InstallFrameDriver','reason',trace],check=True,capture_output=True,text=True)
+  self.assertEqual(result.stdout,'PM010: Application volume is still read-only')
  def test_bad_transfer_stops_before_installer_execution(self):
   text=self.invoke('corrupt');self.assertIn('COUNTS 1 0 1',text);self.assertNotIn('Store installed.',text)
  def test_wrong_kit_or_ambiguous_pid_send_no_payload(self):

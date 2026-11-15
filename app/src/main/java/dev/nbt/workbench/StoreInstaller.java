@@ -43,7 +43,7 @@ final class StoreInstaller {
             if(result.exitCode()!=0)throw new IOException("Store installer exited with "+result.exitCode()+". The operation was not repeated.");
             Map<String,String> frame=parse(result.output(),supportedDigest);
             if(frame.get("status").equals("already_installed")){completed=true;return new Result("This store version is already installed. No files were replaced and no new launch was sent. If it does not open, check the previous operation in Activity.",false);}
-            if(!frame.get("status").equals("complete"))throw new IOException("Installation stopped at "+frame.get("stage")+" ("+frame.get("status")+"). See Activity. No automatic retry.");
+            if(!frame.get("status").equals("complete"))throw new IOException("Installation stopped: "+nativeFailure(result.stderr(),frame.get("stage")+" ("+frame.get("status")+")")+". See Activity for details. No automatic retry.");
             completed=true;
             return new Result("Store installed. The HU acknowledged the trial launch. Open NBT Plugin Manager in iDrive.\nAutostart is off. Previous files and trial records are retained. UI operation still needs your check on the HU.",true);
         }finally {
@@ -61,6 +61,12 @@ final class StoreInstaller {
         java.util.regex.Matcher matcher=java.util.regex.Pattern.compile("(?m)^\\s*([1-9][0-9]{0,9})\\s+(?:\\S*/)?HmiMain3D\\s*$").matcher(text);Set<Integer> ids=new HashSet<>();
         while(matcher.find()){long value=Long.parseLong(matcher.group(1));if(value>Integer.MAX_VALUE)throw new IOException("Invalid HMI PID");ids.add((int)value);}
         if(ids.size()!=1)throw new IOException("Expected one identified HMI process");return ids.iterator().next();
+    }
+    static String nativeFailure(String stderr,String fallback){
+        String reason=fallback;
+        for(String line:stderr.split("\\r?\\n"))for(String prefix:new String[]{"Discovery failed: ","Registered start refused: ","Inactive unload refused: ","Registered trial handoff refused: ","Registered handoff refused: "})
+            if(line.startsWith(prefix))reason=line.substring(prefix.length()).trim();
+        return reason.length()<=600?reason:reason.substring(0,600)+"...";
     }
     static Map<String,String> parse(String raw,String digest)throws IOException {
         if(raw==null || raw.length()>10000)throw new IOException("Oversized or absent store installation reply");

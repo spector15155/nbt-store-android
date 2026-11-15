@@ -148,7 +148,9 @@ public final class MainActivity extends Activity {
                 ui.select(4);run(()->{
                     TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-unload/unload.bin"),getAssets().open("store-unload/metadata.properties"));
                     StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-                    sessionLog.record("LIVE UNLOAD","Store unload test",result.report());return result.summary()+"\nUse Save session log to export the test result.";
+                    sessionLog.record("LIVE UNLOAD","Store unload test",result.report());
+                    if(!result.observationConfirmed())throw new IOException(result.summary());
+                    return result.summary()+"\nUse Save session log to export the test result.";
                 });
             }).show();
     }
