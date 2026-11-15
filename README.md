@@ -14,6 +14,8 @@ Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. Aft
 
 Already exported the startup libraries? Connect ENET SSH and choose **Install > Check manual-start service**, then **Activity > Save session log**. This runs an APK-pinned temporary RAM process that subscribes to three DSI attributes. It sends no plugin-load command and does not start the store. Native startup remains unavailable. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md) for the execution limits.
 
+Discovery succeeded on the supplied HU. APK 0.14.17 adds **Install > Check DSI request/reply** for the next transport check: one temporary MOST client registration via DSI, a matching reply and an unregister request. This changes temporary service state; it sends no MOST messages to HMI and does not start plugins. The unregister request has no removal acknowledgement. There is no automatic retry after uncertainty. Save the result using **Activity > Save session log**.
+
 For the next recovery review, connect SSH over ENET and choose **Install > Export startup review ZIP**. The app saves process/mapping evidence, directory inventories and fixed loader/watchdog/startup file candidates. Missing files are recorded. No software is uploaded or executed, and no HU settings are changed. Share only after a successful export and review the text for identifiers. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md).
 
 ## Check recovery diagnostics

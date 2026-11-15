@@ -40,6 +40,28 @@ python tests/test_transport_ram_scripts.py
 
 Run the `make` command in `nbt-plugin-manager` with the QNX toolchain; run the Python commands in the Android repository. The asset builder checks the ARM executable, QNX interpreter and discovery markers and rejects sender/activation symbol markers. These checks supplement source review; they do not prove arbitrary native code harmless. The APK never takes this executable from a selected store ZIP.
 
+## Check DSI request/reply
+
+APK 0.14.17 adds **Install > Check DSI request/reply**. Connect ENET SSH, run it once while parked, then use **Activity > Save session log**. No new startup archive or repeat of the separate discovery button is needed. This action repeats discovery inside its own new DSI connection.
+
+The separate pinned `registration.bin` uses the same RAM ownership, hash readback and connection-generation checks as discovery. It then sends only `registerMOSTClientExt` (DSI request `0xF`) with the fixed trace label `NbtPmTransportCheck`. A six-byte registration reply must match this process's request sequence and identify a non-refused client with a valid device address. On acceptance it submits `unregisterMOSTClientExt` (request `0x10`, the same registration sequence, empty payload). The latter has no removal acknowledgement: `complete` means the registration reply was verified and unregister was submitted, not that server cleanup was confirmed.
+
+The helper never sends `processMessage`, registers a device/controller, changes communication control, loads a plugin or enables startup. Registration changes temporary service state, so this action is not a read-only collector or a zero-risk guarantee. A 20-second process deadline includes loading and requests. An unknown result is not retried or replayed. Private RAM files are cleaned only after confirmed execution completion on the same ENET SSH connection. The session report distinguishes registration/refusal, stream errors, a timeout and unregister submission failure; native metadata includes the actual reply sequence and length. The existing discovery and static recovery APK assets are unchanged.
+
+The 09:36 log from APK 0.14.17 confirms request F was sent and a six-byte direct reply arrived with the matching sequence, capacity 128, cursor zero, no stream error and type `0x200` (`RESULT_OK`). The old helper incorrectly applied the attribute-only `0x202` decoder, so it did not decode the client ID or submit unregister. Its `registered_client=4294967295` is the initial value, not an observed refusal. RAM cleanup was confirmed. APK 0.14.18 uses a separate registration decoder requiring exactly `0x200`, reply ID `0x80000000`, the matching sequence and six bounded payload bytes. Attribute decoding still requires `0x202`. The original failure frame is retained as a regression fixture; it must not be reinterpreted as success. Client acceptance and unregister submission still need a new live result.
+
+The proposed `PluginLoad/GetInterface` check is not shipped: the inspected loader decoder accepts operations 6 and 7 and rejects other operations. A generic MOST base `onGetInterface` also enters an unsupported-operation handler. The pinned HMI does contain an `HMIVersionInfo` getter, but its MOST send/reply route is not qualified and is not used by this check. Store launch and the compiled firmware approval list remain unchanged.
+
+```sh
+# In nbt-plugin-manager, with the QNX toolchain:
+make build/lab/nbtpm-manual-registration
+# In this Android repository:
+python tools/build_transport_probe_asset.py ../nbt-plugin-manager/build/lab/nbtpm-manual-registration --registration
+python tests/test_registration_probe.py
+python tests/test_transport_probe_asset.py
+python tests/test_transport_ram_scripts.py
+```
+
 ## Limits and interpretation
 
 - ENET SSH and the same connection generation are required throughout. Collection has a three-minute deadline and no automatic retry.
@@ -53,7 +75,7 @@ Run the `make` command in `nbt-plugin-manager` with the QNX toolchain; run the P
 
 ## What follows
 
-The supplied libraries now establish big-endian UInt16 in the HMI payload and the separate DSI stream representation. Run the subscription-only check to establish live service discovery. The manager manifest already uses `autoStart=no`; an operational manual-load sender is not included in this APK. Permission to invoke the load function, a native startup trial and subsequent boot without replay remain unqualified. Package records, rollback and selective quarantine still need qualification; a report or elapsed uptime alone cannot approve them.
+The supplied log establishes live service discovery. The next check qualifies outgoing DSI registration independently of any HMI request. The manager manifest already uses `autoStart=no`; an operational manual-load sender is not included in this APK. The complete MOST send/reply route, permission to invoke the load function, a native startup trial and subsequent boot without replay remain unqualified. Package records, rollback and selective quarantine still need qualification; a report or elapsed uptime alone cannot approve them.
 
 ## Local verification
 

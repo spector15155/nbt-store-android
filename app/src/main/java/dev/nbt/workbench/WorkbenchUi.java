@@ -31,7 +31,7 @@ final class WorkbenchUi {
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
     final Button checkStore,saveStoreCheck,exportFirmware;
-    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport;
+    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport,checkRegistration;
     private final TextView recoveryStatus;
     private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
@@ -120,6 +120,9 @@ final class WorkbenchUi {
         card=card(page,"Manual startup service","Checks access to the stock DSI service from a separate temporary process in HU RAM. Reads three service attributes for up to 20 seconds. Does not load the store, register a MOST controller, change startup settings or restart HMI.");
         checkTransport=button(card,"Check manual-start service",false);actions.add(checkTransport);diagnostics.add(checkTransport);
         hint(card,"Use ENET SSH while parked. The executable is pinned inside this APK; selected ZIPs are not used. Results and failures are recorded in Activity > Save session log. Manual store launch is not yet enabled.");
+        card=card(page,"DSI request/reply","Checks the outgoing DSI transport using one temporary MOST client registration after fresh discovery. Separate APK-pinned RAM process; up to 20 seconds. Does not send MOST messages to HMI, load plugins or change startup settings.");
+        checkRegistration=button(card,"Check DSI request/reply",false);actions.add(checkRegistration);diagnostics.add(checkRegistration);
+        hint(card,"Use ENET SSH while parked. The check verifies the registration reply and submits unregister; removal is not acknowledged. A timeout is inconclusive; there is no automatic retry. Results: Activity > Save session log. Manual store launch remains unavailable.");
         card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
         recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
         checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);

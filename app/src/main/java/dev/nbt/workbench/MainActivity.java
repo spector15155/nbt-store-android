@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
         ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
         ui.exportStartup.setOnClickListener(v->exportStartupReview());
         ui.checkTransport.setOnClickListener(v->checkTransport());
+        ui.checkRegistration.setOnClickListener(v->checkRegistration());
         ui.checkRecovery.setOnClickListener(v->checkRecovery());
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
@@ -310,13 +311,19 @@ public final class MainActivity extends Activity {
         try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
     }
     private void checkTransport(){
+        checkTransport(false);
+    }
+    private void checkRegistration(){
+        checkTransport(true);
+    }
+    private void checkTransport(boolean registration){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking the manual-start service.");return;}
         ui.select(4);
         run(()->{
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/discovery.bin"),getAssets().open("manual/metadata.properties"));
-            TransportProbe.Result result=TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,
-                    message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-            sessionLog.record("MANUAL SERVICE","Discovery report",result.report());
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open(registration?"manual/registration.bin":"manual/discovery.bin"),getAssets().open(registration?"manual/registration.properties":"manual/metadata.properties"));
+            java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
+            TransportProbe.Result result=registration?TransportProbe.collectRegistration(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
+            sessionLog.record("MANUAL SERVICE",registration?"DSI registration report":"Discovery report",result.report());
             return result.summary()+"\nChoose Activity > Save session log to export the service report.";
         });
     }

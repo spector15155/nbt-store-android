@@ -6,9 +6,10 @@ from pathlib import Path
 import struct
 
 
-def build(binary, output):
-    if binary.name != "nbtpm-manual-discovery" or not 52 <= binary.stat().st_size <= 1024*1024:
-        raise ValueError("Expected bounded nbtpm-manual-discovery executable")
+def build(binary, output, registration=False):
+    name="nbtpm-manual-registration" if registration else "nbtpm-manual-discovery"
+    if binary.name != name or not 52 <= binary.stat().st_size <= 1024*1024:
+        raise ValueError("Expected bounded "+name+" executable")
     raw=binary.read_bytes()
     if raw[:7] != b"\x7fELF\x01\x01\x01" or struct.unpack_from("<HH",raw,16)!=(2,40):
         raise ValueError("Expected ARM ELF32 executable")
@@ -25,19 +26,26 @@ def build(binary, output):
             if length>memory or file+length>len(raw) or address+memory>0x100000000:raise ValueError("Invalid load range")
             executable|=bool(flags&1 and address<=entry<address+length)
     if not dynamic or not interpreter or not executable:raise ValueError("Expected dynamic QNX executable")
-    if b"NBTPM-MANUAL-DISCOVERY-2\n" not in raw or b"load_requests=0\n" not in raw:
+    marker=b"NBTPM-MANUAL-REGISTRATION-1\n" if registration else b"NBTPM-MANUAL-DISCOVERY-2\n"
+    if marker not in raw or b"load_requests=0\n" not in raw:
         raise ValueError("Discovery output markers missing")
-    # The helper resolves only connection/client/notification symbols, never an output stream or loader.
-    for forbidden in (b"_ZN11CDSIOStream",b"requestProcessMessage",b"registerMOSTClient",b"TRIAL_ALLOWED"):
+    # Discovery has no output stream. The separate registration variant has a fixed
+    # two-request sender, never a MOST processMessage/controller or plugin loader.
+    forbidden_symbols=(b"requestProcessMessage",b"registerDevCtrls",b"registerMOSTClient",b"TRIAL_ALLOWED")
+    if not registration:forbidden_symbols+=(b"_ZN11CDSIOStream",)
+    if registration and b"most_messages_requested=0\n" not in raw:raise ValueError("Registration action marker missing")
+    if registration and (b"register-check\0" not in raw or b"NbtPmTransportCheck\0" not in raw):raise ValueError("Fixed registration identity missing")
+    for forbidden in forbidden_symbols:
         if forbidden in raw:raise ValueError("Forbidden sender/activation symbol in discovery build")
     output.mkdir(parents=True,exist_ok=True)
-    (output/"discovery.bin").write_bytes(raw)
+    (output/("registration.bin" if registration else "discovery.bin")).write_bytes(raw)
     sha=hashlib.sha256(raw).hexdigest()
-    (output/"metadata.properties").write_bytes(f"NBTPM-TRANSPORT-ASSET-1\nsha256={sha}\nsize={len(raw)}\n".encode("ascii"))
-    print("Pinned subscription-only probe:",len(raw),"bytes; SHA-256",sha)
+    (output/("registration.properties" if registration else "metadata.properties")).write_bytes(f"NBTPM-TRANSPORT-ASSET-1\nsha256={sha}\nsize={len(raw)}\n".encode("ascii"))
+    print("Pinned registration probe:" if registration else "Pinned subscription-only probe:",len(raw),"bytes; SHA-256",sha)
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("binary",type=Path)
     parser.add_argument("--output",type=Path,default=Path(__file__).resolve().parents[1]/"app/src/main/assets/manual")
-    args=parser.parse_args();build(args.binary,args.output)
+    parser.add_argument("--registration",action="store_true",help="Pin the separate DSI registration-only build")
+    args=parser.parse_args();build(args.binary,args.output,args.registration)

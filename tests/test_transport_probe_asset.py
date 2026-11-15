@@ -61,5 +61,19 @@ class TransportAssetTests(unittest.TestCase):
         source.write_bytes((ASSET/"discovery.bin").read_bytes()+b"requestProcessMessage")
         with self.assertRaisesRegex(ValueError,"Forbidden"):builder.build(source,self.folder/"refused")
 
+    def test_registration_asset_is_separate_and_rejects_most_sender_markers(self):
+        raw=(ASSET/"registration.bin").read_bytes();source=self.folder/"nbtpm-manual-registration";source.write_bytes(raw)
+        out=self.folder/"registration";builder.build(source,out,True)
+        self.assertEqual((out/"registration.bin").read_bytes(),raw)
+        self.assertFalse((out/"discovery.bin").exists())
+        self.assertIn(hashlib.sha256(raw).hexdigest(),(out/"registration.properties").read_text())
+        for marker in (b"requestProcessMessage",b"registerDevCtrls",b"TRIAL_ALLOWED"):
+            source.write_bytes(raw+marker)
+            with self.assertRaisesRegex(ValueError,"Forbidden"):builder.build(source,self.folder/"refused-registration",True)
+
+    def test_discovery_cannot_be_used_as_registration_asset(self):
+        source=self.folder/"nbtpm-manual-registration";source.write_bytes((ASSET/"discovery.bin").read_bytes())
+        with self.assertRaisesRegex(ValueError,"markers"):builder.build(source,self.folder/"wrong-variant",True)
+
 
 if __name__=="__main__":unittest.main()
