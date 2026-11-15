@@ -11,6 +11,10 @@ final class ShellReportReader {
     private ShellReportReader(){}
     record Metadata(long size,int uid,int gid,int mode,String line){}
     static Metadata metadata(String response,String path)throws IOException{
+        return metadata(response,path,52,MAX_FILE);
+    }
+    static Metadata metadata(String response,String path,long minimum,long maximum)throws IOException{
+        if(minimum<0 || maximum<minimum || maximum>MAX_FILE)throw new IOException("Invalid metadata size policy");
         String[] lines=frame(response,"FILE");if(lines.length!=1)throw new IOException("Unexpected metadata record count");
         String[] fields=lines[0].trim().split("\\s+");
         if(fields.length<9 || !fields[0].matches("-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]") || !fields[fields.length-1].equals(path))throw new IOException("Unexpected file metadata type/path");
@@ -18,7 +22,7 @@ final class ShellReportReader {
             if(!fields[1].matches("[0-9]{1,10}") || Long.parseLong(fields[1])<1)throw new IOException("Invalid link count");
             if(!fields[2].matches("[0-9]{1,10}") || !fields[3].matches("[0-9]{1,10}") || !fields[4].matches("[0-9]{1,12}"))throw new IOException("Metadata must be numeric");
             long size=Long.parseLong(fields[4]);int uid=Integer.parseInt(fields[2]),gid=Integer.parseInt(fields[3]);
-            if(size<52 || size>MAX_FILE)throw new IOException("Firmware size refused");
+            if(size<minimum || size>maximum)throw new IOException("File size refused");
             int mode=0;for(int i=1;i<10;i++){char c=fields[0].charAt(i);if(c!='-' && c!='S' && c!='T')mode|=1<<(9-i);}
             if(fields[0].charAt(3)=='s'||fields[0].charAt(3)=='S')mode|=04000;
             if(fields[0].charAt(6)=='s'||fields[0].charAt(6)=='S')mode|=02000;

@@ -10,6 +10,16 @@ For offline ABI review, use **Install > Export firmware review ZIP**. Choose a l
 
 Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. Install diagnostics deploys tools under /opt/nbtpm. The separate Install plugin files action verifies and publishes the five PluginApp files next to NbtAad. Neither action enables the native menu or restarts HMI. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
 
+## Review stock HMI startup
+
+Already exported the startup libraries? Connect ENET SSH and choose **Install > Check manual-start service**, then **Activity > Save session log**. This runs an APK-pinned temporary RAM process that subscribes to three DSI attributes. It sends no plugin-load command and does not start the store. Native startup remains unavailable. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md) for the execution limits.
+
+For the next recovery review, connect SSH over ENET and choose **Install > Export startup review ZIP**. The app saves process/mapping evidence, directory inventories and fixed loader/watchdog/startup file candidates. Missing files are recorded. No software is uploaded or executed, and no HU settings are changed. Share only after a successful export and review the text for identifiers. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md).
+
+## Check recovery diagnostics
+
+Connect SSH over ENET, then use **Install > Check recovery diagnostics > Save recovery report**. This runs the APK-pinned static probe in temporary HU RAM and reads actual volume flags and fixed state metadata. It does not remount flash, install files, change startup settings or restart HMI. A completed diagnostic is not proof of automatic recovery and does not enable store startup. Failed checks remain exportable. See [RECOVERY_DIAGNOSTICS.md](docs/RECOVERY_DIAGNOSTICS.md).
+
 ## Save a diagnostic session
 
 Reproduce the errors, then choose **Activity → Save session log**. The log includes actions, timings, errors and separate SSH stdout/stderr. It remains available after disconnecting and is kept privately on the phone where possible. Known credentials and recognizable VIN/MAC fields are redacted; addresses may remain. Firmware bytes, script input and relay diagnostic traffic are not logged. See [SESSION_LOG.md](docs/SESSION_LOG.md).
@@ -125,6 +135,10 @@ python tests/test_enet_status.py
 python tests/test_staging_transfer.py
 python tests/test_plugin_install.py
 python tests/test_qnx_read_scripts.py
+python tests/test_startup_review_archive.py
+python tests/test_recovery_probe_asset.py
+python tests/test_recovery_probe.py
+python tests/test_recovery_ram_scripts.py
 ```
 
 The native transaction tests require a POSIX host and mock QNX-specific commands. No test connects to a real HU.

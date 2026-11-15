@@ -80,6 +80,41 @@ class ReadScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertEqual(result.stdout,b"")
 
+    def test_startup_binary_and_empty_configuration_are_fixed_read_only_paths(self):
+        library=self.root/"fs/sda0/opt/hmi/ID5/lib/libhmiplugin.so";library.parent.mkdir(parents=True);library.write_bytes(self.payload)
+        config=self.root/"fs/sda0/opt/sys/etc/starter.cfg";config.parent.mkdir(parents=True);config.write_bytes(b"")
+        before={p.relative_to(self.root) for p in self.root.rglob("*")}
+        for index,expected in ((0,self.payload),(9,b"")):
+            result=self.run_script("STARTUP_FILE",index)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(result.stdout,expected)
+            result=self.run_script("STARTUP_METADATA",index)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertIn(b"NBTPM-FILE-1",result.stdout)
+        after={p.relative_to(self.root) for p in self.root.rglob("*")}
+        self.assertEqual(after-before,{Path("read.sh")})
+
+    def test_failed_process_inspection_does_not_emit_a_complete_frame(self):
+        (self.bin/"pidin").write_text("#!/bin/sh\nexit 7\n",newline="\n")
+        (self.bin/"pidin").chmod(0o755)
+        result=self.run_script("STARTUP_FACTS",0)
+        self.assertEqual(result.returncode,74,result.stderr)
+        self.assertNotIn(b"END-NBTPM-STARTUP-PROCESSES",result.stdout)
+
+    def test_discovered_stream_and_most_libraries_are_read_as_exact_binary_files(self):
+        for index, path in ((1, "fs/sda0/opt/hmi/ID5/lib/libhmibase.so"),
+                            (8, "fs/sda0/opt/sys/lib/libimp_sys_most_base_nbt.cpp-ne.so.17")):
+            with self.subTest(path=path):
+                target=self.root/path
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(self.payload)
+                result=self.run_script("STARTUP_FILE",index)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(result.stdout,self.payload)
+                result=self.run_script("STARTUP_METADATA",index)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn(target.name.encode(),result.stdout)
+
     def test_missing_manager_is_a_normal_diagnostic_result(self):
         for kind in ("LOGS","STATUS"):
             result=self.run_script(kind)

@@ -1,0 +1,37 @@
+"""Run the discovery-specific RAM commands against a temporary filesystem."""
+import test_recovery_ram_scripts as shared
+import hashlib
+import unittest
+
+class TransportRamTests(shared.RamScriptTests):
+    target_class="TransportRamTarget"
+    ram_prefix="nbtpm-transport-"
+
+    def test_loader_environment_is_fixed_and_trace_stays_in_stderr(self):
+        self.payload=b'''#!/bin/sh
+[ "$LD_LIBRARY_PATH" = '/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib' ] || exit 81
+[ "$DL_DEBUG" = libs ] || exit 82
+[ "${LD_DEBUG_OUTPUT+x}" != x ] || exit 83
+echo ENVIRONMENT-CHECKED
+'''
+        self.sha=hashlib.sha256(self.payload).hexdigest()
+        self.assertEqual(self.invoke("create").returncode,0)
+        self.assertEqual(self.invoke("upload",self.payload).returncode,0)
+        destination=self.root/"must-not-be-written"
+        result=self.invoke("run",LD_LIBRARY_PATH=".:/untrusted",LD_DEBUG_OUTPUT=str(destination))
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),b"ENVIRONMENT-CHECKED")
+        self.assertIn(b"NBTPM-TRANSPORT-LOADER-1",result.stderr)
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.invoke("cleanup").returncode,0)
+
+    def test_readonly_trace_destination_blocks_execution(self):
+        self.assertEqual(self.invoke("create").returncode,0)
+        self.assertEqual(self.invoke("upload",self.payload).returncode,0)
+        result=self.invoke("run",PROBE_DEBUG_OUTPUT_REFUSE=True)
+        self.assertNotEqual(result.returncode,0)
+        self.assertNotIn(b"SIMULATED-DIAGNOSTIC-ONLY",result.stdout)
+        self.assertIn(b"phase=loader_environment",result.stderr)
+        self.assertEqual(self.invoke("cleanup").returncode,0)
+
+if __name__=="__main__":unittest.main()

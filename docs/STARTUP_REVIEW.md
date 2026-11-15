@@ -1,0 +1,67 @@
+# Startup review export
+
+Install the current APK, connect SSH over ENET, then open **Install > Export startup review ZIP**. Choose a local destination on the phone. Send the `nbt-startup-review-*.zip` only after the app reports a saved archive. Keep the session log if export fails.
+
+This export supplies evidence for manual plugin startup and selective recovery. It reads process arguments on the SSH entry node and `hu-omap`, HMI memory mappings, bounded startup-directory inventories and a fixed list of configuration/binary candidates. It collects `libhmiplugin.so`, `libhmibase.so`, known watchdog/pathology candidates, `libhmicom.so`, `libsys_dsi_colibry.cpp-ne.so.8`, `libimp_sys_most_base_nbt.cpp-ne.so.17`, starter/watchdog configuration and known HMI/webserver launcher scripts where available. It does not follow paths supplied by their contents, scan arbitrary files, upload software or execute the collected files.
+
+Version 0.14.11 uses the paths found in the November 15 export: `/bin/watchdog5-omap` and the `.cpp-ne.so.17` MOST library. It adds `libhmibase.so` in place of the absent `libhmiremoting.so`: both HMI and `libhmicom.so` import the UInt16 stream functions needed to verify the manual-load payload. The previous archive is complete even though optional candidates are absent; it does not need to be repaired. A further export supplies these specific missing libraries.
+
+No HU files, mounts, plugin states, startup settings or running services are changed. Export does not enable the store or install a boot hook. The native firmware approval list stays empty.
+
+## Check the manual-start service
+
+APK 0.14.12 adds **Install > Check manual-start service**. Connect SSH over ENET, run this check once while parked, then use **Activity > Save session log**. The log includes a `MANUAL SERVICE` report and the native result frame. Another startup ZIP is not required for this check.
+
+This action differs from the file export: it temporarily copies an APK-pinned executable (currently about 35 KiB, limit 1 MiB) and an ownership claim to flat private names under `/dev/shmem`. SSH streaming and a SHA-256 readback verify the transfer. The separate process pins the actual DSI and MOST library hashes, opens `MOSTSubSystem.DSYSMOSTServer` 4.5 and subscribes to three attributes: device ID, communication state and registry. It does not register a MOST client/controller, send a MOST message, load a PluginApp or change startup policy. Vendor library code runs in the helper process, not HMI. This is an experimental native diagnostic, not a guarantee of zero risk or a qualified launcher.
+
+The process has a 20-second monotonic timeout covering library loading and subscriptions. A confirmed process exit permits removal of only its own two RAM files. Unknown execution completion or a changed SSH connection leaves them alone; there is no automatic retry, reconnect, replay or kill of another process. The existing static recovery probe and its dependency restrictions are unchanged. This dynamic discovery probe needs the QNX loader and shared libraries; failure to start is reported.
+
+APK 0.14.13 fixes RAM staging on QNX ksh: `unset` returns a nonzero status for an already absent parameter, so an unconditional `unset LD_PRELOAD` under `set -e` could silently stop both discovery and recovery staging. The script now checks whether the parameter exists, removes it only when needed and verifies its absence. Failure still blocks execution. Shell failures before `exec` emit `NBTPM-RAM-FAIL-1 phase=... exit=...` to the session log. The November 15 08:01 log stopped at the RAM claim; no diagnostic executable was transferred or started in that attempt. See the [QNX ksh builtin reference](https://www.qnx.com/developers/docs/6.5.0SP1/neutrino/utilities/k/ksh.html).
+
+APK 0.14.14 removes the RAM wrappers' dependency on `id`, absent on this HU (08:15 log: `phase=identity exit=42`). Both wrappers now share the initial installer's `pidin -p "$$" -F '%a %W'` root check. It requires a matching shell PID, effective UID `0` and no extra fields; a failed query, absent PID or conflicting/non-root result blocks RAM writes. `%W` is the numeric effective UID in the [QNX pidin reference](https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_utilities/p/pidin.html). Native startup approval and the diagnostic executables are unchanged.
+
+The 08:27 log confirms RAM staging, SHA-256 readback, native execution and cleanup. Library pins passed, but `dlopen` returned `Library cannot be found` before any DSI attachment. APK 0.14.15 supplies the fixed process-local library path `/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib`, a subset of the actual `starter.cfg` paths with no current-directory or inherited entries. It enables `DL_DEBUG=libs` only for the discovery process and clears `LD_DEBUG_OUTPUT` so loader diagnostics go to stderr, not a HU file. An uncleared destination blocks execution. Long diagnostic text retains its final lines within the session-log entry budget. No global library path, firmware, services or startup policy is changed. See [QNX dlopen dependency search and diagnostics](https://qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_lib_ref/d/dlopen.html).
+
+The 08:39 log confirms library loading, DSI attachment and subscriptions. APK 0.14.16 fixes the callback decoder: the live IPC buffer has separate capacity and received length, with cursor zero. It uses actual received bytes, rejects lengths beyond allocation or the diagnostic limit, and does not skip an assumed 16-byte header. `NBTPM-MANUAL-DISCOVERY-2` reports both `last_capacity` and `last_size`; the app refuses older or inconsistent success frames. For a rejected payload with valid metadata, the log contains at most 32 prefix bytes from that fixed attribute. Native startup remains unavailable.
+
+The 08:54 log confirms successful discovery on APK 0.14.16: local MOST device `0x2000`, raw communication state `1`, one HMIControl candidate at `0x201B`/instance `1`, and confirmed cleanup. The exact result frame is retained in `tests/fixtures/manual-discovery-ipc-complete.txt` as a parser regression fixture; it contains no phone IP, VIN, credentials or loader trace. Tests accept its discovery result while rejecting mutated activation claims, broadcast targets and invalid lengths. This snapshot is not persisted as a future connection target or startup permission. No APK update or repeated collection is required just to confirm this result.
+
+`complete` means three attribute values were decoded, including a bounded list of HMIControl candidates. It does not prove the load function is permitted, select among ambiguous services, approve firmware, verify recovery or start the store. Failure reports retain the fixed stage and last update type/size/cursor/error fields. Native firmware approval remains empty.
+
+The asset is rebuilt explicitly from the independent native project, then pinned locally:
+
+```sh
+make build/lab/nbtpm-manual-discovery
+python tools/build_transport_probe_asset.py ../nbt-plugin-manager/build/lab/nbtpm-manual-discovery
+python tests/test_transport_probe.py
+python tests/test_transport_probe_asset.py
+python tests/test_transport_ram_scripts.py
+```
+
+Run the `make` command in `nbt-plugin-manager` with the QNX toolchain; run the Python commands in the Android repository. The asset builder checks the ARM executable, QNX interpreter and discovery markers and rejects sender/activation symbol markers. These checks supplement source review; they do not prove arbitrary native code harmless. The APK never takes this executable from a selected store ZIP.
+
+## Limits and interpretation
+
+- ENET SSH and the same connection generation are required throughout. Collection has a three-minute deadline and no automatic retry.
+- Regular files only, with no symlink in the path, root ownership and no world-write or special permission bits. QNX name-special objects are refused. Metadata is compared before and after reading; this is not an atomic filesystem snapshot.
+- Each binary is limited to 16 MiB and must have an ARM ELF32 header. Each configuration/script is limited to 256 KiB and must be UTF-8 text without NUL. Total accounted input is limited to 64 MiB. Individual SSH text output is also bounded.
+- Directory inventories contain at most 64 names per fixed directory; oversized names and truncation are explicit. They are discovery hints, not commands or automatically followed references.
+- Every candidate gets a status in `review.json`. Missing, unsafe and unsupported files are not exported. A completed ZIP can therefore contain gaps; `all_checks_available` remains false if checks fail. It never means recovery is verified.
+- Text is redacted using the session-log rules. Process arguments and configuration can still contain identifiers or secrets not recognized by those rules. Review before sharing. Binaries are proprietary and are not text-redacted. Nothing is sent automatically.
+- Source hashes identify the original bytes. Export hashes identify archive contents; these can differ for redacted text.
+- `review.json` is written last with `schema=NBTPM-STARTUP-REVIEW-1` and `archive_complete=true`. If the export fails, the phone may retain a partial ZIP. Do not use it as a complete review archive.
+
+## What follows
+
+The supplied libraries now establish big-endian UInt16 in the HMI payload and the separate DSI stream representation. Run the subscription-only check to establish live service discovery. The manager manifest already uses `autoStart=no`; an operational manual-load sender is not included in this APK. Permission to invoke the load function, a native startup trial and subsequent boot without replay remain unqualified. Package records, rollback and selective quarantine still need qualification; a report or elapsed uptime alone cannot approve them.
+
+## Local verification
+
+```sh
+python tests/test_startup_review_archive.py
+python tests/test_qnx_read_scripts.py
+python tests/test_firmware_review_archive.py
+python tests/test_hu_collector.py
+```
+
+The tests use synthetic SSH endpoints or temporary host files. They never connect to a HU. A phone/HU export is still required to establish the actual layout and collection coverage.

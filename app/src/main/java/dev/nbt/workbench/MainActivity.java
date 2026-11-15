@@ -22,8 +22,9 @@ public final class MainActivity extends Activity {
     private volatile int unlockGeneration;
     private CheckBox legacy;
     private boolean busy;
-    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105, SAVE_STORE_CHECK = 106, SAVE_FIRMWARE_REVIEW = 107;
-    private long pendingFirmwareGeneration=-1;
+    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105, SAVE_STORE_CHECK = 106, SAVE_FIRMWARE_REVIEW = 107, SAVE_RECOVERY_REPORT = 108, SAVE_STARTUP_REVIEW = 109;
+    private byte[] lastRecoveryReport,pendingRecoveryReport;
+    private long pendingFirmwareGeneration=-1,pendingStartupGeneration=-1;
     private byte[] lastStoreCheck,pendingStoreCheck;
     private HuDiagnosticReport lastHuReport;
     private byte[] pendingReportExport,pendingLogExport,lastStorePlan,pendingStorePlan;
@@ -81,7 +82,12 @@ public final class MainActivity extends Activity {
         ui.checkStore.setOnClickListener(v->checkStore());
         ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
         ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
+        ui.exportStartup.setOnClickListener(v->exportStartupReview());
+        ui.checkTransport.setOnClickListener(v->checkTransport());
+        ui.checkRecovery.setOnClickListener(v->checkRecovery());
+        ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
+        restoreRecoveryReport();
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
         ui.logs.setOnClickListener(v -> diagnostic(Commands.LOGS));
         ui.status.setOnClickListener(v -> diagnostic(Commands.STATUS));
@@ -263,6 +269,64 @@ public final class MainActivity extends Activity {
                 throw failure;
             }
         });
+    }
+    private android.util.AtomicFile recoveryReportFile(){return new android.util.AtomicFile(new File(getFilesDir(),"recovery-check.txt"));}
+    private void restoreRecoveryReport(){
+        try(InputStream input=recoveryReportFile().openRead();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
+            byte[] buffer=new byte[4096];int count;while((count=input.read(buffer))!=-1){if(count>128*1024-bytes.size())throw new IOException("Recovery report exceeds limit");bytes.write(buffer,0,count);}
+            if(bytes.size()>0){lastRecoveryReport=bytes.toByteArray();ui.recoveryReport(true,"An older recovery diagnostic snapshot is saved on this phone. Check again for the current HU, or export the previous report.");}
+        }catch(IOException ignored){lastRecoveryReport=null;}
+    }
+    private void checkRecovery(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking recovery diagnostics.");return;}
+        ui.recoveryReport(false,"Checking the APK-pinned diagnostic executable...");
+        run(()->{
+            RecoveryProbe.Result result;
+            try{
+                RecoveryProbeBinary.Verified binary=RecoveryProbeBinary.load(getAssets().open("recovery/probe.bin"),getAssets().open("recovery/metadata.properties"));
+                result=RecoveryProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,message->runOnUiThread(()->{if(!isDestroyed()){ui.recoveryReport(false,message);show(message);}}));
+            }catch(Exception failure){
+                sessionLog.record("RECOVERY CHECK","Diagnostic did not complete",failure.getClass().getSimpleName()+": "+failure.getMessage());
+                result=new RecoveryProbe.Result("Recovery diagnostics did not complete. See the saved report and session log. Nothing was armed or restarted.",
+                        "NBT recovery diagnostics\nApp: "+appVersion+"\nCollected UTC: "+java.time.Instant.now()+"\nRecovery verified: false\nError: "+failure.getClass().getSimpleName()+": "+failure.getMessage());
+            }
+            byte[] report=sessionLog.redact(result.report()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if(report.length>128*1024)throw new IOException("Recovery report exceeds export limit");
+            lastRecoveryReport=report;
+            android.util.AtomicFile file=recoveryReportFile();java.io.FileOutputStream destination=null;boolean saved=false;
+            try{destination=file.startWrite();destination.write(report);file.finishWrite(destination);saved=true;}
+            catch(IOException failure){file.failWrite(destination);sessionLog.record("RECOVERY CHECK","Private phone save failed",failure.getClass().getSimpleName());}
+            String summary=result.summary()+"\nSnapshot: "+java.time.Instant.now()+
+                    (saved?"\nReport saved privately; use Save recovery report to export.":"\nPrivate save failed; export the report now to retain it.");
+            runOnUiThread(()->{if(!isDestroyed())ui.recoveryReport(true,summary);});
+            return summary;
+        });
+    }
+    private void saveRecoveryReport(){
+        if(busy || lastRecoveryReport==null)return;
+        pendingRecoveryReport=lastRecoveryReport.clone();
+        String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-recovery-check-"+stamp+".txt");
+        try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
+    }
+    private void checkTransport(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking the manual-start service.");return;}
+        ui.select(4);
+        run(()->{
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/discovery.bin"),getAssets().open("manual/metadata.properties"));
+            TransportProbe.Result result=TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,
+                    message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
+            sessionLog.record("MANUAL SERVICE","Discovery report",result.report());
+            return result.summary()+"\nChoose Activity > Save session log to export the service report.";
+        });
+    }
+    private void exportStartupReview(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting startup evidence.");return;}
+        pendingStartupGeneration=ssh.generation();
+        String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("application/zip");
+        picker.putExtra(Intent.EXTRA_LOCAL_ONLY,true);picker.putExtra(Intent.EXTRA_TITLE,"nbt-startup-review-"+stamp+".zip");
+        try{startActivityForResult(picker,SAVE_STARTUP_REVIEW);}catch(android.content.ActivityNotFoundException e){pendingStartupGeneration=-1;show("No document picker available to export startup evidence");}
     }
     private void exportFirmwareReview(){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting firmware for review.");return;}
@@ -608,6 +672,29 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==SAVE_RECOVERY_REPORT){
+            byte[] snapshot=pendingRecoveryReport;pendingRecoveryReport=null;
+            if(result!=RESULT_OK || data==null || data.getData()==null)return;
+            if(snapshot==null){show("Export snapshot was lost after recreation. The private recovery report remains available; save again.");return;}
+            Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected Android's document picker destination");return;}
+            run(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Cannot open report destination");out.write(snapshot);out.flush();}return "Recovery report saved. Nothing was sent automatically. Startup and automatic recovery remain unverified.";});return;
+        }
+        if(request==SAVE_STARTUP_REVIEW){
+            long generation=pendingStartupGeneration;pendingStartupGeneration=-1;
+            if(result!=RESULT_OK || data==null || data.getData()==null)return;
+            if(generation<0 || generation!=ssh.generation() || !ssh.isEthernetConnection()){
+                show("Startup export request expired or SSH changed. Select Export startup review ZIP again. The document may be empty.");return;
+            }
+            Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected Android's document picker destination");return;}
+            run(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
+                    if(out==null)throw new IOException("Cannot open startup archive destination");
+                    return StartupReviewArchive.write(ssh,generation,out,appVersion,message->runOnUiThread(()->{if(!isDestroyed())show(message);}),sessionLog::redact);
+                }catch(Exception failure){
+                    throw new IOException("Startup export did not complete. The selected ZIP may be partial; do not use it. Keep the session log. "+failure.getClass().getSimpleName(),failure);
+                }
+            });return;
+        }
         if(request==SAVE_FIRMWARE_REVIEW){
             long generation=pendingFirmwareGeneration;pendingFirmwareGeneration=-1;
             if(result!=RESULT_OK || data==null || data.getData()==null)return;

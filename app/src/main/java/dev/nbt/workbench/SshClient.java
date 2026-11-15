@@ -174,6 +174,30 @@ final class SshClient implements AutoCloseable {
         }
         uploadByShell(current,source,target,maxBytes);
     }
+    void uploadRecoveryProbe(byte[] payload,RecoveryRamTarget target)throws Exception {
+        requireWiredInstall();
+        if(payload==null || payload.length!=target.size() || payload.length>1024*1024)throw new IOException("Invalid diagnostic payload size");
+        byte[] expected=MessageDigest.getInstance("SHA-256").digest(payload);
+        StringBuilder digest=new StringBuilder();for(byte b:expected)digest.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        if(!digest.toString().equals(target.sha256()))throw new IOException("Diagnostic payload changed before transfer");
+        Session current=session;
+        shellTransfer(current,target.upload(),payload,null,0,30000);
+        MessageDigest verified=MessageDigest.getInstance("SHA-256");
+        long size=shellTransfer(current,target.readback(),null,verified,payload.length,30000);
+        if(size!=payload.length || !MessageDigest.isEqual(expected,verified.digest()))throw new IOException("RAM probe readback mismatch; probe was not executed");
+    }
+    void uploadTransportProbe(byte[] payload,TransportRamTarget target)throws Exception {
+        requireWiredInstall();
+        if(payload==null || payload.length!=target.size() || payload.length>1024*1024)throw new IOException("Invalid transport probe size");
+        byte[] expected=MessageDigest.getInstance("SHA-256").digest(payload);
+        StringBuilder digest=new StringBuilder();for(byte b:expected)digest.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        if(!digest.toString().equals(target.sha256()))throw new IOException("Transport probe changed before transfer");
+        Session current=session;
+        shellTransfer(current,target.upload(),payload,null,0,30000);
+        MessageDigest verified=MessageDigest.getInstance("SHA-256");
+        long size=shellTransfer(current,target.readback(),null,verified,payload.length,30000);
+        if(size!=payload.length || !MessageDigest.isEqual(expected,verified.digest()))throw new IOException("Transport probe readback mismatch; not executed");
+    }
     private static final class SftpUnavailable extends IOException {
         SftpUnavailable(Exception cause){super("SFTP subsystem could not be opened",cause);}
     }

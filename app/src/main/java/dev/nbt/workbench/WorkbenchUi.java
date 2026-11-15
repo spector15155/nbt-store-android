@@ -31,6 +31,9 @@ final class WorkbenchUi {
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
     final Button checkStore,saveStoreCheck,exportFirmware;
+    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport;
+    private final TextView recoveryStatus;
+    private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
     private boolean storeCheckReady;
     final Button collectHuNetwork,saveEnetReport;
@@ -114,6 +117,16 @@ final class WorkbenchUi {
         card=card(page,"Native startup is still restricted","The included store is a development snapshot. Its native firmware allowlist is empty. Files can be installed, but the store will not start in iDrive until its native firmware and startup requirements are met.");
 
         page=page("Install","Install, then check the store here. You can return to any step at any time.");
+        card=card(page,"Manual startup service","Checks access to the stock DSI service from a separate temporary process in HU RAM. Reads three service attributes for up to 20 seconds. Does not load the store, register a MOST controller, change startup settings or restart HMI.");
+        checkTransport=button(card,"Check manual-start service",false);actions.add(checkTransport);diagnostics.add(checkTransport);
+        hint(card,"Use ENET SSH while parked. The executable is pinned inside this APK; selected ZIPs are not used. Results and failures are recorded in Activity > Save session log. Manual store launch is not yet enabled.");
+        card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
+        recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
+        checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);
+        saveRecoveryReport=button(card,"Save recovery report",false);
+        hint(card,"Temporary RAM files are removed after confirmed completion. Interrupted checks may leave them until a normal HU restart; no automatic reconnect or restart is performed.");
+        exportStartup=button(card,"Export startup review ZIP",false);actions.add(exportStartup);diagnostics.add(exportStartup);
+        hint(card,"For the next recovery review: reads startup configuration, process arguments and fixed loader/watchdog binary candidates. No upload or execution on the HU. Text is redacted where recognized; review the ZIP before sharing.");
         card=card(page,"Check installed store","After the car has started normally, connect SSH and check the installed files, HMI process, startup markers and firmware. Reading firmware can take a few minutes. No restart or changes to the HU.");
         storeCheckStatus=text("No check yet. Results are snapshots; run again after reconnecting or changing files.",14,INK);card.addView(storeCheckStatus);
         checkStore=button(card,"Check store",true);actions.add(checkStore);diagnostics.add(checkStore);
@@ -175,6 +188,7 @@ final class WorkbenchUi {
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
     void storeCheck(boolean ready,String summary){storeCheckReady=ready;storeCheckStatus.setText(summary);saveStoreCheck.setEnabled(ready&&!busyNow);}
+    void recoveryReport(boolean ready,String summary){recoveryReportReady=ready;recoveryStatus.setText(summary);saveRecoveryReport.setEnabled(ready&&!busyNow);}
     void enetReport(boolean ready,String summary){enetReportReady=ready;enetReportStatus.setText(summary);saveEnetReport.setEnabled(ready&&!busyNow);}
     void liveEthernet(String ethernet,String car,String hu,String detail){
         ethernetStatus.setText("Ethernet: "+ethernet);ethernetStatus.setTextColor("Connected".equals(ethernet)?TEAL:MUTED);
@@ -204,6 +218,7 @@ final class WorkbenchUi {
         cancel.setVisibility(unlocking?View.VISIBLE:View.GONE);exportReport.setEnabled(reportReady&&!busy);
         exportStorePlan.setEnabled(storeReady&&!busy);saveSessionLog.setEnabled(!busy);saveEnetReport.setEnabled(enetReportReady&&!busy);
         saveStoreCheck.setEnabled(storeCheckReady&&!busy);
+        saveRecoveryReport.setEnabled(recoveryReportReady&&!busy);
         enable.setEnabled(!busy&&!connected);findExistingSsh.setEnabled(!busy&&!connected);
         manualGateway.setEnabled(!busy&&!connected);gateway.setEnabled(manualGateway.isChecked()&&!busy&&!connected);
         proxyHost.setEnabled(!busy&&!connected);proxyPort.setEnabled(!busy&&!connected);

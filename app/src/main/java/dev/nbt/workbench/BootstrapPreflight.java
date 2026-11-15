@@ -15,12 +15,8 @@ final class BootstrapPreflight {
         if(lines[1].matches("hu-jacinto(?:\\.[A-Za-z0-9.-]+)?")) return "on -f /net/hu-omap/ /bin/sh -s";
         throw new IOException("Unknown SSH node; expected hu-omap or hu-jacinto");
     }
-    static final String SCRIPT = """
-        set -eu
-        LC_ALL=C
-        export LC_ALL
-        [ "$(uname -s)" = QNX ] || exit 40
-        case "$(uname -n)" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac
+    // Shared with RAM staging: no dependency on an optional id executable.
+    static final String ROOT_CHECK = """
         credentials=$(pidin -p "$$" -F '%a %W') || exit 42
         verified=0
         while read -r p u extra; do
@@ -31,6 +27,14 @@ final class BootstrapPreflight {
         $credentials
         CREDENTIALS
         [ "$verified" = 1 ] || exit 44
+        """;
+    static final String SCRIPT = """
+        set -eu
+        LC_ALL=C
+        export LC_ALL
+        [ "$(uname -s)" = QNX ] || exit 40
+        case "$(uname -n)" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac
+        """ + ROOT_CHECK + """
         for path in /fs /fs/sda0 /fs/sda0/opt /fs/sda0/opt/hmi /fs/sda0/opt/hmi/ID5 /fs/sda0/opt/hmi/ID5/bin /fs/sda0/opt/hmi/ID5/lib /fs/sda0/opt/hmi/ID5/data /fs/sda0/opt/hmi/ID5/data/ro /fs/sda0/opt/hmi/ID5/data/ro/Plugins; do
             [ -d "$path" ] && [ ! -L "$path" ] || exit 45
         done

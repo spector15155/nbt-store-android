@@ -2,7 +2,7 @@ package dev.nbt.workbench;
 
 /** Finite read-only shell commands. No remote input is interpolated into a command. */
 final class QnxReadCommands {
-    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT }
+    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT, STARTUP_METADATA, STARTUP_FILE, STARTUP_FACTS }
     static final String[] INSTALLED_NAMES={"libNpmManager.so","NpmManager.manifest","NpmManager.xml","NpmManager_ALL_Texts.zip","NpmManager_ALL_Images.zip","nbtpm-inspect","nbtpm","nbtpm-boot-guard","bootstrap.npm"};
     static String installedPath(int index){
         if(index<0 || index>=INSTALLED_NAMES.length)throw new IllegalArgumentException("Unknown installed file");
@@ -28,6 +28,22 @@ final class QnxReadCommands {
         {"boot_trial","/var/opt/nbtpm/boot-trial"},{"boot_attempt","/var/opt/nbtpm/boot-attempt"},
         {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"}
     };
+    // Finite review candidates, not an installation allowlist. Missing files are reported.
+    static final int STARTUP_BINARIES=9;
+    static final String[] STARTUP_FILES={
+        "/fs/sda0/opt/hmi/ID5/lib/libhmiplugin.so", "/fs/sda0/opt/hmi/ID5/lib/libhmibase.so",
+        "/bin/watchdog5-omap", "/proc/boot/watchdog5-omap",
+        "/fs/sda0/opt/sys/bin/NBTPathology", "/proc/boot/NBTPathology",
+        "/fs/sda0/opt/hmi/ID5/lib/libhmicom.so",
+        "/fs/sda0/opt/sys/lib/libsys_dsi_colibry.cpp-ne.so.8",
+        "/fs/sda0/opt/sys/lib/libimp_sys_most_base_nbt.cpp-ne.so.17",
+        "/fs/sda0/opt/sys/etc/starter.cfg", "/fs/sda0/etc/starter.cfg",
+        "/fs/sda0/opt/sys/etc/WatchdogHandler.cfg", "/fs/sda0/etc/WatchdogHandler.cfg",
+        "/fs/sda0/opt/sys/etc/NBTPathology.cfg", "/fs/sda0/opt/sys/etc/ProcessStarter.cfg",
+        "/fs/sda0/opt/hmi/ID5/bin/start_hmi.sh", "/fs/sda0/opt/hmi/bin/start_hmi.sh",
+        "/fs/sda0/opt/conn/bin/start_webserver.sh"
+    };
+    static final String[] STARTUP_FACT_NAMES={"processes","hmi_memory","startup_inventory"};
     private static final String ENV="PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin; export PATH; LC_ALL=C; export LC_ALL; unset LD_PRELOAD\n";
     private static final String GUARD="""
         trusted_var_alias() {
@@ -59,6 +75,8 @@ final class QnxReadCommands {
         return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(script(kind,index));
     }
     static int itemCount(Kind kind){
+        if(kind==Kind.STARTUP_METADATA || kind==Kind.STARTUP_FILE)return STARTUP_FILES.length;
+        if(kind==Kind.STARTUP_FACTS)return STARTUP_FACT_NAMES.length;
         if(kind==Kind.NETWORK)return NETWORK_READS.length;
         if(kind==Kind.METADATA || kind==Kind.FILE)return FILES.length;
         if(kind==Kind.COMPARE)return COMPARE_FILES.length;
@@ -69,10 +87,14 @@ final class QnxReadCommands {
         if(index<0 || index>=NETWORK_READS.length)throw new IllegalArgumentException("Unknown network check");
         return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+NETWORK_READS[index]+"\n");
     }
+    static String entryStartupCommand(){
+        return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+startupFacts(0));
+    }
     static boolean allowed(String command,boolean fileOnly){
+        if(!fileOnly && entryStartupCommand().equals(command))return true;
         if(!fileOnly)for(int i=0;i<NETWORK_READS.length;i++)if(entryNetworkCommand(i).equals(command))return true;
         for(boolean remote:new boolean[]{false,true})for(Kind kind:Kind.values()){
-            if(fileOnly && kind!=Kind.FILE && kind!=Kind.COMPARE && kind!=Kind.INSTALLED_FILE)continue;
+            if(fileOnly && kind!=Kind.FILE && kind!=Kind.COMPARE && kind!=Kind.INSTALLED_FILE && kind!=Kind.STARTUP_FILE)continue;
             int count=itemCount(kind);
             for(int index=0;index<count;index++)if(command(remote,kind,index).equals(command))return true;
         }
@@ -82,6 +104,13 @@ final class QnxReadCommands {
         if(index<0 || index>=itemCount(kind))throw new IllegalArgumentException("Unknown fixed diagnostic item");
         String body;
         switch(kind){
+            case STARTUP_METADATA:
+            case STARTUP_FILE:
+                String startup=STARTUP_FILES[index];
+                body=GUARD+check(startup)+"[ \"$result\" = present ] || { echo \"status=$result\"; exit 71; }\n[ -f "+quote(startup)+" ] && [ -r "+quote(startup)+" ] || exit 72\n";
+                body+=kind==Kind.STARTUP_FILE?"exec cat "+quote(startup)+"\n":"echo NBTPM-FILE-1\nls -ldn "+quote(startup)+" || exit 74\necho END-NBTPM-FILE\n";
+                break;
+            case STARTUP_FACTS: body=startupFacts(index);break;
             case PATH_LAYOUT:
                 StringBuilder paths=new StringBuilder("echo NBTPM-PATH-LAYOUT-1\n");
                 for(String p:new String[]{"/var","/fs","/fs/sda1","/var/opt","/var/opt/nbtpm","/opt","/fs/sda0/opt/hmi","/fs/sda0/opt/hmi/bin","/fs/sda0/opt/hmi/bin/zipped","/fs/sda0/opt/hmi/bin/zipped/HmiMain3D","/fs/sda0/opt/hmi/ID5/bin","/fs/sda0/opt/hmi/ID5/bin/zipped","/fs/sda0/opt/hmi/ID5/bin/zipped/HmiMain3D"})
@@ -135,6 +164,24 @@ final class QnxReadCommands {
             default: throw new IllegalArgumentException("Unknown diagnostic command");
         }
         return ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+body;
+    }
+    private static String startupFacts(int index){
+        if(index==0)return """
+            echo NBTPM-STARTUP-PROCESSES-1
+            uname -s; uname -n; uname -r
+            command -v pidin >/dev/null 2>&1 || exit 73
+            pidin ar || exit 74
+            echo END-NBTPM-STARTUP-PROCESSES
+            """;
+        if(index==1)return "command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin -p HmiMain3D memory\n";
+        if(index!=2)throw new IllegalArgumentException("Unknown startup fact");
+        StringBuilder body=new StringBuilder(GUARD+"echo NBTPM-STARTUP-INVENTORY-1\n");
+        for(String dir:new String[]{"/fs/sda0/opt/sys/etc","/fs/sda0/etc","/fs/sda0/opt/hmi/ID5/etc","/fs/sda0/opt/sys/bin","/proc/boot","/fs/sda0/opt/sys/lib","/fs/sda0/opt/hmi/ID5/lib"}){
+            body.append(check(dir)).append("echo ").append(quote("directory="+dir)).append("\necho \"status=$result\"\n");
+            body.append("if [ \"$result\" = present ] && [ -d ").append(quote(dir)).append(" ]; then\nn=0\nfor item in ").append(quote(dir)).append("/*; do\n")
+                .append("[ -e \"$item\" ] || [ -L \"$item\" ] || continue\nn=$((n+1))\n[ \"$n\" -le 64 ] || { echo directory_truncated; break; }\nbase=${item##*/}\ncase \"$base\" in *[!A-Za-z0-9._+-]*) echo name_skipped;; *) if [ \"${#base}\" -le 80 ]; then echo \"$base\"; else echo name_too_long; fi;; esac\ndone\nfi\n");
+        }
+        return body+"echo END-NBTPM-STARTUP-INVENTORY\n";
     }
     private static String launcherBody(){
         StringBuilder body=new StringBuilder(2048);
