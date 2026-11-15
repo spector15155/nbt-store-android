@@ -24,7 +24,7 @@ public final class BundledStoreTest {
             BundledStore.Loaded first = BundledStore.load(new FileInputStream(archive),
                     new FileInputStream(metadata), cache);
             if (!accept) throw new AssertionError("Expected pinned bundle rejection");
-            if (!first.version().equals("0.1.2-dev") || first.digest().length() != 64)
+            if (!first.version().equals("0.1.3-dev") || first.digest().length() != 64)
                 throw new AssertionError("Unexpected bundle metadata");
             BundledStore.Loaded again = BundledStore.load(new FileInputStream(archive),
                     new FileInputStream(metadata), cache);
@@ -78,7 +78,7 @@ def main() -> None:
 
         wrong_manifest = temp / "wrong-manifest.properties"
         wrong_manifest.write_text(
-            f"version=0.1.2-dev\narchive.sha256={archive_digest}\nmanifest.sha256={'0' * 64}\n",
+            f"version=0.1.3-dev\narchive.sha256={archive_digest}\nmanifest.sha256={'0' * 64}\n",
             encoding="ascii",
         )
         run(classes, archive, wrong_manifest, temp / "cache-manifest", False, "manifest digest mismatch")

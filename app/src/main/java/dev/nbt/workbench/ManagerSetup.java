@@ -238,27 +238,27 @@ final class ManagerSetup {
         SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
         String command=BootstrapPreflight.omapCommand(probe.output());
-        StringBuilder script=new StringBuilder();
-        script.append("set -eu\nLC_ALL=C\nexport LC_ALL\n");
+        String script=deleteRemovedScript(new java.util.ArrayList<>(unique));
+        SshClient.Result result=ssh.execute(command,script.getBytes(StandardCharsets.US_ASCII),120000);
+        if(result.exitCode()!=0 || !result.output().trim().equals("DELETED="+unique.size()))
+            throw new IOException("Cleanup incomplete (exit "+result.exitCode()+"). Some copies may already have been deleted. "+result.output()+"\n"+result.stderr());
+        return "Deleted "+unique.size()+" old "+(unique.size()==1?"copy":"copies")+". Current store files, Android Auto and new updater backups were not removed.";
+    }
+    static String deleteRemovedScript(java.util.List<String> names)throws IOException {
+        if(names==null || names.isEmpty() || names.size()>32)throw new IOException("No confirmed old copies to delete");
+        java.util.LinkedHashSet<String> unique=new java.util.LinkedHashSet<>();
+        for(String name:names)if(!asideName(name) || !unique.add(name))throw new IOException("Refused an unexpected old copy name");
+        StringBuilder script=new StringBuilder("set -eu\nLC_ALL=C\nexport LC_ALL\n");
         script.append("[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n");
-        script.append("[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n");
-        script.append("mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n");
-        script.append("purge() {\n");
-        script.append("  id=${1#nbtpm-removed-}\n");
-        script.append("  [ \"$1\" != \"$id\" ] && [ \"${#id}\" -eq 32 ] || exit 50\n");
-        script.append("  case \"$id\" in *[!0-9a-f]*) exit 50 ;; esac\n");
-        script.append("  d=/fs/sda0/opt/$1\n");
-        script.append("  [ -d \"$d\" ] && [ ! -L \"$d\" ] || exit 51\n");
-        script.append("  rm -rf \"$d\"\n");
-        script.append("  [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || exit 52\n");
-        script.append("}\n");
+        script.append(BootstrapPreflight.ROOT_CHECK);
+        script.append("for p in /fs /fs/sda0 /fs/sda0/opt; do [ -d \"$p\" ] && [ ! -L \"$p\" ] || exit 42; done\n");
+        script.append("for p in /var/opt/nbtpm/volume-uncertain /fs/sda0/opt/nbtpm/pending /var/opt/nbtpm-bootstrap.lock /fs/sda0/opt/nbtpm-plugin.lock; do [ ! -e \"$p\" ] && [ ! -L \"$p\" ] || { echo 'Resolve the unfinished operation before cleanup' >&2; exit 43; }; done\n");
+        script.append("rw_attempted=0\nfinished=0\ncleanup() {\n  result=$?\n  trap - 0 1 2 15\n  if [ \"$rw_attempted\" -eq 1 ]; then\n    if ! mount -o remount ro /fs/sda0 && ! mount -o remount,ro /fs/sda0; then\n      echo 'CLEANUP-FAILED: read-only remount unconfirmed' >&2\n      result=1\n    fi\n  fi\n");
+        script.append("  if [ \"$result\" -eq 0 ] && [ \"$finished\" -eq 1 ]; then echo DELETED=").append(unique.size()).append("; fi\n  exit \"$result\"\n}\ntrap cleanup 0\ntrap 'exit 1' 1 2 15\n");
+        script.append("rw_attempted=1\nmount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n");
+        script.append("purge() {\n  id=${1#nbtpm-removed-}\n  [ \"$1\" != \"$id\" ] && [ \"${#id}\" -eq 32 ] || exit 50\n  case \"$id\" in *[!0-9a-f]*) exit 50 ;; esac\n  d=/fs/sda0/opt/$1\n  [ -d \"$d\" ] && [ ! -L \"$d\" ] || exit 51\n  rm -rf \"$d\"\n  [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || exit 52\n}\n");
         for(String name:unique)script.append("purge ").append(name).append('\n');
-        script.append("mount -o remount ro /fs/sda0 || true\n");
-        script.append("echo DELETED=").append(unique.size()).append('\n');
-        SshClient.Result result=ssh.execute(command,script.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII),120000);
-        if(result.exitCode()!=0 || !result.output().contains("DELETED="+unique.size()))
-            throw new IOException("Delete failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
-        return "Deleted "+unique.size()+" aside "+(unique.size()==1?"copy":"copies")+" from /fs/sda0/opt.\nThe installed store and Android Auto were not removed.\n"+result.output();
+        script.append("finished=1\n");return script.toString();
     }
     private static boolean pluginFile(String name) {
         return "libNpmManager.so".equals(name) || "NpmManager.manifest".equals(name) || "NpmManager.xml".equals(name)

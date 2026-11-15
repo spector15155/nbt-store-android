@@ -31,7 +31,6 @@ public final class MainActivity extends Activity {
     private SessionLog sessionLog;
     private String selectedKitName="Bundled store";
     private ManagerBundle.ImportedBundle managerBundle;
-    private ManagerSetup.Plan managerPlan;
     private SshTrustStore hostTrust;
     private volatile Network sshNetwork;
     private ConnectivityManager.NetworkCallback networkWatcher;
@@ -60,6 +59,8 @@ public final class MainActivity extends Activity {
         ui.observeActions(label->sessionLog.record("ACTION",label,""));
         ssh.observeCommands((label,result)->sessionLog.record("SSH",label,"Exit: "+result.exitCode()+"\nSTDOUT:\n"+result.output()+"\nSTDERR:\n"+result.stderr()));
         ui.saveSessionLog.setOnClickListener(v->saveSessionLog());
+        ui.cleanupOldVersions.setOnClickListener(v->listOldVersions());
+        ui.testLiveUnload.setOnClickListener(v->testLiveUnload());
         ui.collectHuNetwork.setOnClickListener(v->collectHuNetwork());
         ui.saveEnetReport.setOnClickListener(v->saveEnetReport());
         ui.enetReport(enetEvidence.ready(),"Save live Ethernet status and optional HU network details in one ENET report.");
@@ -77,18 +78,12 @@ public final class MainActivity extends Activity {
         ui.collectStorePlan.setOnClickListener(v->collectStorePlan());
         ui.compareHmi.setOnClickListener(v->compareHmi());
         ui.findLauncher.setOnClickListener(v->findLauncher());
-        ui.removeStore.setOnClickListener(v->confirmRemoveStore());
-        ui.deleteAside.setOnClickListener(v->listAsideCopies());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
         ui.checkStore.setOnClickListener(v->checkStore());
         ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
         ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
         ui.exportStartup.setOnClickListener(v->exportStartupReview());
         ui.exportPlugins.setOnClickListener(v->exportPlugins());
-        ui.armStore.setOnClickListener(v->allowOneStart());
-        ui.checkStartPermission.setOnClickListener(v->checkLoad(true));
-        ui.loadStore.setOnClickListener(v->checkLoad());
-        ui.startRegisteredStore.setOnClickListener(v->startRegisteredStore());
         ui.checkRecovery.setOnClickListener(v->checkRecovery());
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
@@ -106,8 +101,7 @@ public final class MainActivity extends Activity {
             try{startActivityForResult(picker,PICK_MANAGER);}catch(android.content.ActivityNotFoundException e){show("No document picker available");}
         });
         ui.useBundled.setOnClickListener(v -> loadBundledStore());
-        ui.stageManager.setOnClickListener(v -> prepareManagerInstall());
-        ui.installPlugin.setOnClickListener(v -> confirmPluginInstall());
+        ui.installStore.setOnClickListener(v -> installStore());
         String receipt=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
         if(!receipt.isEmpty())show("Previous initial setup operation:\n"+receipt+"\nNo automatic retry. Read the operation result before changing or restarting the HU.");
         String pluginReceipt=getPreferences(MODE_PRIVATE).getString("plugin_setup_receipt","");
@@ -115,6 +109,68 @@ public final class MainActivity extends Activity {
         if(pluginReceipt.startsWith("UNCONFIRMED"))show("Previous plugin file operation is unconfirmed:\n"+pluginReceipt+"\nInspect its staging journal and target before retrying. Nothing was retried automatically.");
         watchConnectionNetwork();
         loadBundledStore();
+    }
+    private void installStore(){
+        if(busy || managerBundle==null)return;
+        if(!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        ManagerBundle.ImportedBundle selected=managerBundle;
+        ui.select(3);
+        run(()->{
+            String operation=ManagerSetup.newOperation();
+            String receipt="operation="+operation+"\nkit="+selected.digest();
+            // A phone receipt is written before any command that can publish or launch.
+            if(!getPreferences(MODE_PRIVATE).edit().putString("store_install_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save operation receipt; nothing sent");
+            try{
+                TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-install/installer.bin"),getAssets().open("store-install/metadata.properties"));
+                String supported;
+                try(InputStream input=getAssets().open("store-install/kit.sha256")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+                StoreInstaller.Result result=StoreInstaller.install(ssh,selected,binary,supported,operation,
+                    message->runOnUiThread(()->{if(!isDestroyed()){ui.installationStatus(message);show(message);}}),
+                    report->sessionLog.record("INSTALLATION","Store install / update",report));
+                boolean saved=getPreferences(MODE_PRIVATE).edit().putString("store_install_receipt","COMPLETED\n"+receipt).commit();
+                String summary=result.summary()+(saved?"":"\nPhone receipt could not be updated; see the session log.");
+                runOnUiThread(()->{if(!isDestroyed())ui.installationStatus(summary);});return summary;
+            }catch(Exception error){
+                sessionLog.record("INSTALLATION","Store install / update stopped",receipt+"\n"+error.getClass().getSimpleName()+": "+error.getMessage());
+                String message="Installation stopped. "+error.getMessage()+"\nDetails are saved in Activity. No automatic retry or HU restart.";
+                runOnUiThread(()->{if(!isDestroyed())ui.installationStatus(message);});throw error;
+            }
+        });
+    }
+    private void testLiveUnload(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before the live unload test.");return;}
+        long generation=ssh.generation(),expires=android.os.SystemClock.elapsedRealtime()+60_000;
+        new AlertDialog.Builder(this).setTitle("Test live unload of the store?")
+            .setMessage("Experimental: HMI may crash or restart. Keep the car parked. Switch iDrive from the store to a stock screen first.\n\nThis sends one stock unload for NpmManager, then observes HMI for 20 seconds. No files are removed, no startup permission is reset and no reload is sent. This build has no re-enable action. The attempt journal blocks repeats; a restart does not erase it. Save the session log afterwards.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Live unload cancelled",""))
+            .setPositiveButton("Test unload once",(d,w)->{
+                if(busy || generation!=ssh.generation() || !ssh.isEthernetConnection() || android.os.SystemClock.elapsedRealtime()>expires){show("Test confirmation expired or ENET changed. No unload was sent.");return;}
+                ui.select(4);run(()->{
+                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-unload/unload.bin"),getAssets().open("store-unload/metadata.properties"));
+                    StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
+                    sessionLog.record("LIVE UNLOAD","Store unload test",result.report());return result.summary()+"\nUse Save session log to export the test result.";
+                });
+            }).show();
+    }
+    private void listOldVersions(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before cleaning up old versions.");return;}
+        long generation=ssh.generation();
+        java.util.List<String> copies=new java.util.ArrayList<>();
+        run(()->{
+            copies.addAll(ManagerSetup.listRemoved(ssh));
+            return copies.isEmpty()?"No old nbtpm-removed copies found. Nothing was deleted.":copies.size()+" old copies found. Review the list before deleting.";
+        },()->{
+            if(isDestroyed() || copies.isEmpty())return;
+            java.util.List<String> selected=java.util.List.copyOf(copies);
+            long expires=android.os.SystemClock.elapsedRealtime()+60_000;
+            String message=String.join("\n",selected)+"\n\nDelete these old copies permanently? Current store files, Android Auto and backups from the new updater are excluded.";
+            new AlertDialog.Builder(this).setTitle("Clean up old versions?").setMessage(message)
+                .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Old version cleanup cancelled",""))
+                .setPositiveButton("Delete old copies",(d,w)->{
+                    if(busy || generation!=ssh.generation() || !ssh.isEthernetConnection() || android.os.SystemClock.elapsedRealtime()>expires){show("Cleanup confirmation expired or ENET changed. List old versions again. Nothing was deleted.");return;}
+                    run(()->ManagerSetup.deleteRemoved(ssh,selected));
+                }).show();
+        });
     }
     private void startSimpleConnect(){
         if(busy || ssh.isConnected())return;
@@ -165,7 +221,7 @@ public final class MainActivity extends Activity {
                 ssh.connect((ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE),selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility);
                 if(generation!=unlockGeneration || !selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
                 hostTrust.remember(endpoint,ssh.verifiedFingerprint());
-                return "Connected over ENET. SSH key checked. Continue to Version or Install.";
+                return "Connected over ENET. Ready to install or update the selected store.";
             }catch(SshClient.HostKeyRequired e){challenge[0]=e;sshNetwork=null;return "New HU SSH key. Confirm it once to continue; no password was sent.";}
             catch(Exception e){ssh.close();sshNetwork=null;throw e;}
         },()->{
@@ -181,7 +237,7 @@ public final class MainActivity extends Activity {
                         catch(Exception e){show(e.getMessage());return;}
                         connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
                     }).show();
-            }else if(ssh.isConnected()){ui.offerVersion();}
+            }else if(ssh.isConnected()){ui.select(3);}
         });
     }
     private void forgetSavedHost(){
@@ -209,72 +265,6 @@ public final class MainActivity extends Activity {
                 throw e;
             }
         });
-    }
-    private void confirmPluginInstall() {
-        if(busy || managerBundle==null)return;
-        if(!ssh.isEthernetConnection()){show("Plugin files require a verified ENET connection.");return;}
-        ManagerBundle.ImportedBundle selected=managerBundle;
-        new AlertDialog.Builder(this).setTitle("Copy the five plugin files?")
-            .setMessage("This transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. Android Auto stays in place. An existing NpmManager directory is refused.\n\nHMI is not restarted. Autostart stays off. The store still needs Allow one start, then Start store once within 60 seconds.")
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Plugin install cancelled",""))
-            .setPositiveButton("Install plugin files",(d,w)->{
-                String operation=ManagerSetup.newOperation();
-                ui.select(4);
-                run(() -> {
-                    String receipt="operation="+operation+"\npath=/fs/sda0/opt/nbtpm-plugin-"+operation+"\ndigest="+selected.digest();
-                    if(!getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save plugin operation receipt; nothing sent");
-                    String template;
-                    try(InputStream asset=getAssets().open("plugin-install.sh")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=asset.read(buffer))!=-1){if(bytes.size()+n>120000)throw new IOException("Plugin installer asset exceeds limit");bytes.write(buffer,0,n);}template=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII);}
-                    String destination=ManagerSetup.installPlugin(ssh,selected,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-                    boolean saved=getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","PLUGIN_FILES_INSTALLED_STARTUP_BLOCKED\n"+receipt).commit();
-                    runOnUiThread(()->{if(!isDestroyed()){ui.storeCheck(lastStoreCheck!=null,"Files installed. After the next normal HMI start, connect SSH and tap Check store. Any saved report predates this installation.");ui.select(3);}});
-                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nAutostart stays off.\nNext: Allow one start, then Start store once within 60 seconds."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
-                });
-            }).show();
-    }
-    private void confirmRemoveStore(){
-        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before removing the store.");return;}
-        if(!ssh.isEthernetConnection()){show("Removing the store requires ENET.");return;}
-        new AlertDialog.Builder(this).setTitle("Remove diagnostics from the head unit?")
-            .setMessage("This moves /opt/nbtpm and any NpmManager plugin directory aside under /fs/sda0/opt/nbtpm-removed-.... Android Auto stays installed. The volume is made writable for the move, then returned read-only. The iDrive menu is not restarted.")
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Remove diagnostics cancelled",""))
-            .setPositiveButton("Remove diagnostics",(d,w)->{
-                ui.select(4);
-                run(()->ManagerSetup.remove(ssh));
-            }).show();
-    }
-    private void allowOneStart(){
-        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before allowing one start.");return;}
-        if(!ssh.isEthernetConnection()){show("Allowing one start requires ENET.");return;}
-        new AlertDialog.Builder(this).setTitle("Allow one store start?")
-            .setMessage("This writes a private 60-second arm with the installed nbtpm-boot-guard. It does not start HMI or change autostart.\n\nThen press Start store once before the minute ends. A second arm is not written over an existing one.")
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Allow one start cancelled",""))
-            .setPositiveButton("Allow one start",(d,w)->run(()->ManagerSetup.allowOneStart(ssh))).show();
-    }
-    private void listAsideCopies(){
-        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before deleting aside copies.");return;}
-        if(!ssh.isEthernetConnection()){show("Deleting aside copies requires ENET.");return;}
-        java.util.List<String> found=new java.util.ArrayList<>();
-        run(()->{
-            found.addAll(ManagerSetup.listRemoved(ssh));
-            return found.isEmpty()?"No aside copies in /fs/sda0/opt. The installed store was not checked or changed.":found.size()+" aside "+(found.size()==1?"copy":"copies")+" found. Confirm before deleting.";
-        },()->{if(!isDestroyed() && !found.isEmpty())confirmDeleteAside(java.util.List.copyOf(found));});
-    }
-    private void confirmDeleteAside(java.util.List<String> names){
-        if(names.isEmpty())return;
-        if(!ssh.isEthernetConnection()){show("ENET SSH changed. Nothing was deleted.");return;}
-        StringBuilder body=new StringBuilder();
-        body.append("Delete ").append(names.size()).append(names.size()==1?" aside copy":" aside copies").append("?\n\n");
-        for(String name:names)body.append(name).append('\n');
-        body.append("\nThis frees their space on /fs/sda0 and cannot be undone. The installed store, /opt/nbtpm and Android Auto stay.");
-        new AlertDialog.Builder(this).setTitle("Delete aside copies?")
-            .setMessage(body.toString())
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Delete aside copies cancelled",names.size()+" left in place"))
-            .setPositiveButton("Delete copies",(d,w)->{
-                java.util.List<String> frozen=java.util.List.copyOf(names);
-                ui.select(4);
-                run(()->ManagerSetup.deleteRemoved(ssh,frozen));
-            }).show();
     }
     private android.util.AtomicFile storeCheckFile(){return new android.util.AtomicFile(new File(getFilesDir(),"store-check.txt"));}
     private void restoreStoreCheck(){
@@ -348,45 +338,6 @@ public final class MainActivity extends Activity {
         String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-recovery-check-"+stamp+".txt");
         try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
-    }
-    private void startRegisteredStore(){
-        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before starting the store.");return;}
-        new android.app.AlertDialog.Builder(this).setTitle("Start registered store once?")
-            .setMessage("This is an experimental native startup trial for the reviewed NpmManager build only. The app retires the matching expired permission, requests a stock unload, then allows one load only after HMI confirms removal. Unload can run cleanup callbacks. Successful replies do not establish UI health or recovery. Autostart stays off. An interrupted or failed attempt is retained and will not be retried automatically. Keep the car parked and power stable.")
-            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Registered-store start cancelled",""))
-            .setPositiveButton("Start once",(d,w)->{
-                ui.select(4);run(()->{
-                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/registered.bin"),getAssets().open("manual/registered.properties"));
-                    java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
-                    RegisteredStoreStart.Result result=RegisteredStoreStart.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
-                    sessionLog.record("MANUAL SERVICE","Registered-store start report",result.report());
-                    if(result.acknowledged() && managerBundle!=null){
-                        try{
-                            StoreVerification.Result snapshot=StoreVerification.collect(ssh,managerBundle,appVersion,progress,false);
-                            sessionLog.record("STORE CHECK","After registered-store start",snapshot.report());retainStoreCheck(snapshot);
-                            return result.summary()+"\nPost-start snapshot collected. Use Save check report and Activity > Save session log.\n"+snapshot.summary();
-                        }catch(Exception error){
-                            sessionLog.record("STORE CHECK","Post-start snapshot failed",error.getClass().getSimpleName()+": "+error.getMessage());
-                            return result.summary()+"\nPost-start snapshot failed. Save the session log; do not repeat the start.";
-                        }
-                    }
-                    return result.summary()+"\nRun Check store to capture HMI and native-attempt markers, then save the session log.";
-                });
-            }).show();
-    }
-    private void checkLoad(){
-        checkLoad(false);
-    }
-    private void checkLoad(boolean permissionOnly){
-        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before starting the store.");return;}
-        ui.select(4);
-        run(()->{
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/load.bin"),getAssets().open("manual/load.properties"));
-            java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
-            TransportProbe.Result result=permissionOnly?TransportProbe.collectPermission(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
-            sessionLog.record("MANUAL SERVICE",permissionOnly?"Start permission report":"Store load report",result.report());
-            return result.summary()+"\nChoose Activity > Save session log to export the service report.";
-        });
     }
     private void exportPlugins(){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting plugins.");return;}
@@ -474,57 +425,20 @@ public final class MainActivity extends Activity {
     }
     private void loadBundledStore() {
         if(busy)return;
-        managerBundle=null;managerPlan=null;ui.managerKit(false,"Verifying bundled store...");
+        managerBundle=null;ui.managerKit(false,"Verifying bundled store...");
         run(()->{
             try(InputStream archive=getAssets().open("store/manager.zip");InputStream metadata=getAssets().open("store/metadata.properties")){
                 BundledStore.Loaded loaded=BundledStore.load(archive,metadata,getCacheDir());
                 managerBundle=loaded.bundle();selectedKitName="Bundled store "+loaded.version();
                 String details=selectedKitName+"\nSelected automatically; checked locally\nKit: "+loaded.bundle().digest().substring(0,12)+"...\nNo download required.";
                 runOnUiThread(()->{if(!isDestroyed()){ui.managerKit(true,details);refresh();}});
-                String previous=getPreferences(MODE_PRIVATE).getString("manager_setup_receipt","");
+                String previous=getPreferences(MODE_PRIVATE).getString("store_install_receipt","");
                 return (previous.isEmpty()?"Bundled store ready. Search for the car to begin.":"Previous installation reference:\n"+previous+"\nNo automatic retry.")+"\n\n"+details+"\nManifest SHA-256: "+loaded.bundle().digest()+"\nNative HMI startup remains restricted by the current firmware policy.";
             }catch(Exception e){
                 runOnUiThread(()->{if(!isDestroyed())ui.managerKit(false,"Bundled store could not be verified. Open Activity for details, or choose a trusted local store ZIP.");});
                 throw e;
             }
         });
-    }
-    private void prepareManagerInstall() {
-        if(busy || managerBundle==null)return;
-        if(!ssh.isEthernetConnection()){show("Initial installation requires a verified ENET connection.");ui.select(4);return;}
-        ManagerBundle.ImportedBundle selected=managerBundle;
-        run(()->{
-            managerPlan=ManagerSetup.inspect(ssh);
-            return managerPlan.report().summary();
-        },()->{
-            if(managerBundle==selected && managerPlan!=null && !managerPlan.report().blocked() && ssh.isConnected())confirmManagerSetup();
-            else ui.select(4);
-        });
-    }
-    private void confirmManagerSetup() {
-        if(busy || managerBundle==null)return;
-        if(!ssh.isEthernetConnection()){show("Connect SSH over ENET for initial installation.");return;}
-        ManagerBundle.ImportedBundle selected=managerBundle;
-        ManagerSetup.Plan plan=managerPlan;
-        if(plan==null || plan.session()!=ssh.generation() || System.nanoTime()-plan.createdNanos()>60_000_000_000L){show("Run Check HU for initial setup in Review, then confirm within 60 seconds.");ui.select(4);return;}
-        if(plan.report().blocked()){show("Initial installation blocked. Existing manager files, device profile, lock or recovery state must be inspected; nothing will be overwritten.");ui.select(4);return;}
-        new AlertDialog.Builder(this).setTitle("Install manager to the head unit?")
-            .setMessage("Verified SSH endpoint: "+ssh.verifiedEndpoint()+"\nVersion: "+selectedKitName+"\nKit: "+selected.digest()+"\n\nConfirm the vehicle is parked with stable power and that this local build is trusted. The installer makes the application volume writable, executes the diagnostic reader, and installs nbtpm-inspect, nbtpm and nbtpm-boot-guard into /opt/nbtpm. It writes a deny-local-packages profile and returns the volume to read-only.\n\nlibNpmManager.so stays on the phone. Plugins/NpmManager is not created. Android Auto is not changed.\n\nNo automatic HMI restart or retry. Existing manager installations are refused.")
-            .setNegativeButton("Cancel",(cancelDialog,cancelWhich)->sessionLog.record("ACTION","Dialog cancelled","")).setPositiveButton("Install diagnostics",(d,w)->{
-                String operation=ManagerSetup.newOperation();
-                ui.select(4);
-                run(() -> {
-                    String receipt="mode=final-install\noperation="+operation+"\npath=/var/opt/nbtpm-bootstrap-"+operation+".state\ndigest="+selected.digest();
-                    if(!getPreferences(MODE_PRIVATE).edit().putString("manager_setup_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save local setup receipt; nothing sent");
-                    try{
-                        String template;
-                        try(InputStream asset=getAssets().open("manager-install.sh")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int n;while((n=asset.read(buffer))!=-1){if(bytes.size()+n>120000)throw new IOException("Installer asset exceeds limit");bytes.write(buffer,0,n);}template=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII);}
-                        String destination=ManagerSetup.install(ssh,selected,plan,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
-                        boolean saved=getPreferences(MODE_PRIVATE).edit().putString("manager_setup_receipt","INSTALLED - HELPER ONLY\n"+receipt).commit();
-                        return "Diagnostics installed\nTools: "+destination+"\nPlugin directory was not created\nKit: "+selected.digest()+"\n\nApplication volume returned read-only. No restart performed. libNpmManager.so stayed on the phone. Android Auto was not changed."+(saved?"":"\nWarning: completed receipt could not be saved on phone.");
-                    }catch(Exception e){throw new IOException("Setup completion unconfirmed. Do not retry automatically. Reference: "+operation+". Inspect the persistent installation journal and retained transaction files; changes may already have reached final paths. "+e.getMessage(),e);}
-                });
-            }).show();
     }
     private void discoverEnetVehicle(boolean offerActivation){
         if(busy || ssh.isConnected())return;
@@ -855,7 +769,7 @@ public final class MainActivity extends Activity {
         }
         if(request!=PICK_MANAGER || result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri selected=data.getData();
-        managerBundle=null;managerPlan=null;ui.managerKit(false,"Checking local store ZIP...");
+        managerBundle=null;ui.managerKit(false,"Checking local store ZIP...");
         run(()->{
             java.io.File destination=new java.io.File(getCacheDir(),"manager-kit-"+ManagerSetup.newOperation());
             try(InputStream input=getContentResolver().openInputStream(selected)){
@@ -937,7 +851,7 @@ public final class MainActivity extends Activity {
             if(isDestroyed())return;
             ConnectivityManager cm=(ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
             if((lost && network.equals(sshNetwork)) || (sshNetwork!=null && !EthernetAccess.ethernet(cm.getNetworkCapabilities(sshNetwork)))){
-                ssh.close();sshNetwork=null;cancelUnlock();managerPlan=null;refresh();
+                ssh.close();sshNetwork=null;cancelUnlock();refresh();
                 show("ENET connection was lost or changed. SSH closed; no automatic reconnect or installation retry.");
             }else if(lost && activeUnlock!=null)cancelUnlock();
             requestLiveCheck();

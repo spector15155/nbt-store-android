@@ -24,14 +24,14 @@ final class WorkbenchUi {
     final EditText host,port,user,password,pin,gateway,proxyHost,proxyPort;
     final CheckBox legacy,customCredentials,manualGateway;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,installPlugin,compareHmi,findLauncher,removeStore,deleteAside,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,installStore,compareHmi,findLauncher,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
     private java.util.function.Consumer<String> audit=label->{};
-    final Button saveSessionLog;
+    final Button saveSessionLog,cleanupOldVersions,testLiveUnload;
     final Button checkStore,saveStoreCheck,exportFirmware,exportPlugins;
-    final Button checkRecovery,saveRecoveryReport,exportStartup,armStore,loadStore,checkStartPermission,startRegisteredStore;
+    final Button checkRecovery,saveRecoveryReport,exportStartup;
     private final TextView recoveryStatus;
     private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
@@ -42,6 +42,7 @@ final class WorkbenchUi {
     private final ProgressBar progress;
     private final Button back,next;
     private boolean connectedNow,kitReady,vehicleReady,busyNow;
+    private String installationMessage;
     private int current,returnStep;
 
     WorkbenchUi(Activity a){
@@ -114,54 +115,32 @@ final class WorkbenchUi {
         useBundled=button(card,"Use bundled version",true);actions.add(useBundled);
         pickManager=button(card,"Choose local store ZIP",false);actions.add(pickManager);
         hint(card,"Local ZIPs must contain a complete manager bootstrap kit. Generic plugin ZIPs and installer scripts are refused. Use a trusted build.");
-        card=card(page,"Native startup requires validation","The included store is a development snapshot. Startup requires an approved firmware profile, a current private arm and matching installed files. A firmware match alone does not verify UI health or recovery. Autostart stays off.");
-
-        page=page("Install","Install, then check the store here. You can return to any step at any time.");
-        card=card(page,"Start an already registered store","For the reviewed store and firmware after a reserved trial expired without native initialization. Removes only NpmManager from HMI's registry, waits for confirmation, then issues one new permission and one load. Keeps the previous permission in a permanent journal. No restart or automatic retry.");
-        startRegisteredStore=button(card,"Start registered store once",true);actions.add(startRegisteredStore);diagnostics.add(startRegisteredStore);
-        hint(card,"Use this for the previous duplicate-registration error. An active arm, native-attempt or stop marker blocks the operation. Any uncertain result requires review; reinstalling or deleting markers is not a retry method.");
-        card=card(page,"Start the store once","Allow one start prepares a 60-second arm. Start store once checks the guard, then rechecks the arm and installed files immediately before one load request. Autostart stays off; no automatic retry.");
-        checkStartPermission=button(card,"Check start permission",false);actions.add(checkStartPermission);diagnostics.add(checkStartPermission);
-        armStore=button(card,"Allow one start",false);actions.add(armStore);diagnostics.add(armStore);
-        loadStore=button(card,"Send load only (advanced)",false);actions.add(loadStore);diagnostics.add(loadStore);
-        hint(card,"Check start permission runs a pinned RAM helper without connecting DSI or changing permission. Use it to diagnose guard errors; save Activity > Save session log. Allow one start uses the installed guard and does not open the store. A load acknowledgement alone does not confirm a healthy UI or recovery.");
-        card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
-        recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
-        checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);
-        saveRecoveryReport=button(card,"Save recovery report",false);
-        hint(card,"Temporary RAM files are removed after confirmed completion. Interrupted checks may leave them until a normal HU restart; no automatic reconnect or restart is performed.");
-        exportStartup=button(card,"Export startup review ZIP",false);actions.add(exportStartup);diagnostics.add(exportStartup);
-        hint(card,"For the next recovery review: reads startup configuration, process arguments and fixed loader/watchdog binary candidates. No upload or execution on the HU. Text is redacted where recognized; review the ZIP before sharing.");
-        card=card(page,"Check installed store","After the car has started normally, connect SSH and check the installed files, HMI process, startup markers and firmware. Reading firmware can take a few minutes. No restart or changes to the HU.");
-        storeCheckStatus=text("No check yet. Results are snapshots; run again after reconnecting or changing files.",14,INK);card.addView(storeCheckStatus);
-        checkStore=button(card,"Check store",true);actions.add(checkStore);diagnostics.add(checkStore);
-        saveStoreCheck=button(card,"Save check report",false);
-        exportFirmware=button(card,"Export firmware review ZIP",false);actions.add(exportFirmware);diagnostics.add(exportFirmware);
-        hint(card,"For offline compatibility review: saves HmiMain3D and the two framework libraries with hashes to a ZIP on your phone. Allow a few minutes and enough phone storage. Does not enable the store or modify firmware.");
-        card=card(page,"Export installed plugins","Save plugin manifests, libraries and resources from the four known Plugins/PluginsCoded roots, including user plugins, to a ZIP on your phone.");
-        exportPlugins=button(card,"Export all plugins ZIP",false);actions.add(exportPlugins);diagnostics.add(exportPlugins);
-        hint(card,"ENET SSH required. Streams unchanged files to your selected document with SHA-256 and paths in review.json. No software upload, remount or HMI restart. May take several minutes; keep ENET connected. Skipped files and limits are reported. Dependencies outside the plugin roots are not followed. Review before sharing; this is not a restore package.");
-        card=card(page,"Read-only checks","These commands do not remount, copy files, or start HMI.");
-        compareHmi=button(card,"Compare HMI binary",false);actions.add(compareHmi);diagnostics.add(compareHmi);
-        findLauncher=button(card,"Find HMI startup",false);actions.add(findLauncher);diagnostics.add(findLauncher);
-        card=card(page,"Install store files","Install diagnostics to /opt/nbtpm, then the five plugin files to Plugins/NpmManager. Each action refuses an existing destination. HMI is not restarted.");
+        page=page("Install","One action checks compatibility, backs up the current store, and installs or updates it. You can return to any step at any time.");
+        card=card(page,"Install or update the store","The app checks the selected kit against the connected HU, backs up existing store files, then replaces them. The app sends one trial launch. Autostart remains off.");
         installState=text("Connect SSH and select a valid store kit first.",14,MUTED);card.addView(installState);
-        stageManager=button(card,"Install diagnostics",true);actions.add(stageManager);
-        installPlugin=button(card,"Install plugin files",true);actions.add(installPlugin);
-        removeStore=button(card,"Remove diagnostics",false);actions.add(removeStore);diagnostics.add(removeStore);
-        deleteAside=button(card,"Delete aside copies",false);actions.add(deleteAside);diagnostics.add(deleteAside);
-        hint(card,"Install plugin files publishes Plugins/NpmManager next to NbtAad. Remove moves the current store aside and keeps that copy. Delete aside copies removes only those nbtpm-removed directories after confirmation. HMI is not restarted.");
+        installStore=button(card,"Install / update store",true);actions.add(installStore);
 
         page=page("Activity","Progress, installation results and recovery references.");
         card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");
         saveSessionLog=button(card,"Save session log",true);
         hint(card,"The bounded log is kept privately on the phone across restarts where possible. Saving opens Android's document picker; nothing is sent automatically. Firmware bytes and relay diagnostic traffic are not logged.");
-        card=card(page,"ENET network report","Save the live Ethernet status and optional read-only HU network details collected through existing ENET SSH.");
+        card=card(page,"Advanced diagnostics","Optional HU checks, exports and recovery tools. Open only when you need them.");
+        LinearLayout advancedDiagnostics=column();advancedDiagnostics.setVisibility(View.GONE);
+        Button advancedDiagnosticsToggle=button(card,"Show advanced diagnostics +",false);
+        advancedDiagnosticsToggle.setOnClickListener(v->{boolean open=advancedDiagnostics.getVisibility()!=View.VISIBLE;advancedDiagnostics.setVisibility(open?View.VISIBLE:View.GONE);advancedDiagnosticsToggle.setText(open?"Hide advanced diagnostics −":"Show advanced diagnostics +");});
+        card.addView(advancedDiagnostics);
+        card=card(advancedDiagnostics,"Experimental live unload","A separate test of unloading only NpmManager from a running HMI. It may crash or restart HMI. No automatic reload or re-enable action.");
+        testLiveUnload=button(card,"Test live unload of store",false);actions.add(testLiveUnload);diagnostics.add(testLiveUnload);
+        hint(card,"Switch the HU to a stock screen before testing. Requires a loaded pinned store. Keeps the unload journal and observes HMI for 20 seconds. Save the session log afterwards.");
+        card=card(advancedDiagnostics,"Old versions","Remove copies retained by the earlier installer. Current store files and backups from Install / update store are excluded.");
+        cleanupOldVersions=button(card,"Clean up old versions",false);actions.add(cleanupOldVersions);diagnostics.add(cleanupOldVersions);
+        hint(card,"Lists nbtpm-removed copies first. Deletion requires confirmation and cannot be undone.");
+        card=card(advancedDiagnostics,"ENET network report","Save the live Ethernet status and optional read-only HU network details collected through existing ENET SSH.");
         enetReportStatus=text("No ENET report collected yet.",13,MUTED);card.addView(enetReportStatus);
         collectHuNetwork=button(card,"Collect HU network via SSH",false);actions.add(collectHuNetwork);diagnostics.add(collectHuNetwork);
         saveEnetReport=button(card,"Save ENET report",false);
         hint(card,"HU collection reads interface, route, socket and filter information. Missing tools are reported. Addresses and public SSH fingerprints remain; recognized secrets and MACs are redacted. Nothing is sent automatically.");
-        card=card(page,"HU diagnostic report","Read firmware hashes, file metadata and recovery-marker presence through existing SSH. No upload, executable deployment, installation or remount is performed.");
+        card=card(advancedDiagnostics,"HU diagnostic report","Read firmware hashes, file metadata and recovery-marker presence through existing SSH. No upload, executable deployment, installation or remount is performed.");
         reportStatus=text("No report collected in this session.",13,MUTED);card.addView(reportStatus);
         collectReport=button(card,"Collect HU report",true);actions.add(collectReport);diagnostics.add(collectReport);
         exportReport=button(card,"Save report JSON",false);
@@ -170,11 +149,30 @@ final class WorkbenchUi {
         collectStorePlan=button(card,"Collect store plan report",true);actions.add(collectStorePlan);diagnostics.add(collectStorePlan);
         exportStorePlan=button(card,"Save store plan JSON",false);
         hint(card,"Adds USB mount names, tool availability, volume text, plugin names and fixed boot-file markers to the firmware report. It does not remount, install, or execute USB files. Send the saved JSON back before any store installation.");
-        card=card(page,"Latest operation","Credentials are not saved. Closing the app can interrupt an operation; already sent commands cannot be undone.");
-        output=text("Preparing the bundled store. No vehicle connection has been made.",13,INK);output.setTypeface(Typeface.MONOSPACE);output.setTextIsSelectable(true);output.setPadding(0,dp(12),0,dp(12));card.addView(output);
-        card=card(page,"Read-only diagnostics","Available after a verified SSH connection.");
+        card=card(advancedDiagnostics,"Check installed store","After the car has started normally, connect SSH and check installed files, HMI process, startup markers and firmware. No restart or changes to the HU.");
+        storeCheckStatus=text("No check yet. Results are snapshots; run again after reconnecting or changing files.",14,INK);card.addView(storeCheckStatus);
+        checkStore=button(card,"Check store",true);actions.add(checkStore);diagnostics.add(checkStore);
+        saveStoreCheck=button(card,"Save check report",false);
+        card=card(advancedDiagnostics,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
+        recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
+        checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);
+        saveRecoveryReport=button(card,"Save recovery report",false);
+        hint(card,"Temporary RAM files are removed after confirmed completion. Interrupted checks may leave them until a normal HU restart; no automatic reconnect or restart is performed.");
+        exportStartup=button(card,"Export startup review ZIP",false);actions.add(exportStartup);diagnostics.add(exportStartup);
+        hint(card,"Reads startup configuration, process arguments and fixed loader/watchdog binary candidates. No upload or execution on the HU. Text is redacted where recognized; review the ZIP before sharing.");
+        card=card(advancedDiagnostics,"Firmware and plugins","Save HU firmware libraries or installed plugin files for offline review.");
+        exportFirmware=button(card,"Export firmware review ZIP",false);actions.add(exportFirmware);diagnostics.add(exportFirmware);
+        hint(card,"Saves HmiMain3D and the two framework libraries with hashes to a ZIP on your phone. Allow a few minutes and enough phone storage. Does not enable the store or modify firmware.");
+        exportPlugins=button(card,"Export all plugins ZIP",false);actions.add(exportPlugins);diagnostics.add(exportPlugins);
+        hint(card,"Saves manifests, libraries and resources from the four known Plugins/PluginsCoded roots. Skipped files and limits are reported. This is not a restore package; review before sharing.");
+        card=card(advancedDiagnostics,"Read-only checks","These commands do not remount, copy files, or start HMI.");
+        compareHmi=button(card,"Compare HMI binary",false);actions.add(compareHmi);diagnostics.add(compareHmi);
+        findLauncher=button(card,"Find HMI startup",false);actions.add(findLauncher);diagnostics.add(findLauncher);
+        card=card(advancedDiagnostics,"Read-only diagnostics","Available after a verified SSH connection.");
         inventory=button(card,"System & plugin inventory",false);logs=button(card,"Read manager logs",false);status=button(card,"Read operation status",false);
         diagnostics.add(inventory);diagnostics.add(logs);diagnostics.add(status);actions.add(inventory);actions.add(logs);actions.add(status);
+        card=card(page,"Latest operation","Credentials are not saved. Closing the app can interrupt an operation; already sent commands cannot be undone.");
+        output=text("Preparing the bundled store. No vehicle connection has been made.",13,INK);output.setTypeface(Typeface.MONOSPACE);output.setTextIsSelectable(true);output.setPadding(0,dp(12),0,dp(12));card.addView(output);
         LinearLayout nav=new LinearLayout(a);nav.setPadding(dp(12),dp(8),dp(12),dp(8));nav.setBackgroundColor(SURFACE);
         back=plainButton("Back");back.setOnClickListener(v->select(current==4?returnStep:Math.max(0,current-1)));
         stepLabel=text("1 / 4 ▾",13,MUTED);stepLabel.setGravity(Gravity.CENTER);stepLabel.setMinHeight(dp(48));stepLabel.setContentDescription("Choose any step");stepLabel.setOnClickListener(v->new AlertDialog.Builder(activity).setTitle("Go to step").setItems(new String[]{"1 · Connect","2 · SSH","3 · Version","4 · Install","Activity"},(d,i)->select(i)).show());
@@ -198,6 +196,7 @@ final class WorkbenchUi {
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
     void storeCheck(boolean ready,String summary){storeCheckReady=ready;storeCheckStatus.setText(summary);saveStoreCheck.setEnabled(ready&&!busyNow);}
     void recoveryReport(boolean ready,String summary){recoveryReportReady=ready;recoveryStatus.setText(summary);saveRecoveryReport.setEnabled(ready&&!busyNow);}
+    void installationStatus(String message){installationMessage=message;installState.setText(message);}
     void enetReport(boolean ready,String summary){enetReportReady=ready;enetReportStatus.setText(summary);saveEnetReport.setEnabled(ready&&!busyNow);}
     void liveEthernet(String ethernet,String car,String hu,String detail){
         ethernetStatus.setText("Ethernet: "+ethernet);ethernetStatus.setTextColor("Connected".equals(ethernet)?TEAL:MUTED);
@@ -205,17 +204,19 @@ final class WorkbenchUi {
         huStatus.setText("HU: "+hu);huStatus.setTextColor(hu.startsWith("Visible:")?TEAL:MUTED);liveDetail.setText(detail);
     }
     void vehicleReady(){vehicleReady=true;refreshSteps();}
-    void managerKit(boolean ready,String summary){kitReady=ready;managerStatus.setText(summary);refreshSteps();}
+    void managerKit(boolean ready,String summary){installationMessage=null;kitReady=ready;managerStatus.setText(summary);refreshSteps();}
     private void refreshSteps(){
         if(next==null)return;
         back.setText(current==4?"Back to steps":"Back");back.setEnabled(current>0);
         stepLabel.setText(current==4?"Steps ▾":(current+1)+" / 4 ▾");next.setVisibility(current>=3?View.INVISIBLE:View.VISIBLE);
         boolean ready=(current==0&&(vehicleReady||connectedNow))||(current==1&&connectedNow)||(current==2&&kitReady);
         next.setText(current==0?"Continue to SSH":ready?"Continue":"Skip step");next.setEnabled(true);
-        stageManager.setEnabled(!busyNow&&connectedNow&&kitReady);
-        installPlugin.setEnabled(!busyNow&&connectedNow&&kitReady);
+        installStore.setEnabled(!busyNow&&connectedNow&&kitReady);
         checkStore.setEnabled(!busyNow&&connectedNow&&kitReady);
-        installState.setText(!kitReady?"Select a valid bundled or local store kit in Version.":!connectedNow?"Connect SSH in step 2 before installation.":"Already installed? Use Check store above. Otherwise install diagnostics first, then plugin files.");
+        if(installationMessage!=null)installState.setText(installationMessage);
+        else if(!kitReady)installState.setText("Select a valid bundled or local store kit in Version.");
+        else if(!connectedNow)installState.setText("Connect SSH in step 2 before installation.");
+        else installState.setText("Ready to check compatibility, back up existing files and install or update the store. One trial launch; autostart stays off. Keep the vehicle parked with stable power and ENET connected.");
     }
     void observeActions(java.util.function.Consumer<String> observer){audit=observer;}
     void update(boolean busy,boolean connected,boolean unlocking){
