@@ -86,6 +86,7 @@ public final class MainActivity extends Activity {
         ui.checkTransport.setOnClickListener(v->checkTransport());
         ui.checkRegistration.setOnClickListener(v->checkRegistration());
         ui.checkVersion.setOnClickListener(v->checkVersion());
+        ui.loadStore.setOnClickListener(v->checkLoad());
         ui.checkRecovery.setOnClickListener(v->checkRecovery());
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
@@ -314,16 +315,17 @@ public final class MainActivity extends Activity {
     private void checkTransport(){checkService(0);}
     private void checkRegistration(){checkService(1);}
     private void checkVersion(){checkService(2);}
+    private void checkLoad(){checkService(3);}
     private void checkService(int mode){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking the manual-start service.");return;}
         ui.select(4);
         run(()->{
-            String binaryName=mode==2?"manual/version.bin":mode==1?"manual/registration.bin":"manual/discovery.bin";
-            String propertiesName=mode==2?"manual/version.properties":mode==1?"manual/registration.properties":"manual/metadata.properties";
+            String binaryName=mode==3?"manual/load.bin":mode==2?"manual/version.bin":mode==1?"manual/registration.bin":"manual/discovery.bin";
+            String propertiesName=mode==3?"manual/load.properties":mode==2?"manual/version.properties":mode==1?"manual/registration.properties":"manual/metadata.properties";
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open(binaryName),getAssets().open(propertiesName));
             java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
-            TransportProbe.Result result=mode==2?TransportProbe.collectVersion(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):mode==1?TransportProbe.collectRegistration(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
-            sessionLog.record("MANUAL SERVICE",mode==2?"HMI version route report":mode==1?"DSI registration report":"Discovery report",result.report());
+            TransportProbe.Result result=mode==3?TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):mode==2?TransportProbe.collectVersion(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):mode==1?TransportProbe.collectRegistration(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
+            sessionLog.record("MANUAL SERVICE",mode==3?"Store load report":mode==2?"HMI version route report":mode==1?"DSI registration report":"Discovery report",result.report());
             return result.summary()+"\nChoose Activity > Save session log to export the service report.";
         });
     }

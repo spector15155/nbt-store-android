@@ -31,7 +31,7 @@ final class WorkbenchUi {
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
     final Button checkStore,saveStoreCheck,exportFirmware;
-    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport,checkRegistration,checkVersion;
+    final Button checkRecovery,saveRecoveryReport,exportStartup,checkTransport,checkRegistration,checkVersion,loadStore;
     private final TextView recoveryStatus;
     private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
@@ -126,6 +126,9 @@ final class WorkbenchUi {
         card=card(page,"HMI version route","One parked request to the discovered HMIControl. Payload 01 00 asks for Status without walking the version-string list. No retry, no plugin load and no startup change.");
         checkVersion=button(card,"Check HMI version route",false);actions.add(checkVersion);diagnostics.add(checkVersion);
         hint(card,"Use ENET SSH while parked. The phone sends one Get, accepts one correlated Status, then submits unregister. A timeout is inconclusive. Save the session log. A successful Status does not enable store launch.");
+        card=card(page,"Start the store once","One NpmManager load into the running HMI. Autostart stays off. If HMI stops responding, reboot; the store does not start again by itself.");
+        loadStore=button(card,"Start store once",false);actions.add(loadStore);diagnostics.add(loadStore);
+        hint(card,"Use ENET SSH while parked. The installed library must be this build, and its one-shot arm must be less than 60 seconds old. There is no retry. Save the session log.");
         card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
         recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
         checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);

@@ -31,6 +31,7 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
     String run(){return run("discover");}
     String runRegistration(){return run("register-check");}
     String runVersion(){return run("version-check");}
+    String runLoad(){return run("load-check");}
     private String run(String operation){return command("execute",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
             "ram_phase=loader_environment\nif [ \"${LD_DEBUG_OUTPUT+x}\" = x ]; then unset LD_DEBUG_OUTPUT || exit 39; fi\n"+
             "[ \"${LD_DEBUG_OUTPUT+x}\" != x ] || exit 39\n"+
