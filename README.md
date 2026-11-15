@@ -2,6 +2,8 @@
 
 Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only.
 
+Planned companion mode: the phone hosts the plugin catalog, downloads and install/update controls; HU shows installed plugins with Enabled and gated Autostart controls. Bluetooth transport is not implemented. A separate SPP service, safe link ownership alongside NBT-AAD and an authenticated HU agent must be qualified first. ENET remains the bootstrap path. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md).
+
 ## Current registered-store trial
 
 APK **0.14.32-dev** adds **Install > Start registered store once** for the state captured in the 18:14 UTC check. Update the APK, connect SSH over ENET, select that action and confirm once. Do not reinstall HU files or issue another arm first. The installed store remains `0.1.2-dev`.
