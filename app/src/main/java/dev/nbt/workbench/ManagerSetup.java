@@ -141,6 +141,81 @@ final class ManagerSetup {
             throw new IOException("Remove failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
         return "Store files moved aside to /fs/sda0/opt/nbtpm-removed-"+id+"\nAndroid Auto was not removed.\n"+result.output();
     }
+    static boolean asideName(String name){
+        if(name==null || !name.startsWith("nbtpm-removed-") || name.length()!="nbtpm-removed-".length()+32)return false;
+        for(int i="nbtpm-removed-".length();i<name.length();i++){
+            char c=name.charAt(i);
+            if(!((c>='0' && c<='9') || (c>='a' && c<='f')))return false;
+        }
+        return true;
+    }
+    static java.util.List<String> listRemoved(SshClient ssh) throws Exception {
+        ssh.requireWiredInstall();
+        SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
+        String command=BootstrapPreflight.omapCommand(probe.output());
+        byte[] script=("set -eu\nLC_ALL=C\nexport LC_ALL\n"+
+            "[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
+            "[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n"+
+            "count=0\n"+
+            "for d in /fs/sda0/opt/nbtpm-removed-*; do\n"+
+            "  [ -e \"$d\" ] || continue\n"+
+            "  base=${d##*/}\n"+
+            "  id=${base#nbtpm-removed-}\n"+
+            "  [ \"$base\" != \"$id\" ] && [ \"${#id}\" -eq 32 ] || continue\n"+
+            "  case \"$id\" in *[!0-9a-f]*) continue ;; esac\n"+
+            "  [ -d \"$d\" ] && [ ! -L \"$d\" ] || continue\n"+
+            "  echo \"ASIDE $base\"\n"+
+            "  count=$((count+1))\n"+
+            "  [ \"$count\" -le 32 ] || exit 49\n"+
+            "done\n"+
+            "echo ASIDE_COUNT=$count\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        SshClient.Result result=ssh.execute(command,script,30000);
+        if(result.exitCode()!=0) throw new IOException("Could not list aside copies (exit "+result.exitCode()+"). Nothing was deleted.\n"+result.stderr());
+        java.util.ArrayList<String> names=new java.util.ArrayList<>();
+        int reported=-1;
+        for(String line:result.output().split("\\r?\\n")){
+            if(line.startsWith("ASIDE ")){
+                String name=line.substring(6);
+                if(!asideName(name) || names.contains(name)) throw new IOException("Refused an unexpected aside name. Nothing was deleted.");
+                names.add(name);
+            }else if(line.startsWith("ASIDE_COUNT=")){
+                reported=Integer.parseInt(line.substring("ASIDE_COUNT=".length()));
+            }else if(!line.isEmpty()) throw new IOException("Refused unexpected list output. Nothing was deleted.");
+        }
+        if(reported!=names.size() || names.size()>32) throw new IOException("Aside list is inconsistent. Nothing was deleted.");
+        return names;
+    }
+    static String deleteRemoved(SshClient ssh,java.util.List<String> names) throws Exception {
+        if(names==null || names.isEmpty() || names.size()>32) throw new IOException("No confirmed aside copies to delete");
+        java.util.LinkedHashSet<String> unique=new java.util.LinkedHashSet<>();
+        for(String name:names){if(!asideName(name) || !unique.add(name)) throw new IOException("Refused an unexpected aside name. Nothing was deleted.");}
+        ssh.requireWiredInstall();
+        SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
+        String command=BootstrapPreflight.omapCommand(probe.output());
+        StringBuilder script=new StringBuilder();
+        script.append("set -eu\nLC_ALL=C\nexport LC_ALL\n");
+        script.append("[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n");
+        script.append("[ -d /fs/sda0/opt ] && [ ! -L /fs/sda0/opt ] || exit 42\n");
+        script.append("mount -o remount rw /fs/sda0 || true\nmount -o remount,rw /fs/sda0 || true\n");
+        script.append("purge() {\n");
+        script.append("  id=${1#nbtpm-removed-}\n");
+        script.append("  [ \"$1\" != \"$id\" ] && [ \"${#id}\" -eq 32 ] || exit 50\n");
+        script.append("  case \"$id\" in *[!0-9a-f]*) exit 50 ;; esac\n");
+        script.append("  d=/fs/sda0/opt/$1\n");
+        script.append("  [ -d \"$d\" ] && [ ! -L \"$d\" ] || exit 51\n");
+        script.append("  rm -rf \"$d\"\n");
+        script.append("  [ ! -e \"$d\" ] && [ ! -L \"$d\" ] || exit 52\n");
+        script.append("}\n");
+        for(String name:unique)script.append("purge ").append(name).append('\n');
+        script.append("mount -o remount ro /fs/sda0 || true\n");
+        script.append("echo DELETED=").append(unique.size()).append('\n');
+        SshClient.Result result=ssh.execute(command,script.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII),120000);
+        if(result.exitCode()!=0 || !result.output().contains("DELETED="+unique.size()))
+            throw new IOException("Delete failed (exit "+result.exitCode()+"). "+result.output()+"\n"+result.stderr());
+        return "Deleted "+unique.size()+" aside "+(unique.size()==1?"copy":"copies")+" from /fs/sda0/opt.\nThe installed store and Android Auto were not removed.\n"+result.output();
+    }
     private static boolean pluginFile(String name) {
         return "libNpmManager.so".equals(name) || "NpmManager.manifest".equals(name) || "NpmManager.xml".equals(name)
             || "NpmManager_ALL_Texts.zip".equals(name) || "NpmManager_ALL_Images.zip".equals(name);

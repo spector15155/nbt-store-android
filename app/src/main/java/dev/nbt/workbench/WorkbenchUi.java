@@ -24,7 +24,7 @@ final class WorkbenchUi {
     final EditText host,port,user,password,pin,gateway,proxyHost,proxyPort;
     final CheckBox legacy,customCredentials,manualGateway;
     final TextView output,detected,managerStatus;
-    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,installPlugin,compareHmi,findLauncher,removeStore,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
+    final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,stageManager,installPlugin,compareHmi,findLauncher,removeStore,deleteAside,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
     private final TextView routeHelp;
     private final TextView connection,operation,stepLabel,installState,reportStatus,storeStatus;
     private boolean reportReady,storeReady;
@@ -150,7 +150,8 @@ final class WorkbenchUi {
         stageManager=button(card,"Install diagnostics",true);actions.add(stageManager);
         installPlugin=button(card,"Install plugin files",true);actions.add(installPlugin);
         removeStore=button(card,"Remove diagnostics",false);actions.add(removeStore);diagnostics.add(removeStore);
-        hint(card,"Install plugin files transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. HMI is not restarted. Menu activation still requires native firmware qualification.");
+        deleteAside=button(card,"Delete aside copies",false);actions.add(deleteAside);diagnostics.add(deleteAside);
+        hint(card,"Install plugin files publishes Plugins/NpmManager next to NbtAad. Remove moves the current store aside and keeps that copy. Delete aside copies removes only those nbtpm-removed directories after confirmation. HMI is not restarted.");
 
         page=page("Activity","Progress, installation results and recovery references.");
         card=card(page,"Session log","Records actions, timing, SSH results and errors. Passwords, VINs and MAC addresses are redacted. Addresses may remain; review before sharing.");

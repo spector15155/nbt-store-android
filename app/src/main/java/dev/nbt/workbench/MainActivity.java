@@ -78,6 +78,7 @@ public final class MainActivity extends Activity {
         ui.compareHmi.setOnClickListener(v->compareHmi());
         ui.findLauncher.setOnClickListener(v->findLauncher());
         ui.removeStore.setOnClickListener(v->confirmRemoveStore());
+        ui.deleteAside.setOnClickListener(v->listAsideCopies());
         ui.exportStorePlan.setOnClickListener(v->saveStorePlan());
         ui.checkStore.setOnClickListener(v->checkStore());
         ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
@@ -239,6 +240,31 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Remove diagnostics",(d,w)->{
                 ui.select(4);
                 run(()->ManagerSetup.remove(ssh));
+            }).show();
+    }
+    private void listAsideCopies(){
+        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before deleting aside copies.");return;}
+        if(!ssh.isEthernetConnection()){show("Deleting aside copies requires ENET.");return;}
+        java.util.List<String> found=new java.util.ArrayList<>();
+        run(()->{
+            found.addAll(ManagerSetup.listRemoved(ssh));
+            return found.isEmpty()?"No aside copies in /fs/sda0/opt. The installed store was not checked or changed.":found.size()+" aside "+(found.size()==1?"copy":"copies")+" found. Confirm before deleting.";
+        },()->{if(!isDestroyed() && !found.isEmpty())confirmDeleteAside(java.util.List.copyOf(found));});
+    }
+    private void confirmDeleteAside(java.util.List<String> names){
+        if(names.isEmpty())return;
+        if(!ssh.isEthernetConnection()){show("ENET SSH changed. Nothing was deleted.");return;}
+        StringBuilder body=new StringBuilder();
+        body.append("Delete ").append(names.size()).append(names.size()==1?" aside copy":" aside copies").append("?\n\n");
+        for(String name:names)body.append(name).append('\n');
+        body.append("\nThis frees their space on /fs/sda0 and cannot be undone. The installed store, /opt/nbtpm and Android Auto stay.");
+        new AlertDialog.Builder(this).setTitle("Delete aside copies?")
+            .setMessage(body.toString())
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Delete aside copies cancelled",names.size()+" left in place"))
+            .setPositiveButton("Delete copies",(d,w)->{
+                java.util.List<String> frozen=java.util.List.copyOf(names);
+                ui.select(4);
+                run(()->ManagerSetup.deleteRemoved(ssh,frozen));
             }).show();
     }
     private android.util.AtomicFile storeCheckFile(){return new android.util.AtomicFile(new File(getFilesDir(),"store-check.txt"));}
