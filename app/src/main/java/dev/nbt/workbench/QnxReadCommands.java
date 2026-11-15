@@ -1,6 +1,6 @@
 package dev.nbt.workbench;
 
-/** Finite read-only shell commands. No remote input is interpolated into a command. */
+/** Fixed diagnostics and quoted, validated read-only paths within the plugin export roots. */
 final class QnxReadCommands {
     enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT, STARTUP_METADATA, STARTUP_FILE, STARTUP_FACTS }
     static final String[] INSTALLED_NAMES={"libNpmManager.so","NpmManager.manifest","NpmManager.xml","NpmManager_ALL_Texts.zip","NpmManager_ALL_Images.zip","nbtpm-inspect","nbtpm","nbtpm-boot-guard","bootstrap.npm"};
@@ -26,6 +26,7 @@ final class QnxReadCommands {
         {"volume_uncertain","/var/opt/nbtpm/volume-uncertain"},{"hmi_disabled","/var/opt/nbtpm/hmi-disabled"},
         {"hmi_attempt","/var/opt/nbtpm/hmi-attempt"},{"hmi_arm","/var/opt/nbtpm/hmi-arm"},
         {"boot_trial","/var/opt/nbtpm/boot-trial"},{"boot_attempt","/var/opt/nbtpm/boot-attempt"},
+        {"registered_start_attempt","/var/opt/nbtpm/registered-start-attempt"},
         {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"}
     };
     // Finite review candidates, not an installation allowlist. Missing files are reported.
@@ -91,6 +92,7 @@ final class QnxReadCommands {
         return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+startupFacts(0));
     }
     static boolean allowed(String command,boolean fileOnly){
+        if(pluginReadAllowed(command))return true;
         if(!fileOnly && entryStartupCommand().equals(command))return true;
         if(!fileOnly)for(int i=0;i<NETWORK_READS.length;i++)if(entryNetworkCommand(i).equals(command))return true;
         for(boolean remote:new boolean[]{false,true})for(Kind kind:Kind.values()){
@@ -413,4 +415,50 @@ final class QnxReadCommands {
         return call.append('\n').toString();
     }
     private static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}
+
+    static final String[] PLUGIN_ROOTS={
+        "/fs/sda0/opt/hmi/ID5/data/ro/Plugins", "/fs/sda0/opt/hmi/ID5/data/ro/PluginsCoded",
+        "/fs/sda1/opt/hmi/data/ID5/Plugins", "/fs/sda1/opt/hmi/data/ID5/PluginsCoded"
+    };
+    enum PluginOp { LIST, METADATA, FILE }
+    static void pluginPath(String path){
+        if(path==null || path.length()>1024)throw new IllegalArgumentException("Plugin path exceeds limit");
+        boolean scoped=false;
+        for(String root:PLUGIN_ROOTS)if(path.equals(root) || path.startsWith(root+"/")){scoped=true;break;}
+        if(!scoped)throw new IllegalArgumentException("Path is outside the plugin roots");
+        for(String part:path.substring(1).split("/",-1))
+            if(part.equals(".") || part.equals("..") || !part.matches("[\\x20-\\x7e]{1,128}") || part.indexOf('|')>=0 || part.indexOf('\\')>=0)
+                throw new IllegalArgumentException("Unsupported plugin path component");
+    }
+    static String pluginCommand(boolean remote,PluginOp op,String path){
+        return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(pluginScript(op,path));
+    }
+    static String pluginScript(PluginOp op,String path){
+        pluginPath(path);
+        String env="PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin; export PATH; LC_ALL=C; export LC_ALL\n"+
+                "[ \"${LD_PRELOAD+x}\" != x ] || unset LD_PRELOAD\n[ \"${LD_PRELOAD+x}\" != x ] || exit 43\n";
+        String marker=op==PluginOp.FILE?"# NBTPM-PLUGIN-READ "+java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(path.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\n":"";
+        String body=env+marker+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
+                GUARD+check(path)+"[ \"$result\" = present ] || { echo \"status=$result\"; exit 71; }\n";
+        if(op==PluginOp.LIST)return body+"[ -d "+quote(path)+" ] && [ -r "+quote(path)+" ] && [ -x "+quote(path)+" ] || exit 72\n"+
+                "echo NBTPM-PLUGIN-DIR-1\nn=0; bytes=0\nfor p in "+quote(path)+"/* "+quote(path)+"/.[!.]* "+quote(path)+"/..?*; do\n"+
+                "  [ -e \"$p\" ] || [ -L \"$p\" ] || continue\n  n=$((n+1)); [ \"$n\" -le 512 ] || { echo 'X|entry_limit'; break; }\n"+
+                "  name=${p##*/}\n  case \"$name\" in *[![:print:]]*|*'|'*|*'\\'*) echo 'X|unsupported_name'; continue;; esac\n"+
+                "  [ \"${#name}\" -le 128 ] || { echo 'X|name_limit'; continue; }\n"+
+                "  bytes=$((bytes+${#name}+3)); [ \"$bytes\" -le 60000 ] || { echo 'X|entry_limit'; break; }\n"+
+                "  if [ -L \"$p\" ]; then echo \"L|$name\"; elif [ -d \"$p\" ]; then echo \"D|$name\"; elif [ -f \"$p\" ]; then echo \"F|$name\"; else echo \"O|$name\"; fi\ndone\necho END-NBTPM-PLUGIN-DIR\n";
+        body+="[ -f "+quote(path)+" ] && [ ! -L "+quote(path)+" ] && [ -r "+quote(path)+" ] || exit 72\n";
+        return body+(op==PluginOp.FILE?"exec cat "+quote(path)+"\n":"echo NBTPM-FILE-1\nls -ldn "+quote(path)+" || exit 74\necho END-NBTPM-FILE\n");
+    }
+    private static boolean pluginReadAllowed(String command){
+        if(command==null)return false;
+        String marker="# NBTPM-PLUGIN-READ ";int start=command.indexOf(marker);
+        if(start<0)return false;
+        int end=command.indexOf('\n',start);if(end<0 || end-start>1500)return false;
+        try{
+            String path=new String(java.util.Base64.getUrlDecoder().decode(command.substring(start+marker.length(),end)),java.nio.charset.StandardCharsets.UTF_8);
+            for(boolean remote:new boolean[]{false,true})if(pluginCommand(remote,PluginOp.FILE,path).equals(command))return true;
+        }catch(IllegalArgumentException refused){}
+        return false;
+    }
 }

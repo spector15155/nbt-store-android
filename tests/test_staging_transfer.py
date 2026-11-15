@@ -166,7 +166,7 @@ class StagingTransferTests(unittest.TestCase):
         for name,body in {**STUBS,"TransferSession":SESSION,"StagingTransferDriver":DRIVER}.items():
             path=directory/(name+".java");path.write_text(body,encoding="utf-8");sources.append(path)
         sources.append(ROOT/"tests/report-fixtures/com/jcraft/jsch/FakeAttrsFactory.java")
-        sources.extend(JAVA/(name+".java") for name in ("SshClient","EthernetAccess","StagingTarget","RecoveryRamTarget","TransportRamTarget","StagingTransaction","ManagerSetup","ManagerBundle","BootstrapPreflight","QnxReadCommands","Commands","SshHostTrust","SshTrustRepository"))
+        sources.extend(JAVA/(name+".java") for name in ("SshClient","EthernetAccess","StagingTarget","RecoveryRamTarget","TransportRamTarget","StagingTransaction","ManagerSetup","ManagerBundle","BootstrapPreflight","StoreStartPermission","QnxReadCommands","Commands","SshHostTrust","SshTrustRepository"))
         subprocess.run(["javac","-encoding","UTF-8","-cp",cls.classpath,"-d",str(directory),*map(str,sources)],check=True,capture_output=True,text=True)
         cls.bundle=directory/"bundle.zip";cls.bundle.write_bytes(archive(fixture()))
 

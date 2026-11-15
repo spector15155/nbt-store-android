@@ -34,6 +34,17 @@ public class AssetDriver {
 
 
 class TransportAssetTests(unittest.TestCase):
+    def test_registered_asset_is_separate_pinned_and_not_a_generic_unloader(self):
+        raw=(ASSET/'registered.bin').read_bytes();source=self.folder/'nbtpm-registered-start';source.write_bytes(raw)
+        out=self.folder/'registered';builder.build(source,out,registered=True)
+        self.assertEqual((out/'registered.bin').read_bytes(),raw)
+        self.assertFalse((out/'load.bin').exists())
+        for marker in (b'fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2',b'NBTPM-REGISTERED-ATTEMPT-1\n'):
+            source.write_bytes(raw.replace(marker,b'X'*len(marker)))
+            with self.assertRaisesRegex(ValueError,'missing'):builder.build(source,self.folder/'refused-registered',registered=True)
+        source.write_bytes(raw+b'registerDevCtrls')
+        with self.assertRaisesRegex(ValueError,'Forbidden'):builder.build(source,self.folder/'refused-registered',registered=True)
+
     @classmethod
     def setUpClass(cls):
         cls.temp=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.temp.cleanup);cls.folder=Path(cls.temp.name)
@@ -85,5 +96,11 @@ class TransportAssetTests(unittest.TestCase):
         source=self.folder/"nbtpm-manual-registration";source.write_bytes((ASSET/"discovery.bin").read_bytes())
         with self.assertRaisesRegex(ValueError,"markers"):builder.build(source,self.folder/"wrong-variant",True)
 
+
+    def test_load_asset_requires_the_native_permission_check(self):
+        source=self.folder/"nbtpm-manual-load";raw=(ASSET/"load.bin").read_bytes();source.write_bytes(raw)
+        builder.build(source,self.folder/"load",load=True)
+        source.write_bytes(raw.replace(b"permission-check\0",b"permission-broke\0"))
+        with self.assertRaisesRegex(ValueError,"permission check"):builder.build(source,self.folder/"old-load",load=True)
 
 if __name__=="__main__":unittest.main()

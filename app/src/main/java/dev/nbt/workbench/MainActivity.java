@@ -22,9 +22,9 @@ public final class MainActivity extends Activity {
     private volatile int unlockGeneration;
     private CheckBox legacy;
     private boolean busy;
-    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105, SAVE_STORE_CHECK = 106, SAVE_FIRMWARE_REVIEW = 107, SAVE_RECOVERY_REPORT = 108, SAVE_STARTUP_REVIEW = 109;
+    private static final int PICK_MANAGER = 101, SAVE_HU_REPORT = 102, SAVE_SESSION_LOG = 103, SAVE_ENET = 104, SAVE_STORE_PLAN = 105, SAVE_STORE_CHECK = 106, SAVE_FIRMWARE_REVIEW = 107, SAVE_RECOVERY_REPORT = 108, SAVE_STARTUP_REVIEW = 109, SAVE_PLUGIN_ARCHIVE = 110;
     private byte[] lastRecoveryReport,pendingRecoveryReport;
-    private long pendingFirmwareGeneration=-1,pendingStartupGeneration=-1;
+    private long pendingFirmwareGeneration=-1,pendingStartupGeneration=-1,pendingPluginsGeneration=-1;
     private byte[] lastStoreCheck,pendingStoreCheck;
     private HuDiagnosticReport lastHuReport;
     private byte[] pendingReportExport,pendingLogExport,lastStorePlan,pendingStorePlan;
@@ -84,8 +84,11 @@ public final class MainActivity extends Activity {
         ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
         ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
         ui.exportStartup.setOnClickListener(v->exportStartupReview());
+        ui.exportPlugins.setOnClickListener(v->exportPlugins());
         ui.armStore.setOnClickListener(v->allowOneStart());
+        ui.checkStartPermission.setOnClickListener(v->checkLoad(true));
         ui.loadStore.setOnClickListener(v->checkLoad());
+        ui.startRegisteredStore.setOnClickListener(v->startRegisteredStore());
         ui.checkRecovery.setOnClickListener(v->checkRecovery());
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
@@ -289,21 +292,23 @@ public final class MainActivity extends Activity {
         run(()->{
             try{
                 StoreVerification.Result result=StoreVerification.collect(ssh,selected,appVersion,message->runOnUiThread(()->{if(!isDestroyed()){ui.storeCheck(false,message);show(message);}}),true);
-                byte[] report=sessionLog.redact(result.report()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                if(report.length>256*1024)throw new IOException("Store check report exceeds limit");
-                lastStoreCheck=report;
-                android.util.AtomicFile file=storeCheckFile();java.io.FileOutputStream destination=null;boolean persisted=false;
-                try{destination=file.startWrite();destination.write(report);file.finishWrite(destination);persisted=true;}
-                catch(IOException failed){file.failWrite(destination);sessionLog.record("STORE CHECK","Private report save failed",failed.getClass().getSimpleName());}
-                String summary=result.summary()+"\n\nSnapshot only; check again after reconnecting or making changes."+
-                        (persisted?"\nReport saved privately on this phone. Use Save check report to export it.":"\nPrivate save failed. Use Save check report now to retain the report.");
-                runOnUiThread(()->{if(!isDestroyed())ui.storeCheck(true,summary);});
-                return summary;
+                return retainStoreCheck(result);
             }catch(Exception failure){
                 runOnUiThread(()->{if(!isDestroyed())ui.storeCheck(lastStoreCheck!=null,"Check did not finish. Check SSH and retry. Any previously saved report is an older snapshot; Save session log in Activity for the new error.");});
                 throw failure;
             }
         });
+    }
+    private String retainStoreCheck(StoreVerification.Result result)throws IOException {
+        byte[] report=sessionLog.redact(result.report()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if(report.length>256*1024)throw new IOException("Store check report exceeds limit");
+        lastStoreCheck=report;
+        android.util.AtomicFile file=storeCheckFile();java.io.FileOutputStream destination=null;boolean persisted=false;
+        try{destination=file.startWrite();destination.write(report);file.finishWrite(destination);persisted=true;}
+        catch(IOException failed){file.failWrite(destination);sessionLog.record("STORE CHECK","Private report save failed",failed.getClass().getSimpleName());}
+        String summary=result.summary()+"\n\nSnapshot only; check again after reconnecting or making changes."+
+                (persisted?"\nReport saved privately on this phone. Use Save check report to export it.":"\nPrivate save failed. Use Save check report now to retain the report.");
+        runOnUiThread(()->{if(!isDestroyed())ui.storeCheck(true,summary);});return summary;
     }
     private android.util.AtomicFile recoveryReportFile(){return new android.util.AtomicFile(new File(getFilesDir(),"recovery-check.txt"));}
     private void restoreRecoveryReport(){
@@ -344,16 +349,52 @@ public final class MainActivity extends Activity {
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-recovery-check-"+stamp+".txt");
         try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
     }
+    private void startRegisteredStore(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before starting the store.");return;}
+        new android.app.AlertDialog.Builder(this).setTitle("Start registered store once?")
+            .setMessage("This is an experimental native startup trial for the reviewed NpmManager build only. The app retires the matching expired permission, requests a stock unload, then allows one load only after HMI confirms removal. Unload can run cleanup callbacks. Successful replies do not establish UI health or recovery. Autostart stays off. An interrupted or failed attempt is retained and will not be retried automatically. Keep the car parked and power stable.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Registered-store start cancelled",""))
+            .setPositiveButton("Start once",(d,w)->{
+                ui.select(4);run(()->{
+                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/registered.bin"),getAssets().open("manual/registered.properties"));
+                    java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
+                    RegisteredStoreStart.Result result=RegisteredStoreStart.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
+                    sessionLog.record("MANUAL SERVICE","Registered-store start report",result.report());
+                    if(result.acknowledged() && managerBundle!=null){
+                        try{
+                            StoreVerification.Result snapshot=StoreVerification.collect(ssh,managerBundle,appVersion,progress,false);
+                            sessionLog.record("STORE CHECK","After registered-store start",snapshot.report());retainStoreCheck(snapshot);
+                            return result.summary()+"\nPost-start snapshot collected. Use Save check report and Activity > Save session log.\n"+snapshot.summary();
+                        }catch(Exception error){
+                            sessionLog.record("STORE CHECK","Post-start snapshot failed",error.getClass().getSimpleName()+": "+error.getMessage());
+                            return result.summary()+"\nPost-start snapshot failed. Save the session log; do not repeat the start.";
+                        }
+                    }
+                    return result.summary()+"\nRun Check store to capture HMI and native-attempt markers, then save the session log.";
+                });
+            }).show();
+    }
     private void checkLoad(){
+        checkLoad(false);
+    }
+    private void checkLoad(boolean permissionOnly){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before starting the store.");return;}
         ui.select(4);
         run(()->{
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/load.bin"),getAssets().open("manual/load.properties"));
             java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
-            TransportProbe.Result result=TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
-            sessionLog.record("MANUAL SERVICE","Store load report",result.report());
+            TransportProbe.Result result=permissionOnly?TransportProbe.collectPermission(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
+            sessionLog.record("MANUAL SERVICE",permissionOnly?"Start permission report":"Store load report",result.report());
             return result.summary()+"\nChoose Activity > Save session log to export the service report.";
         });
+    }
+    private void exportPlugins(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting plugins.");return;}
+        pendingPluginsGeneration=ssh.generation();
+        String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now());
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("application/zip");
+        picker.putExtra(Intent.EXTRA_LOCAL_ONLY,true);picker.putExtra(Intent.EXTRA_TITLE,"nbt-plugins-"+stamp+".zip");
+        try{startActivityForResult(picker,SAVE_PLUGIN_ARCHIVE);}catch(android.content.ActivityNotFoundException e){pendingPluginsGeneration=-1;show("No document picker available to export plugins");}
     }
     private void exportStartupReview(){
         if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting startup evidence.");return;}
@@ -713,6 +754,23 @@ public final class MainActivity extends Activity {
             if(snapshot==null){show("Export snapshot was lost after recreation. The private recovery report remains available; save again.");return;}
             Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected Android's document picker destination");return;}
             run(()->{try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){if(out==null)throw new IOException("Cannot open report destination");out.write(snapshot);out.flush();}return "Recovery report saved. Nothing was sent automatically. Startup and automatic recovery remain unverified.";});return;
+        }
+        if(request==SAVE_PLUGIN_ARCHIVE){
+            long generation=pendingPluginsGeneration;pendingPluginsGeneration=-1;
+            if(result!=RESULT_OK || data==null || data.getData()==null)return;
+            if(busy || generation<0 || generation!=ssh.generation() || !ssh.isEthernetConnection()){
+                show("Plugin export request expired or SSH changed. Select Export all plugins ZIP again. The document may be empty.");return;
+            }
+            Uri target=data.getData();if(!"content".equals(target.getScheme())){show("Expected Android's document picker destination");return;}
+            ui.select(4);
+            run(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(target,"wt")){
+                    if(out==null)throw new IOException("Cannot open plugin archive destination");
+                    return PluginArchive.write(ssh,generation,out,appVersion,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
+                }catch(Exception failure){
+                    throw new IOException("Plugin export did not complete. The selected ZIP may be partial; do not use it. Keep the session log. "+failure.getMessage(),failure);
+                }
+            });return;
         }
         if(request==SAVE_STARTUP_REVIEW){
             long generation=pendingStartupGeneration;pendingStartupGeneration=-1;

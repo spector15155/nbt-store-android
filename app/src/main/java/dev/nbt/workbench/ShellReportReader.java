@@ -16,8 +16,8 @@ final class ShellReportReader {
     static Metadata metadata(String response,String path,long minimum,long maximum)throws IOException{
         if(minimum<0 || maximum<minimum || maximum>MAX_FILE)throw new IOException("Invalid metadata size policy");
         String[] lines=frame(response,"FILE");if(lines.length!=1)throw new IOException("Unexpected metadata record count");
-        String[] fields=lines[0].trim().split("\\s+");
-        if(fields.length<9 || !fields[0].matches("-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]") || !fields[fields.length-1].equals(path))throw new IOException("Unexpected file metadata type/path");
+        String[] fields=lines[0].split("\\s+",9);
+        if(fields.length!=9 || !fields[0].matches("-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]") || !fields[8].equals(path))throw new IOException("Unexpected file metadata type/path");
         try{
             if(!fields[1].matches("[0-9]{1,10}") || Long.parseLong(fields[1])<1)throw new IOException("Invalid link count");
             if(!fields[2].matches("[0-9]{1,10}") || !fields[3].matches("[0-9]{1,10}") || !fields[4].matches("[0-9]{1,12}"))throw new IOException("Metadata must be numeric");

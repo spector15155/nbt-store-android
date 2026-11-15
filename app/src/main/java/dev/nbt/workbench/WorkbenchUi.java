@@ -30,8 +30,8 @@ final class WorkbenchUi {
     private boolean reportReady,storeReady;
     private java.util.function.Consumer<String> audit=label->{};
     final Button saveSessionLog;
-    final Button checkStore,saveStoreCheck,exportFirmware;
-    final Button checkRecovery,saveRecoveryReport,exportStartup,armStore,loadStore;
+    final Button checkStore,saveStoreCheck,exportFirmware,exportPlugins;
+    final Button checkRecovery,saveRecoveryReport,exportStartup,armStore,loadStore,checkStartPermission,startRegisteredStore;
     private final TextView recoveryStatus;
     private boolean recoveryReportReady;
     private final TextView storeCheckStatus;
@@ -114,13 +114,17 @@ final class WorkbenchUi {
         useBundled=button(card,"Use bundled version",true);actions.add(useBundled);
         pickManager=button(card,"Choose local store ZIP",false);actions.add(pickManager);
         hint(card,"Local ZIPs must contain a complete manager bootstrap kit. Generic plugin ZIPs and installer scripts are refused. Use a trusted build.");
-        card=card(page,"Native startup is still restricted","The included store is a development snapshot. Its native firmware allowlist is empty. Files can be installed, but the store will not start in iDrive until its native firmware and startup requirements are met.");
+        card=card(page,"Native startup requires validation","The included store is a development snapshot. Startup requires an approved firmware profile, a current private arm and matching installed files. A firmware match alone does not verify UI health or recovery. Autostart stays off.");
 
         page=page("Install","Install, then check the store here. You can return to any step at any time.");
-        card=card(page,"Start the store once","Writes a 60-second arm, then one NpmManager load into the running HMI. Autostart stays off. If HMI stops responding, reboot; the store does not start again by itself.");
+        card=card(page,"Start an already registered store","For the reviewed store and firmware after a reserved trial expired without native initialization. Removes only NpmManager from HMI's registry, waits for confirmation, then issues one new permission and one load. Keeps the previous permission in a permanent journal. No restart or automatic retry.");
+        startRegisteredStore=button(card,"Start registered store once",true);actions.add(startRegisteredStore);diagnostics.add(startRegisteredStore);
+        hint(card,"Use this for the previous duplicate-registration error. An active arm, native-attempt or stop marker blocks the operation. Any uncertain result requires review; reinstalling or deleting markers is not a retry method.");
+        card=card(page,"Start the store once","Allow one start prepares a 60-second arm. Start store once checks the guard, then rechecks the arm and installed files immediately before one load request. Autostart stays off; no automatic retry.");
+        checkStartPermission=button(card,"Check start permission",false);actions.add(checkStartPermission);diagnostics.add(checkStartPermission);
         armStore=button(card,"Allow one start",false);actions.add(armStore);diagnostics.add(armStore);
-        loadStore=button(card,"Start store once",false);actions.add(loadStore);diagnostics.add(loadStore);
-        hint(card,"Allow one start uses the installed nbtpm-boot-guard over this SSH connection. It does not open the store. Press Start store once before the minute ends. There is no retry.");
+        loadStore=button(card,"Send load only (advanced)",false);actions.add(loadStore);diagnostics.add(loadStore);
+        hint(card,"Check start permission runs a pinned RAM helper without connecting DSI or changing permission. Use it to diagnose guard errors; save Activity > Save session log. Allow one start uses the installed guard and does not open the store. A load acknowledgement alone does not confirm a healthy UI or recovery.");
         card=card(page,"Recovery diagnostics","Runs an APK-pinned diagnostic build in a separate process. Temporarily copies a small diagnostic executable to HU RAM (at most 1 MiB). No flash remount, installation, startup change or HMI restart.");
         recoveryStatus=text("Connect SSH over ENET, then check. This cannot certify automatic recovery or enable the store.",14,INK);card.addView(recoveryStatus);
         checkRecovery=button(card,"Check recovery diagnostics",true);actions.add(checkRecovery);diagnostics.add(checkRecovery);
@@ -134,6 +138,9 @@ final class WorkbenchUi {
         saveStoreCheck=button(card,"Save check report",false);
         exportFirmware=button(card,"Export firmware review ZIP",false);actions.add(exportFirmware);diagnostics.add(exportFirmware);
         hint(card,"For offline compatibility review: saves HmiMain3D and the two framework libraries with hashes to a ZIP on your phone. Allow a few minutes and enough phone storage. Does not enable the store or modify firmware.");
+        card=card(page,"Export installed plugins","Save plugin manifests, libraries and resources from the four known Plugins/PluginsCoded roots, including user plugins, to a ZIP on your phone.");
+        exportPlugins=button(card,"Export all plugins ZIP",false);actions.add(exportPlugins);diagnostics.add(exportPlugins);
+        hint(card,"ENET SSH required. Streams unchanged files to your selected document with SHA-256 and paths in review.json. No software upload, remount or HMI restart. May take several minutes; keep ENET connected. Skipped files and limits are reported. Dependencies outside the plugin roots are not followed. Review before sharing; this is not a restore package.");
         card=card(page,"Read-only checks","These commands do not remount, copy files, or start HMI.");
         compareHmi=button(card,"Compare HMI binary",false);actions.add(compareHmi);diagnostics.add(compareHmi);
         findLauncher=button(card,"Find HMI startup",false);actions.add(findLauncher);diagnostics.add(findLauncher);

@@ -2,15 +2,43 @@
 
 Independent Android installer for NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only.
 
+## Current registered-store trial
+
+APK **0.14.32-dev** adds **Install > Start registered store once** for the state captured in the 18:14 UTC check. Update the APK, connect SSH over ENET, select that action and confirm once. Do not reinstall HU files or issue another arm first. The installed store remains `0.1.2-dev`.
+
+The APK-pinned RAM launcher requires the exact reviewed firmware, all five store files and the initialization helper, a matching expired arm/checkpoint and no native-attempt, stop or transaction markers. It preserves the old trial in `registered-start-attempt`, retires the expired arm, requests only NpmManager/RO PluginUnload and waits for a correlated ResultAck(0). Only then does it replace the checkpoint atomically, issue a new 60-second arm and submit one PluginLoad. The settings operation lock is released before loading, so the store's initialization helper can run. Autostart stays off.
+
+Any refusal, unknown completion or disconnect stops the sequence. The permanent journal blocks replay, including the advanced load-only route. It is not a general reset or unload tool. No other plugin is targeted, no manifest is moved, no volume is remounted and HMI is not restarted. If both requests are acknowledged, the app automatically saves a read-only post-start snapshot. Export **Save check report** and **Activity > Save session log**. Successful replies do not establish UI health or recovery; the new sequence still needs target verification.
+
 Already installed? Connect over ENET, open **Install > Check store**, then **Save check report**. The app compares nine installed files with the selected kit and collects HMI process/mapping evidence, startup markers, manager logs, path metadata and firmware comparisons. Reading firmware can take a few minutes. It saves a redacted snapshot privately on the phone for later export. The check does not restart HMI or change the HU. Matching files and a running HMI do not confirm store initialization.
 
 For offline ABI review, use **Install > Export firmware review ZIP**. Choose a local destination on the phone. The ZIP contains three fixed regular firmware files and `review.json` with hashes and metadata. Nothing is executed on the HU or sent automatically. Failed exports can leave a partial phone file. Use the archive only after the app reports success; it must open as a valid ZIP containing a complete `review.json`.
 
 **Status: experimental SSH activation, diagnostics and initial manager installation.** Implemented: Ethernet-bound SSH, automatic standard NBT Evo credentials, remembered SSH host keys, a verified bundled store snapshot, optional local manager ZIP, bounded diagnostics and disconnect. Custom credentials remain in memory and are not saved.
 
+## Export all plugins
+
+Connect SSH over ENET, select **Install > Export all plugins ZIP**, and choose a document on the phone. The ZIP contains unchanged files from the four known `Plugins`/`PluginsCoded` roots, including user plugins, plus paths, sizes, ownership, modes and SHA-256 in `review.json`. No installation or HMI restart is needed. The export does not upload or execute software, remount volumes or change plugin files.
+
+Keep the app open and ENET connected until it reports a saved ZIP. Skipped files and inventory limits are explicit; require `all_files_captured=true` to treat the discovered trees as fully captured. Dependencies outside the four roots are not collected, and this is not an automatic restore package. See [PLUGIN_EXPORT.md](docs/PLUGIN_EXPORT.md).
+
 Ethernet discovery finds the vehicle without requiring SSH or a known HU IP. After vehicle confirmation, relay activation runs before SSH discovery and automatic connection. Install diagnostics deploys tools under /opt/nbtpm. The separate Install plugin files action verifies and publishes the five PluginApp files next to NbtAad. Neither action enables the native menu or restarts HMI. Native HMI startup remains gated by qualified firmware and a one-shot arm; it is not unlocked by installation. General plugin installation and debugger attachment remain unavailable; see [INITIAL_SETUP.md](docs/INITIAL_SETUP.md). A supplied phone log confirms ENET discovery, existing SSH login, node routing and state prechecks. Completed activation, full report collection, installation and recovery remain unqualified. See [reference inspection](docs/REFERENCE.md).
 
 ## Review stock HMI startup
+
+The 17:12 trial issued permission successfully but PluginLoad returned ErrorAck matching an already registered plugin. The 18:14 report confirms matching files and a reserved trial without an HMI-attempt marker. Use **Current registered-store trial** above. The older notes below describe earlier stages; do not use them to reinstall or reset this trial. See [REGISTERED_PLUGIN_START.md](../nbt-plugin-manager/docs/REGISTERED_PLUGIN_START.md).
+
+APK 0.14.31 and bundled store 0.1.2-dev replace the unsupported `/dev/shmem` record lock with one shared lock file in the checked settings directory. Both the native manager and guard use it. **Allow one start** checks the installed guard protocol before requesting an arm. An older guard is refused with an update message. The HMI library is unchanged, but both native tools need replacement; an APK update alone does not replace them.
+
+For the supplied trial with no arm or attempt markers, select **Version > Use bundled version**, then **Install > Remove diagnostics**, **Install diagnostics**, and **Install plugin files**. The old installation is kept aside. Keep that copy and stop on any installation error. Use **Check start permission** next: `permission_missing` is expected before Allow and sends no DSI request. The report also includes settings mount flags and lock metadata; read-only settings or genuine guard failures remain blocked. Only after confirmed permission use **Start store once** within 60 seconds. Do not reset an unknown trial or automatically retry an uncertain load. See [the current startup review](docs/STARTUP_REVIEW.md).
+
+APK 0.14.28 and bundled store 0.1.1-dev fix the alias rejection observed in the 13:22 log: this HU returns `/fs/sda1` with one counted trailing NUL (`readlink_result=9`, bytes `2f66732f7364613100`). Both that representation and the exact eight-byte path are accepted. No other target or trailing data is accepted. The RAM permission check, recovery probe and all bundled native tools use the fix.
+
+Updating the APK does not replace the installed guard or plugin library. To replace the existing trial build through the current installer, choose **Version > Use bundled version**, then **Install > Remove diagnostics** (keeps an aside copy), **Install diagnostics**, and **Install plugin files**. Stop on any error; keep the aside copy. Restart the HU before testing the new plugin so an older mapped library is not reused. **Check store** verifies the installed files against the selected kit. **Allow one start** and **Start store once** remain separate explicit actions; no permission is issued during installation. Native UI health and recovery remain unverified.
+
+**Install > Check start permission** runs a pinned helper in temporary RAM to inspect the native settings path, arm and installed files. Save the result through **Activity > Save session log**. It sends no DSI or PluginLoad request and does not write or consume an arm. It works independently of the installed guard.
+
+**Start store once** stops before uploading its helper if the installed guard fails or reports no permission. The native sender rechecks the expiring arm, checkpoint, firmware and installed-file identity immediately before PluginLoad. An ErrorAck is reported as an HMI error with its code, never as successful startup. The November 15 12:45 attempt did not confirm store startup.
 
 Already exported the startup libraries? Connect ENET SSH and choose **Install > Check manual-start service**, then **Activity > Save session log**. This runs an APK-pinned temporary RAM process that subscribes to three DSI attributes. It sends no plugin-load command and does not start the store. Native startup remains unavailable. See [STARTUP_REVIEW.md](docs/STARTUP_REVIEW.md) for the execution limits.
 

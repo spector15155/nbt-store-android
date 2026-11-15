@@ -127,7 +127,7 @@ final class StoreVerification {
         else if(!stable)
             next="Files match. HMI could not be confirmed. Save the report; do not restart or reinstall automatically.";
         else
-            next="Files match and HMI was observed. Store initialization is still unverified. Save this report for firmware/startup review; the bundled build's native firmware gate remains closed.";
+            next="Files match and HMI was observed. Store initialization and current startup permission are not verified by this check. Save the report for startup review; do not clear trial markers or reinstall to retry.";
         String summary="Checked UTC: "+started+"\nStore files: "+pluginMatches+" / 5 match the selected kit\nDiagnostics: "+helperMatches+
                 " / 4 match\nPlugin installation lock: "+pluginLock+"\nHMI: "+hmi+"\nStartup markers: "+guard+
                 "\nFirmware comparison: "+firmwareState+"\nStore startup: unverified\n\nNext: "+next;

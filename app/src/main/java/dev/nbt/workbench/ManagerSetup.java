@@ -154,25 +154,29 @@ final class ManagerSetup {
         SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
         String command=BootstrapPreflight.omapCommand(probe.output());
+        SshClient.Result capability=ssh.execute(command,guardScript("capabilities").getBytes(StandardCharsets.US_ASCII),15000);
+        if(capability.exitCode()!=0 || !capability.output().trim().equals("NBTPM-GUARD-2 settings-operation-lock"))
+            throw new IOException("The installed guard needs the settings-lock update (bundled store 0.1.2-dev). No arm was requested. Use the current bundled kit to replace the installed diagnostics before allowing a start.\n"+capability.stderr());
         SshClient.Result status=ssh.execute(command,guardScript("status").getBytes(java.nio.charset.StandardCharsets.US_ASCII),30000);
         if(status.exitCode()!=0) throw new IOException("Guard status failed (exit "+status.exitCode()+"). No arm was written.\n"+status.output()+"\n"+status.stderr());
         String line=guardLine(status.output());
+        if(flag(line,"hmi_arm") && !flag(line,"disabled") && !flag(line,"usb_stop"))
+            return "An arm file already exists. No new arm was issued. Check start permission; Start store once verifies its timestamp and files before sending.";
         if(flag(line,"disabled") || flag(line,"attempt") || flag(line,"usb_stop"))
             throw new IOException("A previous trial, disable flag or safe-mode marker is present. No new arm was written.\n"+line);
-        if(flag(line,"hmi_arm")) return "An arm is already active. Press Start store once now. A second arm was not written.\n"+line;
         if(!flag(line,"manifest")) throw new IOException("NpmManager.manifest is not installed. No arm was written.\n"+line);
         if(!flag(line,"trial")){
-            SshClient.Result armed=ssh.execute(command,guardScript("arm").getBytes(java.nio.charset.StandardCharsets.US_ASCII),300000);
+            SshClient.Result armed=ssh.execute(command,guardScript("arm").getBytes(java.nio.charset.StandardCharsets.US_ASCII),120000);
             if(armed.exitCode()!=0 || !armed.output().contains("ARMED:"))
                 throw new IOException("Could not prepare the one-shot trial (exit "+armed.exitCode()+").\n"+armed.output()+"\n"+armed.stderr());
         }
-        SshClient.Result gate=ssh.execute(command,guardScript("gate").getBytes(java.nio.charset.StandardCharsets.US_ASCII),300000);
+        SshClient.Result gate=ssh.execute(command,guardScript("gate").getBytes(java.nio.charset.StandardCharsets.US_ASCII),120000);
         if(gate.exitCode()!=0 || !gate.output().contains("TRIAL_ALLOWED:"))
             throw new IOException("The 60-second arm was not issued (exit "+gate.exitCode()+").\n"+gate.output()+"\n"+gate.stderr());
         return "One start is allowed for 60 seconds. Press Start store once now. Autostart was not changed.\n"+gate.output().trim();
     }
     private static String guardScript(String action) throws IOException {
-        if(!action.equals("status") && !action.equals("arm") && !action.equals("gate")) throw new IOException("Refused guard action");
+        if(!action.equals("status") && !action.equals("arm") && !action.equals("gate") && !action.equals("capabilities")) throw new IOException("Refused guard action");
         return "set -eu\nLC_ALL=C\nexport LC_ALL\n"+
             "[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
             "tool=/fs/sda0/opt/nbtpm/nbtpm-boot-guard\n"+
@@ -180,8 +184,7 @@ final class ManagerSetup {
             "exec \"$tool\" "+action+"\n";
     }
     private static String guardLine(String output) throws IOException {
-        for(String line:output.split("\\r?\\n")) if(line.startsWith("trial=")) return line;
-        throw new IOException("Guard status was not recognized. No arm was written.\n"+output);
+        return StoreStartPermission.statusLine(output);
     }
     private static boolean flag(String line,String name) throws IOException {
         String key=name+"=";int at=line.indexOf(key);

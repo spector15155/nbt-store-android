@@ -114,7 +114,8 @@ class StoreVerificationTests(unittest.TestCase):
             self.assertIn("Store startup: unverified", text)
             self.assertIn("Recovery verified: false", text)
             self.assertIn("Old manager initialization succeeded", text)
-            self.assertIn("native firmware gate remains closed", text)
+            self.assertIn("current startup permission are not verified", text)
+            self.assertNotIn("native firmware gate remains closed", text)
 
     def test_missing_unreadable_and_different_files_are_not_matches(self):
         for mode in ("missing", "oversized", "different"):

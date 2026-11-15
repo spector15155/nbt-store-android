@@ -1,5 +1,57 @@
 # Startup review export
 
+## Current trial: registered-store startup
+
+Target result: `nbt-session-20261115-184658.log.txt` confirms both ResultAck(0) replies, `libNpmManager.so` mapped, `hmi-attempt` present and `hmi-arm` absent. HMI PID `262200` is unchanged across the post-start snapshot. The user confirms a visible menu entry and an open store screen with buttons. The snapshot's manager log is empty and status file absent, so CLI initialization and button actions still need verification. Do not repeat the launcher; the attempt remains journaled. Use Scan on the already open screen, then collect Check store and save the session log. Scan does not install, remove or enable plugins; it writes selection/status data and may report an empty catalog.
+
+APK 0.14.32 provides **Install > Start registered store once** for the expired, unconsumed trial captured at 18:14 UTC. Update only the APK; the installed store and guard do not need replacement. Confirm this action once, then export the automatic post-start check report and session log. A refusal or unknown completion stops the sequence and retains its journal. Do not clear markers, reinstall or repeat the operation to bypass a failure.
+
+The separate APK-pinned RAM build performs fresh DSI discovery, one fixed NpmManager/RO unload and, only after a matching ResultAck(0), one load under a newly issued private arm. It requires the exact reviewed firmware and plugin hashes. It records the old arm/checkpoint before retiring the expired permission, never leaves boot-attempt absent, and releases the shared settings lock before HMI can spawn the CLI. A permanent attempt journal blocks replay and advanced load-only sends. There is no general marker-reset command, arbitrary plugin input, remount, boot-file edit or HMI restart.
+
+The 90-second deadline covers preflight and DSI; the newly issued permission still lasts at most 60 seconds. Host tests cover callback/reply ordering, stop markers, wrong handles, persistence failures, interruption, replay and real process contention. They use a stub for global sync, retaining real file fsync and locks. QNX builds, asset checks and APK compilation do not verify successful target startup, UI health or recovery.
+
+## Previous load-only trial
+
+The 17:12 log on APK 0.14.31 confirms `ARMED` and `TRIAL_ALLOWED`, followed by one PluginLoad and ErrorAck `4e500100`. The shared lock is no longer blocking the trial. This response matches the pinned HMI's duplicate-registration path, not a successful store start. `autoStart=no` does not imply that the app-manager registry has no entry.
+
+The 18:14 report supplied the requested post-trial marker snapshot; another firmware export is not needed. The current route is documented above. See [the native review](../../nbt-plugin-manager/docs/REGISTERED_PLUGIN_START.md).
+
+## Previous guard repair
+
+The 16:41 log on APK 0.14.30 reached the installed guard but `arm` returned `PM016: Guard/manager lock unavailable`. Status before and after was `trial=0 attempt=0 disabled=0 manifest=1 usb_stop=0 hmi_arm=0`. Start was blocked before any helper upload or PluginLoad. Check's PM003 referred to the absent arm, not a failed plugin initialization.
+
+The old guard and CLI used `fcntl` record locking under `/dev/shmem`, which [QNX 6.5 explicitly does not support](https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_user_guide/fsystems.html). Its RAM objects may also report a different file type. The composite old PM016 does not identify which check failed and is not proof of a competing process.
+
+Bundled store 0.1.2-dev uses one checked, private, empty regular file, `operation.lock`, under the physical settings root for both writers. The file stays in place. Kernel ownership ends on close/process exit; there is no stale-file deletion or RAM fallback. Failures report path, phase and errno. Read-only settings are refused before lock creation; no volume is remounted by this check. The HMI library is unchanged.
+
+APK 0.14.31 checks `NBTPM-GUARD-2 settings-operation-lock` before requesting permission. Both guard and CLI must be replaced through the bundled kit; an APK update alone leaves the old guard installed. For this supplied unarmed trial, use the aside-and-reinstall flow in [README](../README.md#review-stock-hmi-startup), keeping the aside copy. Do not use it to clear an unknown live trial or crash latch.
+
+Then use **Check start permission**. Its pinned RAM helper reports mount flags, metadata and read-only `F_GETLK` results for the new and legacy lock paths, without creating or acquiring a lock. A normal absent arm reports `permission_missing` with zero DSI activity. Unsafe state or read-only settings remain a refusal. After confirmed Allow permission, choose Start once within the 60-second window and save the session log. No automatic retry or marker cleanup is added.
+
+Tests exercise real local contention, crash release, unsafe files, unsupported locking, read-only settings and non-mutating diagnostics. The native guard/CLI share the same implementation. Host state tests retain real file `fsync` and record locks, but stub global `sync` to avoid the known WSL FUSE stall; this does not qualify target durability. QNX execution of the new lock and successful UI startup still need target confirmation.
+
+## Earlier findings
+
+The 16:30 log confirmed the alias fix and exposed a 300-second Android timeout outside SSH's supported range. APK 0.14.30 fixed both `arm` and `gate` calls to 120 seconds. See [PLUGIN_EXPORT_REVIEW.md](PLUGIN_EXPORT_REVIEW.md) and `tests/test_allow_one_start.py`.
+
+The 13:22 log (`nbt-session-20261115-132250.log.txt`, APK 0.14.27) identifies the PM025 cause: `readlink_result=9 errno=0 bytes_hex=2f66732f7364613100`, which is exactly `/fs/sda1` followed by one NUL. There were zero DSI registrations or PluginLoad requests and RAM cleanup was confirmed. APK 0.14.28 and bundled store 0.1.1-dev accept that exact representation as well as the eight-byte form. Other targets, embedded NULs, additional bytes and readlink failures remain rejected. No alias or filesystem link is changed.
+
+The fixed permission helper runs from RAM immediately after an APK update. The installed guard and HMI library require replacement too; use the existing aside-and-reinstall flow described in [README](../README.md#review-stock-hmi-startup). Keep the aside copy, stop on an installation error and restart the HU before trying the new library. An older installed guard can still report PM025 until replaced. The fix resolves this observed alias check; it does not explain ErrorAck code 1 independently or verify successful native startup.
+
+Local validation includes the observed link-result regression, malformed-target rejection, manager state tests, QNX builds and APK asset/hash checks. A WSL guard-test run stalled in host FUSE `sync`; its state-machine rerun stubbed only process-global `sync`, leaving file `fsync` unchanged. Neither that rerun nor the other host tests establish target durability or recovery.
+
+Use APK 0.14.27 over ENET: **Install > Check start permission**, then **Activity > Save session log**. No new arm or persistent installation is needed. This uses the updated, APK-pinned load helper in its separate `permission-check` mode, before loading vendor libraries or attaching DSI. It writes only its private temporary RAM transfer files, then removes them after confirmed completion. It never writes or consumes permission state or sends PluginLoad. A successful check is valid only at that instant.
+
+The November 15 12:45 session stopped at `PM025: Unexpected /var alias target`; no arm was written. The older Start action still sent a PluginLoad and received operation 9, recorded as `unexpected_payload`. Neither event confirms store initialization. The original failure frame remains a regression fixture.
+
+The 0.14.27 settings resolver kept exactly the same accepted `/var` layouts and added `readlink_result`, `errno` and bounded `bytes_hex`. The 12:45 log's `ls` output alone was insufficient to explain the rejection. The 13:22 diagnostic supplied the missing bytes and led to the narrow representation fix above.
+
+Start now requires a successful, strictly parsed installed-guard status before RAM upload. Immediately before sending, the native helper checks the private, unexpired arm and matching boot checkpoint, approved firmware, installed manifest/library hashes, trial identity and stop markers. It does not consume the arm; the HMI constructor gate does that. Denial sends no PluginLoad. Existing one-shot latches remain in force; there is no automatic rearm or retry.
+
+The reply parser recognizes ErrorAck operation 9 as a big-endian UInt16 sender handle, one error byte and at most 20 detail bytes. It requires the fixed handle and current endpoints. Generic Error operation 15 is also reported separately from ResultAck. A correlated reply logs at most 32 payload bytes. Error code 1 has no verified cause yet. Even a successful ResultAck does not verify UI health or recovery.
+
+## Export libraries and startup evidence
+
 Install the current APK, connect SSH over ENET, then open **Install > Export startup review ZIP**. Choose a local destination on the phone. Send the `nbt-startup-review-*.zip` only after the app reports a saved archive. Keep the session log if export fails.
 
 This export supplies evidence for manual plugin startup and selective recovery. It reads process arguments on the SSH entry node and `hu-omap`, HMI memory mappings, bounded startup-directory inventories and a fixed list of configuration/binary candidates. It collects `libhmiplugin.so`, `libhmibase.so`, known watchdog/pathology candidates, `libhmicom.so`, `libsys_dsi_colibry.cpp-ne.so.8`, `libimp_sys_most_base_nbt.cpp-ne.so.17`, starter/watchdog configuration and known HMI/webserver launcher scripts where available. It does not follow paths supplied by their contents, scan arbitrary files, upload software or execute the collected files.
