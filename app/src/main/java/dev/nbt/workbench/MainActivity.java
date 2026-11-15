@@ -84,9 +84,7 @@ public final class MainActivity extends Activity {
         ui.saveStoreCheck.setOnClickListener(v->saveStoreCheck());
         ui.exportFirmware.setOnClickListener(v->exportFirmwareReview());
         ui.exportStartup.setOnClickListener(v->exportStartupReview());
-        ui.checkTransport.setOnClickListener(v->checkTransport());
-        ui.checkRegistration.setOnClickListener(v->checkRegistration());
-        ui.checkVersion.setOnClickListener(v->checkVersion());
+        ui.armStore.setOnClickListener(v->allowOneStart());
         ui.loadStore.setOnClickListener(v->checkLoad());
         ui.checkRecovery.setOnClickListener(v->checkRecovery());
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
@@ -214,7 +212,7 @@ public final class MainActivity extends Activity {
         if(!ssh.isEthernetConnection()){show("Plugin files require a verified ENET connection.");return;}
         ManagerBundle.ImportedBundle selected=managerBundle;
         new AlertDialog.Builder(this).setTitle("Copy the five plugin files?")
-            .setMessage("This transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. Android Auto stays in place. An existing NpmManager directory is refused.\n\nHMI is not restarted. The native firmware allowlist is still empty, so copying these files does not enable a store menu item.")
+            .setMessage("This transfers and verifies five files, then publishes Plugins/NpmManager next to NbtAad. Android Auto stays in place. An existing NpmManager directory is refused.\n\nHMI is not restarted. Autostart stays off. The store still needs Allow one start, then Start store once within 60 seconds.")
             .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Plugin install cancelled",""))
             .setPositiveButton("Install plugin files",(d,w)->{
                 String operation=ManagerSetup.newOperation();
@@ -227,7 +225,7 @@ public final class MainActivity extends Activity {
                     String destination=ManagerSetup.installPlugin(ssh,selected,operation,template,message->runOnUiThread(()->{if(!isDestroyed())show(message);}));
                     boolean saved=getPreferences(MODE_PRIVATE).edit().putString("plugin_setup_receipt","PLUGIN_FILES_INSTALLED_STARTUP_BLOCKED\n"+receipt).commit();
                     runOnUiThread(()->{if(!isDestroyed()){ui.storeCheck(lastStoreCheck!=null,"Files installed. After the next normal HMI start, connect SSH and tap Check store. Any saved report predates this installation.");ui.select(3);}});
-                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nThe firmware allowlist is still empty, so the menu item is not created.\nNext: Install > Check store after the next normal HMI start."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
+                    return "Plugin files installed and verified\n"+destination+"\nOperation: "+operation+"\nRead-only remount acknowledged. Android Auto was not modified. HMI was not restarted.\nAutostart stays off.\nNext: Allow one start, then Start store once within 60 seconds."+(saved?"":"\nPhone completion receipt could not be saved; retain the operation ID.");
                 });
             }).show();
     }
@@ -241,6 +239,14 @@ public final class MainActivity extends Activity {
                 ui.select(4);
                 run(()->ManagerSetup.remove(ssh));
             }).show();
+    }
+    private void allowOneStart(){
+        if(busy || !ssh.isConnected()){show("Connect SSH over ENET before allowing one start.");return;}
+        if(!ssh.isEthernetConnection()){show("Allowing one start requires ENET.");return;}
+        new AlertDialog.Builder(this).setTitle("Allow one store start?")
+            .setMessage("This writes a private 60-second arm with the installed nbtpm-boot-guard. It does not start HMI or change autostart.\n\nThen press Start store once before the minute ends. A second arm is not written over an existing one.")
+            .setNegativeButton("Cancel",(d,w)->sessionLog.record("ACTION","Allow one start cancelled",""))
+            .setPositiveButton("Allow one start",(d,w)->run(()->ManagerSetup.allowOneStart(ssh))).show();
     }
     private void listAsideCopies(){
         if(busy || !ssh.isConnected()){show("Connect SSH over ENET before deleting aside copies.");return;}
@@ -338,20 +344,14 @@ public final class MainActivity extends Activity {
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-recovery-check-"+stamp+".txt");
         try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
     }
-    private void checkTransport(){checkService(0);}
-    private void checkRegistration(){checkService(1);}
-    private void checkVersion(){checkService(2);}
-    private void checkLoad(){checkService(3);}
-    private void checkService(int mode){
-        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking the manual-start service.");return;}
+    private void checkLoad(){
+        if(busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before starting the store.");return;}
         ui.select(4);
         run(()->{
-            String binaryName=mode==3?"manual/load.bin":mode==2?"manual/version.bin":mode==1?"manual/registration.bin":"manual/discovery.bin";
-            String propertiesName=mode==3?"manual/load.properties":mode==2?"manual/version.properties":mode==1?"manual/registration.properties":"manual/metadata.properties";
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open(binaryName),getAssets().open(propertiesName));
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("manual/load.bin"),getAssets().open("manual/load.properties"));
             java.util.function.Consumer<String> progress=message->runOnUiThread(()->{if(!isDestroyed())show(message);});
-            TransportProbe.Result result=mode==3?TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):mode==2?TransportProbe.collectVersion(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):mode==1?TransportProbe.collectRegistration(ssh,binary,ManagerSetup.newOperation(),appVersion,progress):TransportProbe.collect(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
-            sessionLog.record("MANUAL SERVICE",mode==3?"Store load report":mode==2?"HMI version route report":mode==1?"DSI registration report":"Discovery report",result.report());
+            TransportProbe.Result result=TransportProbe.collectLoad(ssh,binary,ManagerSetup.newOperation(),appVersion,progress);
+            sessionLog.record("MANUAL SERVICE","Store load report",result.report());
             return result.summary()+"\nChoose Activity > Save session log to export the service report.";
         });
     }

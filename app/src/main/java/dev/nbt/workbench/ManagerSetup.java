@@ -149,6 +149,47 @@ final class ManagerSetup {
         }
         return true;
     }
+    static String allowOneStart(SshClient ssh) throws Exception {
+        ssh.requireWiredInstall();
+        SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(probe.exitCode()!=0) throw new IOException("Could not identify the SSH node");
+        String command=BootstrapPreflight.omapCommand(probe.output());
+        SshClient.Result status=ssh.execute(command,guardScript("status").getBytes(java.nio.charset.StandardCharsets.US_ASCII),30000);
+        if(status.exitCode()!=0) throw new IOException("Guard status failed (exit "+status.exitCode()+"). No arm was written.\n"+status.output()+"\n"+status.stderr());
+        String line=guardLine(status.output());
+        if(flag(line,"disabled") || flag(line,"attempt") || flag(line,"usb_stop"))
+            throw new IOException("A previous trial, disable flag or safe-mode marker is present. No new arm was written.\n"+line);
+        if(flag(line,"hmi_arm")) return "An arm is already active. Press Start store once now. A second arm was not written.\n"+line;
+        if(!flag(line,"manifest")) throw new IOException("NpmManager.manifest is not installed. No arm was written.\n"+line);
+        if(!flag(line,"trial")){
+            SshClient.Result armed=ssh.execute(command,guardScript("arm").getBytes(java.nio.charset.StandardCharsets.US_ASCII),300000);
+            if(armed.exitCode()!=0 || !armed.output().contains("ARMED:"))
+                throw new IOException("Could not prepare the one-shot trial (exit "+armed.exitCode()+").\n"+armed.output()+"\n"+armed.stderr());
+        }
+        SshClient.Result gate=ssh.execute(command,guardScript("gate").getBytes(java.nio.charset.StandardCharsets.US_ASCII),300000);
+        if(gate.exitCode()!=0 || !gate.output().contains("TRIAL_ALLOWED:"))
+            throw new IOException("The 60-second arm was not issued (exit "+gate.exitCode()+").\n"+gate.output()+"\n"+gate.stderr());
+        return "One start is allowed for 60 seconds. Press Start store once now. Autostart was not changed.\n"+gate.output().trim();
+    }
+    private static String guardScript(String action) throws IOException {
+        if(!action.equals("status") && !action.equals("arm") && !action.equals("gate")) throw new IOException("Refused guard action");
+        return "set -eu\nLC_ALL=C\nexport LC_ALL\n"+
+            "[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+
+            "tool=/fs/sda0/opt/nbtpm/nbtpm-boot-guard\n"+
+            "[ -f \"$tool\" ] && [ ! -L \"$tool\" ] && [ -x \"$tool\" ] || exit 44\n"+
+            "exec \"$tool\" "+action+"\n";
+    }
+    private static String guardLine(String output) throws IOException {
+        for(String line:output.split("\\r?\\n")) if(line.startsWith("trial=")) return line;
+        throw new IOException("Guard status was not recognized. No arm was written.\n"+output);
+    }
+    private static boolean flag(String line,String name) throws IOException {
+        String key=name+"=";int at=line.indexOf(key);
+        if(at<0 || at+key.length()>=line.length()) throw new IOException("Guard status is missing "+name+". No arm was written.");
+        char value=line.charAt(at+key.length());
+        if(value!='0' && value!='1') throw new IOException("Guard status has a bad "+name+" value. No arm was written.");
+        return value=='1';
+    }
     static java.util.List<String> listRemoved(SshClient ssh) throws Exception {
         ssh.requireWiredInstall();
         SshClient.Result probe=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
