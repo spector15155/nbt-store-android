@@ -122,6 +122,19 @@ class ReadScriptTests(unittest.TestCase):
             self.assertEqual(result.stderr,b"")
             self.assertIn(b"may not be installed yet",result.stdout)
 
+    def test_manager_diagnostics_expose_empty_logs_snapshot_and_only_bluetooth_metadata(self):
+        folder=self.root/'fs/sda1/opt/nbtpm';folder.mkdir(parents=True,mode=0o700)
+        (folder/'manager.log').write_bytes(b'')
+        frame=b'NBTPM-UI-CATALOG-2\n123 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0 0\nEND-NBTPM-UI-CATALOG\n'
+        (folder/'ui-catalog').write_bytes(frame)
+        result=self.run_script('LOGS');self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b'NBTPM-MANAGER-DIAG-2',result.stdout);self.assertIn(frame,result.stdout)
+        self.assertIn(b'NBTPM-BT-METADATA-1',result.stdout)
+        self.assertEqual((folder/'manager.log').read_bytes(),b'');self.assertEqual((folder/'ui-catalog').read_bytes(),frame)
+        source=(self.root/'read.sh').read_text()
+        self.assertNotRegex(source,r'(?:cat|dd|head|tail|stty) [^\n]*btspp')
+        self.assertNotIn('SppUuidRegister',source)
+
     def test_missing_plugin_directory_is_reported_without_printf(self):
         result=self.run_script("INVENTORY")
         self.assertEqual(result.returncode,0,result.stderr)

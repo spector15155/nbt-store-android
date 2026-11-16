@@ -155,9 +155,23 @@ final class QnxReadCommands {
                 String plugins="/fs/sda0/opt/hmi/ID5/data/ro/Plugins";
                 body=GUARD+"uname -s; uname -r; uname -m; uname -p\n"+check(plugins)+"[ \"$result\" = present ] || { echo \"Plugin directory: $result\"; exit 0; }\n[ -d "+quote(plugins)+" ] || exit 72\nls -1 "+quote(plugins)+"\n";break;
             case LOGS:
+                StringBuilder diagnostics=new StringBuilder(GUARD+"echo NBTPM-MANAGER-DIAG-2\nuname -n\necho 'Missing paths may not be installed yet.'\n"+
+                        check("/var/opt/nbtpm/manager.log")+"echo \"logical_log_state=$result\"\nif [ \"$result\" = unsafe_symlink ]; then exit 0; fi\n");
+                for(String file:new String[]{"/fs/sda0/opt/nbtpm/nbtpm","/usr/lib/ldqnx.so.2","/fs/sda1/opt/nbtpm/manager.log","/fs/sda1/opt/nbtpm/ui-catalog"}){
+                    diagnostics.append(check(file)).append("echo ").append(quote("path="+file)).append("\necho \"state=$result\"\n")
+                            .append("if [ \"$result\" = present ]; then ls -ldn ").append(quote(file)).append("; fi\n");
+                    if(file.endsWith("manager.log"))diagnostics.append("if [ \"$result\" = present ] && [ -f ").append(quote(file)).append(" ]; then tail -n 60 ").append(quote(file)).append("; fi\n");
+                    if(file.endsWith("ui-catalog"))diagnostics.append("if [ \"$result\" = present ] && [ -f ").append(quote(file)).append(" ]; then m=$(ls -ldn ").append(quote(file)).append("); set -- $m; case \"$5\" in ''|*[!0-9]*) ;; *) if [ \"$5\" -le 16384 ]; then cat ").append(quote(file)).append("; fi;; esac; fi\n");
+                }
+                diagnostics.append("echo NBTPM-BT-METADATA-1\necho 'Metadata only; no Bluetooth node is opened or read. Presence does not establish service ownership.'\n");
+                for(String node:new String[]{"/dev/","/net/hu-jacinto/dev/"})for(int i=0;i<8;i++){
+                    String serialNode=node+"btspp"+i;
+                    diagnostics.append("if [ -e ").append(quote(serialNode)).append(" ]; then ls -ldn ").append(quote(serialNode)).append("; fi\n");
+                }
+                body=diagnostics+"echo END-NBTPM-BT-METADATA\necho END-NBTPM-MANAGER-DIAG\n";break;
             case STATUS:
-                String target=kind==Kind.LOGS?"/var/opt/nbtpm/manager.log":"/var/opt/nbtpm/status";
-                body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Manager "+(kind==Kind.LOGS?"log":"status")+": $result (may not be installed yet)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\n"+(kind==Kind.LOGS?"tail -n 100 ":"cat ")+quote(target)+"\n";break;
+                String target="/var/opt/nbtpm/status";
+                body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Manager status: $result (may not be installed yet)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\ncat "+quote(target)+"\n";break;
             case STORE: body=storeBody();break;
             case COMPARE:
                 body=GUARD+check(COMPARE_FILES[index])+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(COMPARE_FILES[index])+" ] && [ -r "+quote(COMPARE_FILES[index])+" ] || exit 72\nexec cat "+quote(COMPARE_FILES[index])+"\n";

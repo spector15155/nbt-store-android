@@ -26,10 +26,10 @@ def build(manager):
         if marker not in binary:raise ValueError('Installer and store kit do not match: '+repr(marker))
     assets=ROOT/'app/src/main/assets';store=assets/'store';output=assets/'store-install';output.mkdir(exist_ok=True)
     (store/'manager.zip').write_bytes(archive)
-    (store/'metadata.properties').write_text(f'version=0.1.3-dev\narchive.sha256={hashlib.sha256(archive).hexdigest()}\nmanifest.sha256={digest}\n',newline='\n')
+    (store/'metadata.properties').write_text(f'version=0.1.4-dev\narchive.sha256={hashlib.sha256(archive).hexdigest()}\nmanifest.sha256={digest}\n',newline='\n')
     (output/'installer.bin').write_bytes(binary)
     (output/'metadata.properties').write_text(f'NBTPM-TRANSPORT-ASSET-1\nsha256={hashlib.sha256(binary).hexdigest()}\nsize={len(binary)}\n',newline='\n')
     (output/'kit.sha256').write_text(digest+'\n',newline='\n')
-    print('Bundled store 0.1.3-dev:',digest,'installer bytes:',len(binary))
+    print('Bundled store 0.1.4-dev:',digest,'installer bytes:',len(binary))
 
 if __name__=='__main__':build(ROOT.parent/'nbt-plugin-manager')
