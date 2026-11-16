@@ -2,7 +2,7 @@
 
 Install and update NBT Plugin Manager over USB-C Ethernet and ENET. Dark theme only. Independent project; no commits are required by the build.
 
-APK 0.14.40 also checks a retained preparation directory from an earlier failed installation. It must contain the complete pinned new kit and old helper copies, with an unchanged installed version and only the matching initial journal phase. The app restores and verifies read-only mode, preserves the old preparation, and starts a separate transaction. Incomplete, changed or advanced state stays blocked. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
+The installer also checks a retained preparation directory from an earlier failed installation. It must contain the complete pinned new kit and old helper copies, with an unchanged installed version and only the matching initial journal phase. The app restores and verifies read-only mode, preserves the old preparation, and starts a separate transaction. Incomplete, changed or advanced state stays blocked. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
 
 ## Install or update
 
@@ -11,11 +11,11 @@ APK 0.14.40 also checks a retained preparation directory from an earlier failed 
 3. Open Install and press **Install / update store**. The bundled store is selected automatically. Version also offers a local manager ZIP.
 4. Wait for the result. The app checks compatibility and inactive state, preserves the previous files and trial records, installs the paired kit and requests one trial launch. Autostart stays off. No automatic HU restart or repeated launch.
 
-The current APK is **0.14.40-dev**, with store **0.1.3-dev**: installed third-party plugins with icons and detail pages. System plugins and the store itself are hidden. Enabled and Autostart settings are currently read-only.
+The current APK is **0.14.42-dev**, with store **0.1.3-dev**: dynamic text uses `raDataModel`, and the Media entry previews the installed-plugin screen. System plugins and the store itself are hidden. Enabled and Autostart settings are currently read-only.
 
 If the store was opened since the last HU restart, restart the HU normally and leave the store unopened before updating. The app checks this automatically; no separate diagnostic/report step is required.
 
-The installer supports the reviewed firmware and either a fresh installation or the exact installed 0.1.2 baseline. Local ZIP selection remains available, but installation currently accepts only the same qualified 0.1.3 kit bundled with this APK. A changed ZIP needs a matching installer build. The new transaction and UI still need HU verification. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
+The installer supports the reviewed firmware and either a fresh installation or the exact installed 0.1.3 baseline. Local ZIP selection remains available, but installation currently accepts only the same qualified kit bundled with this APK. A changed ZIP needs a matching installer build. The new transaction and UI still need HU verification. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
 
 ## Old versions
 
