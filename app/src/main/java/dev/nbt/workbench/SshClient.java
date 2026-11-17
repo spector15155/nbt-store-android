@@ -96,7 +96,7 @@ final class SshClient implements AutoCloseable {
         try{code=runCommand(command,stdin,limited(output,bytes,65536),limited(error,bytes,65536),timeoutMillis);}
         catch(Exception e){commandObserver.accept(commandLabel(command),new Result(-1,output.toString("UTF-8"),error.toString("UTF-8")+"\n"+e.getClass().getSimpleName()+": "+e.getMessage()));throw e;}
         Result result=new Result(code,output.toString("UTF-8"),error.toString("UTF-8"));
-        commandObserver.accept(commandLabel(command),result);return result;
+        String label=commandLabel(command);commandObserver.accept(label,label.contains("HMI_MEMORY")||label.contains("SYSTEM_MEMORY")?new Result(code,MemorySummary.compact(result.output()),result.stderr()):result);return result;
     }
     Result streamRead(String command,OutputStream target,long limit,int timeoutMillis)throws Exception{
         if(!QnxReadCommands.allowed(command,true))throw new IOException("Only fixed firmware reads may stream over SSH");
@@ -223,6 +223,16 @@ final class SshClient implements AutoCloseable {
         MessageDigest remote=MessageDigest.getInstance("SHA-256");
         long read=shellTransfer(current,target.shellCommand(false),null,remote,local.length,180000);
         if(read!=local.length || !MessageDigest.isEqual(expected,remote.digest()))throw new IOException("Shell upload readback did not match source");
+    }
+    interface CompanionTransfer {int size();String digest();String upload();String readback();}
+    void uploadCompanionPayload(byte[] payload,CompanionTransfer target)throws Exception{
+        requireWiredInstall();
+        StringBuilder sourceHash=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(payload))sourceHash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        if(payload.length!=target.size() || payload.length>8*1024*1024 || !sourceHash.toString().equals(target.digest()))throw new IOException("Companion payload differs");
+        Session current=session;shellTransfer(current,target.upload(),payload,null,0,180000);
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");long size=shellTransfer(current,target.readback(),null,digest,payload.length,180000);
+        StringBuilder remoteHash=new StringBuilder();for(byte b:digest.digest())remoteHash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        if(size!=payload.length || !remoteHash.toString().equals(target.digest()))throw new IOException("Companion RAM readback mismatch; nothing launched");
     }
     private long shellTransfer(Session current,String command,byte[] stdin,MessageDigest sink,long outputLimit,int timeoutMillis)throws Exception {
         requireWiredInstall();

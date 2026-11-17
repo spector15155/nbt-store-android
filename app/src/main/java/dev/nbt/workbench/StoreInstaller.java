@@ -9,10 +9,17 @@ import java.util.function.Consumer;
 /** One explicit operation; the pinned native transaction owns backup, publication and trial. */
 final class StoreInstaller {
     record Result(String summary, boolean installed) {}
+    interface BeforeExecution { void save() throws Exception; }
+    static final class RejectedBeforePublication extends IOException {RejectedBeforePublication(String reason){super(reason);}}
     private StoreInstaller() {}
     static Result install(SshClient ssh, ManagerBundle.ImportedBundle kit,
                           TransportProbeBinary.Verified binary, String supportedDigest,
                           String operation, Consumer<String> progress, Consumer<String> record)throws Exception {
+        return install(ssh,kit,binary,supportedDigest,operation,progress,record,()->{});
+    }
+    static Result install(SshClient ssh, ManagerBundle.ImportedBundle kit,
+                          TransportProbeBinary.Verified binary, String supportedDigest,
+                          String operation, Consumer<String> progress, Consumer<String> record,BeforeExecution beforeExecution)throws Exception {
         ssh.requireWiredInstall();ManagerBundle.revalidate(kit);
         if(!supportedDigest.matches("[0-9a-f]{64}") || !kit.digest().equals(supportedDigest))
             throw new IOException("This ZIP has no qualified installation adapter in this APK. Select the bundled store or a ZIP of the same build.");
@@ -23,10 +30,20 @@ final class StoreInstaller {
         SshClient.Result processes=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0),null,15000);
         if(processes.exitCode()!=0)throw new IOException("Cannot identify HMI");
         int pid=pid(processes.output());
+        memory(ssh,remote,"before RAM upload",record);
         List<RecoveryRamTarget> payloads=new ArrayList<>();
         TransportRamTarget launcher=new TransportRamTarget(operation,remote,binary.sha256(),binary.bytes().length);
         boolean launcherClaimed=false,executed=false,completed=false;String cleanup="not needed";SshClient.Result result=null;
         try {
+            progress.accept("Checking the installed version, HMI and historical test markers before transferring the store...");
+            launcherClaimed=true;claim(ssh.execute(launcher.create(),null,15000));ssh.uploadTransportProbe(binary.bytes(),launcher);check(ssh,generation);
+            executed=true;result=ssh.execute(launcher.runStoreReview(pid),null,30000);check(ssh,generation);
+            record.accept("Read-only store precheck\nExit: "+result.exitCode()+"\n"+result.output()+"\n"+result.stderr());
+            if(result.exitCode()!=0)throw new IOException("Read-only precheck did not return a complete result. No installation was requested.");
+            Map<String,String> review=StoreReview.parse(result.output(),supportedDigest,pid);
+            if(review.get("status").equals("blocked"))throw new RejectedBeforePublication("Precheck blocked: "+review.get("reason")+". No store payloads or runtime requests were sent.");
+            if(review.get("status").equals("already_installed")){completed=true;return new Result("This exact store build is already installed. No files or startup permissions were changed. Use Already installed? for a separate guarded start after a normal HMI restart.",false);}
+            executed=false;result=null;
             progress.accept("Checking and transferring the selected store to temporary HU RAM...");
             for(File file:kit.files()){
                 check(ssh,generation);if(file.length()<1 || file.length()>1024*1024)throw new IOException("Store payload exceeds the RAM transfer limit");
@@ -36,14 +53,20 @@ final class StoreInstaller {
                 progress.accept("Transferring and verifying "+file.getName());ssh.uploadRecoveryProbe(bytes,target);
             }
             check(ssh,generation);ManagerBundle.revalidate(kit);
-            launcherClaimed=true;claim(ssh.execute(launcher.create(),null,15000));ssh.uploadTransportProbe(binary.bytes(),launcher);check(ssh,generation);
             progress.accept("Checking HU and inactive store, saving the previous version, installing files and sending one trial launch. Keep ENET connected.");
-            executed=true;result=ssh.execute(launcher.runStore(pid),null,120000);check(ssh,generation);
+            memory(ssh,remote,"before installer / HMI load",record);
+            beforeExecution.save();
+            executed=true;result=ssh.execute(launcher.runStoreAfterReview(pid),null,120000);check(ssh,generation);
             record.accept("Native store installation\nExit: "+result.exitCode()+"\n"+result.output()+"\nSTDERR:\n"+result.stderr());
             if(result.exitCode()!=0)throw new IOException("Store installer exited with "+result.exitCode()+". The operation was not repeated.");
             Map<String,String> frame=parse(result.output(),supportedDigest);
-            if(frame.get("status").equals("already_installed")){completed=true;return new Result("This store version is already installed. No files were replaced and no new launch was sent. If it does not open, check the previous operation in Activity.",false);}
-            if(!frame.get("status").equals("complete"))throw new IOException("Installation stopped: "+nativeFailure(result.stderr(),frame.get("stage")+" ("+frame.get("status")+")")+". See Activity for details. No automatic retry.");
+            if(frame.get("status").equals("already_installed")){completed=true;return new Result("This store version is already installed. After a normal HMI restart, turn CarPlay and Android Auto off and use Start installed store once. Installation does not replay a previous trial.",false);}
+            if(!frame.get("status").equals("complete")){
+                String reason="Installation stopped: "+nativeFailure(result.stderr(),frame.get("stage")+" ("+frame.get("status")+")")+". See Activity for details. No automatic retry.";
+                // Zero protocol counters do not exclude archival writes inside native preparation.
+                // Only the separate read-only review can prove a mutation-free refusal.
+                throw new IOException(reason);
+            }
             completed=true;
             return new Result("Store installed. The HU acknowledged the trial launch. Open NBT Plugin Manager in iDrive.\nAutostart is off. Previous files and trial records are retained. UI operation still needs your check on the HU.",true);
         }finally {
@@ -54,7 +77,14 @@ final class StoreInstaller {
                 if(launcherClaimed)try{clean(ssh.execute(launcher.cleanup(),null,15000));}catch(Exception error){cleanup="incomplete";}
             }else cleanup="unconfirmed; retained until normal HU restart";
             record.accept("Store operation "+operation+"\nKit: "+supportedDigest+"\nCompletion: "+completed+"\nRAM cleanup: "+cleanup);
+            if(cleanup.equals("confirmed") && generation==ssh.generation() && ssh.isEthernetConnection())memory(ssh,remote,"after result and RAM cleanup",record);
         }
+    }
+    static void memory(SshClient ssh,boolean remote,String stage,Consumer<String> record){
+        for(QnxReadCommands.Kind kind:new QnxReadCommands.Kind[]{QnxReadCommands.Kind.SYSTEM_MEMORY,QnxReadCommands.Kind.HMI_MEMORY})try{
+            SshClient.Result value=ssh.execute(QnxReadCommands.command(remote,kind,0),null,10000);
+            record.accept("Memory snapshot stage: "+stage+" / "+kind+"\nExit: "+value.exitCode()+". Compact data is recorded once by the SSH observer.");
+        }catch(Exception error){record.accept("Memory snapshot unavailable: "+stage+" / "+kind+" / "+error.getMessage());}
     }
     static int pid(String text)throws IOException {
         if(text.length()>8192)throw new IOException("Oversized process listing");
@@ -91,7 +121,7 @@ final class StoreInstaller {
             fields.put("status","already_installed");
         }
         if(fields.get("status").equals("complete") && !files)throw new IOException("Launch acknowledged without file installation");
-        return fields;
+        fields.put("files_installed",files?"1":"0");return fields;
     }
     private static void claim(SshClient.Result r)throws IOException {if(r.exitCode()!=0 || !r.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("Private RAM transfer claim failed");}
     private static void clean(SshClient.Result r)throws IOException {if(r.exitCode()!=0 || !r.output().trim().equals("NBTPM-RAM-CLEANED-1"))throw new IOException("RAM cleanup not confirmed");}

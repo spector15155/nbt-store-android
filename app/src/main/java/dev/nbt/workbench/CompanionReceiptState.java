@@ -1,0 +1,17 @@
+package dev.nbt.workbench;
+
+/** A query must never turn a sent/unknown commit back into permission to send it again. */
+final class CompanionReceiptState {
+    private CompanionReceiptState(){}
+    static String afterQuery(String previous,String response){
+        String first=response==null?"":response.split("\n",2)[0];
+        if(first.equals("complete") || first.equals("already_installed"))return "COMPLETE";
+        if(!canResumeTransfer(previous))return "COMMIT_SENT";
+        if(first.equals("verified"))return "TRANSFERRED";
+        if(first.equals("receiving"))return "RECEIVING";
+        return "COMMIT_SENT";
+    }
+    static boolean canResumeTransfer(String phase){
+        return phase.equals("TRANSFER_INTENT") || phase.equals("RECEIVING") || phase.equals("QUERY_FAILED") || phase.equals("TRANSFERRED");
+    }
+}

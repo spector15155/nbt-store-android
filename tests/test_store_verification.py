@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / "app/src/main/java/dev/nbt/workbench"
@@ -30,7 +31,7 @@ final class HmiBinaryCheck {
 }
 final class SshClient {
     record Result(int exitCode,String output,String stderr){}
-    String mode; long generation=1; int processReads; List<String> commands=new ArrayList<>();
+    Path baseline; String mode; long generation=1; int processReads; List<String> commands=new ArrayList<>();
     SshClient(String mode){this.mode=mode;}
     long generation(){return generation;}
     boolean isConnected(){return true;}
@@ -41,6 +42,7 @@ final class SshClient {
         if(!QnxReadCommands.allowed(command,false))throw new AssertionError("unexpected command");
         boolean remote=mode.equals("remote");
         if(command.equals(QnxReadCommands.command(remote,QnxReadCommands.Kind.PATH_LAYOUT,0)))return new Result(0,"NBTPM-PATH-LAYOUT-1\n/var -> /fs/sda1\nEND-NBTPM-PATH-LAYOUT\n","");
+        if(command.equals(QnxReadCommands.command(remote,QnxReadCommands.Kind.STORE_HISTORY,0))){StringBuilder out=new StringBuilder("NBTPM-STORE-HISTORY-1\n");for(String name:QnxReadCommands.HISTORY_NAMES)out.append("item=").append(name).append("\nstate=absent\n");return new Result(0,out+"END-NBTPM-STORE-HISTORY\n","");}
         if(command.equals(QnxReadCommands.command(remote,QnxReadCommands.Kind.INSTALLATION,0)))
             return new Result(0,"NBTPM-INSTALLATION-1\nplugin_install_lock="+(mode.equals("plugin-lock")?"present":"absent")+"\nEND-NBTPM-INSTALLATION\n","");
         if(command.equals(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0))){
@@ -67,7 +69,7 @@ final class SshClient {
             if(mode.equals("lost-session")&&i==2)generation++;
             if(mode.equals("missing")&&i==0)return new Result(71,"","");
             if(mode.equals("oversized")&&i==4)throw new IOException("read limit");
-            byte[] bytes=QnxReadCommands.INSTALLED_NAMES[i].getBytes("UTF-8");
+            byte[] bytes=mode.equals("baseline")?Files.readAllBytes(baseline.resolve(QnxReadCommands.INSTALLED_NAMES[i])):QnxReadCommands.INSTALLED_NAMES[i].getBytes("UTF-8");
             if(mode.equals("different")&&i==2)bytes[0]^=1;
             if(bytes.length>limit)throw new IOException("read limit");
             out.write(bytes);return new Result(0,"","");
@@ -79,10 +81,10 @@ public final class VerificationDriver {
     public static void main(String[] args)throws Exception {
         Path root=Paths.get(args[1]); List<File> files=new ArrayList<>();
         for(String name:QnxReadCommands.INSTALLED_NAMES){Path file=root.resolve(name);Files.writeString(file,name);files.add(file.toFile());}
-        SshClient ssh=new SshClient(args[0]);
+        SshClient ssh=new SshClient(args[0]);if(args.length>2)ssh.baseline=Paths.get(args[2]);
         try {
             StoreVerification.Result result=StoreVerification.collect(ssh,new ManagerBundle.ImportedBundle("a".repeat(64),files),"test",ignored->{},args[0].equals("firmware"));
-            System.out.print(result.report());
+            System.out.print("FILES_CONFIRMED="+result.filesConfirmed()+"\n"+result.report());
         }catch(java.io.InterruptedIOException expected){System.out.print("DISCARDED: "+expected.getMessage());}
     }
 }
@@ -98,7 +100,7 @@ class StoreVerificationTests(unittest.TestCase):
         driver = cls.root / "VerificationDriver.java"
         driver.write_text(STUBS, encoding="utf-8")
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(cls.root), str(driver),
-                        str(JAVA / "QnxReadCommands.java"), str(JAVA / "StoreVerification.java")], check=True, capture_output=True)
+                        *[str(JAVA/(name+".java")) for name in ["QnxReadCommands","StoreVerification","StoreHistory","StoreBaseline","StoreOperationState","MemorySummary"]]], check=True, capture_output=True)
 
     def collect(self, mode):
         with tempfile.TemporaryDirectory() as payload:
@@ -108,6 +110,7 @@ class StoreVerificationTests(unittest.TestCase):
     def test_all_files_match_but_old_logs_and_mapping_do_not_approve_startup(self):
         for mode in ("normal", "remote"):
             text = self.collect(mode)
+            self.assertIn("FILES_CONFIRMED=true",text)
             self.assertIn("Store files: 5 / 5 match", text)
             self.assertIn("Diagnostics: 4 / 4 match", text)
             self.assertIn("HMI: Observed (PID 123)", text)
@@ -120,12 +123,14 @@ class StoreVerificationTests(unittest.TestCase):
     def test_missing_unreadable_and_different_files_are_not_matches(self):
         for mode in ("missing", "oversized", "different"):
             text = self.collect(mode)
+            self.assertIn("FILES_CONFIRMED=false",text)
             self.assertIn("Store files: 4 / 5 match", text)
             self.assertIn("before repairing", text)
 
     def test_changed_hmi_cannot_be_reported_as_stable(self):
         for mode in ("restarted", "false-process", "pidin-error"):
             text = self.collect(mode)
+            self.assertIn("FILES_CONFIRMED=false",text)
             self.assertIn("HMI: Unconfirmed or changed", text)
             self.assertNotIn("HMI: Observed", text)
 
@@ -137,26 +142,40 @@ class StoreVerificationTests(unittest.TestCase):
     def test_recovery_marker_takes_priority_over_matching_files(self):
         for mode in ("pending", "plugin-lock"):
             text = self.collect(mode)
+            self.assertIn("FILES_CONFIRMED=false",text)
             self.assertIn("Recovery markers are present", text)
             self.assertNotIn("Files match and HMI was observed", text)
 
     def test_incomplete_marker_frame_is_reported_without_fabricated_state(self):
         text = self.collect("bad-markers")
+        self.assertIn("FILES_CONFIRMED=false",text)
         self.assertIn("Startup markers: Unavailable", text)
         self.assertIn("Startup markers unavailable or incomplete", text)
         self.assertIn("could not be read safely", text)
 
     def test_unsafe_marker_is_not_treated_as_absent(self):
         text = self.collect("unsafe-markers")
+        self.assertIn("FILES_CONFIRMED=false",text)
         self.assertIn("device_profile=unsafe_symlink", text)
         self.assertIn("Unreadable does not mean absent", text)
         self.assertNotIn("Next: Files match and HMI was observed", text)
+
+    def test_actual_previous_xml_is_hashed_with_independent_budget(self):
+        with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as selected:
+            with zipfile.ZipFile(ROOT.parent/'nbt-plugin-manager/build/ui-preview/previous-manager.zip') as archive:
+                archive.extractall(old)
+            self.assertEqual((Path(old)/'NpmManager.xml').stat().st_size,45600)
+            result=subprocess.run(['java','-cp',str(self.root),'dev.nbt.workbench.VerificationDriver','baseline',selected,old],check=True,capture_output=True,text=True)
+            self.assertIn('Approved predecessor: 9 / 9 match',result.stdout)
+            self.assertIn('Bytes read: 45600; result: approved baseline',result.stdout)
+            self.assertIn('The exact approved predecessor is intact',result.stdout)
+            self.assertNotIn('check failed',result.stdout)
 
     def test_full_check_includes_firmware_comparison(self):
         text = self.collect("firmware")
         self.assertIn("SYNTHETIC_FIRMWARE_COMPARISON", text)
         self.assertIn("PATH_LAYOUT", text)
-        self.assertIn("Filtered mapping snapshot", text)
+        self.assertIn("Mapping rows are not physical RAM totals", text)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ class AllowOneStartTests(unittest.TestCase):
   for name,body in {**shared.STUBS,'StartSession':SESSION,'StartDriver':DRIVER}.items():
    p=folder/(name+'.java');p.write_text(body,encoding='utf-8');sources.append(p)
   sources.append(ROOT/'tests/report-fixtures/com/jcraft/jsch/FakeAttrsFactory.java')
-  names=('SshClient','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','StagingTransaction','ManagerSetup','ManagerBundle','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository')
+  names=('SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','StagingTransaction','ManagerSetup','ManagerBundle','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository')
   sources.extend(JAVA/(name+'.java') for name in names)
   subprocess.run(['javac','-encoding','UTF-8','-cp',cls.classpath,'-d',str(folder),*map(str,sources)],check=True,capture_output=True)
 

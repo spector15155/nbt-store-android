@@ -20,8 +20,8 @@ import org.json.JSONObject;
 public final class ReportExportInstrumentation extends Instrumentation {
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     private static void require(boolean value,String reason){if(!value)throw new AssertionError(reason);}
-    private static Object field(Object instance,String name)throws Exception{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(instance);}
-    private static void field(Object instance,String name,Object value)throws Exception{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);field.set(instance,value);}
+    private static Object field(Object instance,String name)throws Exception{try{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(instance);}catch(NoSuchFieldException moved){Object session=field(instance,"session");return field(session,name);}}
+    private static void field(Object instance,String name,Object value)throws Exception{try{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);field.set(instance,value);}catch(NoSuchFieldException moved){field(field(instance,"session"),name,value);}}
     @Override public void onStart(){
         Bundle result=new Bundle();int resultCode=Activity.RESULT_CANCELED;MainActivity activity=null;Uri document=null;ActivityMonitor monitor=null;
         try{
@@ -43,7 +43,7 @@ public final class ReportExportInstrumentation extends Instrumentation {
             runOnMainSync(()->{
                 try{
                     field(screen,"lastHuReport",synthetic);
-                    WorkbenchUi ui=(WorkbenchUi)field(screen,"ui");ui.report(true,synthetic.summary());ui.select(4);
+                    WorkbenchUi ui=(WorkbenchUi)field(screen,"ui");ui.report(true,synthetic.summary());ui.select(WorkbenchUi.ACTIVITY);
                     require(ui.exportReport.isEnabled(),"Export must be available without SSH when a report exists");
                     ui.exportReport.performClick();
                 }catch(Exception e){throw new RuntimeException(e);}

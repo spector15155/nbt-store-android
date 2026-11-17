@@ -38,7 +38,7 @@ class StoreUnloadProbeTests(unittest.TestCase):
   jar=next((ROOT/'.gradle-user/caches/modules-2/files-2.1/com.github.mwiede/jsch/0.2.26').rglob('jsch-0.2.26.jar'));cls.cp=os.pathsep.join((str(folder),str(jar)));sources=[]
   for name,body in {**shared.STUBS,'UnloadSession':SESSION,'UnloadDriver':DRIVER,'UnloadFrameDriver':FRAME_DRIVER}.items():
    path=folder/(name+'.java');path.write_text(body,encoding='utf-8');sources.append(path)
-  sources.extend(JAVA/(name+'.java') for name in ['StoreUnloadProbe','StoreInstaller','ManagerBundle','SshClient','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','RegisteredStoreStart','BootstrapPreflight','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'])
+  sources.extend(JAVA/(name+'.java') for name in ['StoreUnloadProbe','StoreInstaller','StoreReview','ManagerBundle','SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','RegisteredStoreStart','BootstrapPreflight','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'])
   result=subprocess.run(['javac','-encoding','UTF-8','-cp',cls.cp,'-d',str(folder),*map(str,sources)],capture_output=True)
   if result.returncode:raise AssertionError(result.stderr.decode('utf-8','replace'))
  def parse(self,frame):

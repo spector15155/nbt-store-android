@@ -120,7 +120,7 @@ class ReadScriptTests(unittest.TestCase):
             result=self.run_script(kind)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stderr,b"")
-            self.assertIn(b"may not be installed yet",result.stdout)
+            self.assertIn(b"installation is checked separately" if kind=="STATUS" else b"may not be installed yet",result.stdout)
 
     def test_manager_diagnostics_expose_empty_logs_snapshot_and_only_bluetooth_metadata(self):
         folder=self.root/'fs/sda1/opt/nbtpm';folder.mkdir(parents=True,mode=0o700)
@@ -271,6 +271,21 @@ class ReadScriptTests(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertIn(expected,result.stdout)
             self.assertEqual(result.stderr,b"")
+
+    def test_history_is_bounded_and_missing_does_not_fabricate_contents(self):
+        result=self.run_script('STORE_HISTORY');self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.count(b'state=absent'),8)
+        self.assertNotIn(b'BEGIN-CONTENT',result.stdout)
+        folder=self.root/'var/opt/nbtpm';folder.mkdir(parents=True)
+        marker=folder/'store-unload-attempt';marker.write_bytes(b'historical fixture\n')
+        # Model root-owned QNX metadata explicitly on NTFS, then exercise the real shell branches.
+        ls=self.bin/'ls';ls.write_text('#!/bin/sh\ncase "$2" in *store-unload-attempt) echo "-rw------- 1 0 0 ${HISTORY_FIXTURE_SIZE-19} Jan 1 2026 $2";; *) exec /bin/ls "$@";; esac\n',newline='\n');ls.chmod(0o755)
+        result=self.run_script('STORE_HISTORY');self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b'item=store-unload-attempt\nstate=present\nBEGIN-CONTENT\nhistorical fixture\nEND-CONTENT',result.stdout.replace(b'\r\n',b'\n'))
+        ls.write_text('#!/bin/sh\ncase "$2" in *store-unload-attempt) echo "-rw------- 1 0 0 4097 Jan 1 2026 $2";; *) exec /bin/ls "$@";; esac\n',newline='\n')
+        result=self.run_script('STORE_HISTORY');self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn(b'state=oversized',result.stdout);self.assertNotIn(b'historical fixture',result.stdout)
+        self.assertEqual(marker.read_bytes(),b'historical fixture\n')
 
     def test_launcher_probe_lists_no_bodies_when_tools_are_missing(self):
         result=self.run_script("LAUNCHER")

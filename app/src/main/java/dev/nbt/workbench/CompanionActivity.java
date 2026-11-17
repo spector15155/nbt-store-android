@@ -1,0 +1,564 @@
+package dev.nbt.workbench;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+/** Catalog launcher. All vehicle operations use the enrolled TLS service; no implicit startup. */
+public final class CompanionActivity extends Activity implements CompanionScreen.Listener {
+    private static final int SETUP_REQUEST=500, SAVE_LOG=502, BLUETOOTH_PERMISSION=503;
+    private static final String PREFS="nbt_companion_activity";
+    private CompanionSession session;
+    private ExecutorService worker;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Runnable freshnessTick=this::checkConnectionFreshness;
+    private CompanionScreen screen;
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        session=(CompanionSession)getLastNonConfigurationInstance();boolean reattached=session!=null;
+        if(session==null)session=new CompanionSession();EnetWorkspace.acquire(session.enetOwner);worker=session.task.executor;
+        session.owner=new java.lang.ref.WeakReference<>(this);
+        getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        session.sessionLog=SessionLog.open(getFilesDir(),appVersion());
+        if(session.catalog==null)session.catalog=new CatalogRepository();
+        session.selectedAddress=getPreferences(MODE_PRIVATE).getString("selected_hu_address",null);
+        if(!reattached)loadLease();
+        screen=new CompanionScreen(this,this);
+        setContentView(screen.getView());
+        screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
+        screen.setConnection("Bluetooth is not connected",false,true);
+        if(state!=null && state.getInt("store_tab",0)==1)screen.showSettings();
+        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
+        session.sessionLog.record("LIFECYCLE","Companion attached","controller="+session.id+" retained="+reattached+" busy="+session.task.snapshot().busy()+". No implicit agent startup or connection.");
+        String savedArchive=state==null?null:state.getString("store_archive_path");
+        session.task.attach(this,this::renderTask);
+        if(!reattached){if(savedArchive!=null&&state.getBoolean("local_store",false))restoreLocalStore(savedArchive);else useBundledStore(false);refreshCatalog();}
+        else{renderSession();if(session.navigation!=null)screen.restoreNavigation(session.navigation);}
+        if(state!=null&&!reattached)screen.restoreNavigation(state.getBundle("navigation"));
+    }
+
+    private String appVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(),0).versionName; }
+        catch(Exception e) { return "unknown"; }
+    }
+
+    private SharedPreferences prefs() { return getSharedPreferences(PREFS,MODE_PRIVATE); }
+
+    private void loadLease() {
+        SharedPreferences p=prefs(); String leaseId=p.getString("lease_session",null),pin=p.getString("lease_pin",null); long expiry=p.getLong("lease_expiry",0);
+        try { session.lease=leaseId==null||pin==null?null:new BluetoothCompanion.Lease(leaseId,pin,expiry); }
+        catch(IllegalArgumentException e) { session.lease=null; }
+        if(session.lease!=null&&session.lease.expired()) { session.lease=null; p.edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").apply(); }
+    }
+
+    private boolean saveLease(BluetoothCompanion.Lease value) {
+        if(value==null) return false;
+        session.lease=value;
+        boolean saved=prefs().edit().putString("lease_session",value.session()).putString("lease_pin",value.serverCertificateSha256())
+                .putLong("lease_expiry",value.expiresUtcMillis()).commit();
+        screen.setAgentState(saved&&!value.expired(),formatUtc(value.expiresUtcMillis()));
+        session.sessionLog.record("COMPANION","Temporary enrollment",saved?"Session expires UTC "+formatUtc(value.expiresUtcMillis()):"Phone could not save enrollment receipt");
+        return saved;
+    }
+
+    private void refreshCatalog() {
+        if(session.catalogBusy)return;session.catalogBusy=true;session.catalogFailed=false;screen.setCatalogLoading();
+        session.catalogWorker.execute(()->{
+            try{
+                List<CatalogRelease> latest=session.catalog.refresh();
+                session.sessionLog.record("CATALOG","Release catalog refreshed",session.catalog.refreshSummary());
+                session.catalogNote=session.catalog.hasRejectedReleases()?"Published releases exist, but some do not match this store format. See the session log for details.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogBusy=false;session.catalogFailed=false;
+                for(CatalogRelease release:latest){File cached=new File(getFilesDir(),"catalog-cache/"+release.id+"-"+release.version+".zip");if(cached.isFile()&&cached.length()==release.assetSize&&sha256(cached).equals(release.assetDigest))session.downloads.put(release.id,release.version);}
+                postCurrent(CompanionActivity::renderSession);
+            }catch(Exception error){session.sessionLog.record("ERROR","Catalog refresh",safeMessage(error));session.catalogBusy=false;session.catalogFailed=true;postCurrent(CompanionActivity::renderSession);}
+
+        });
+    }
+
+    @Override public void onRefreshCatalog() { refreshCatalog(); }
+
+    @Override public void onOpenEnetConnection(){launchWorkbench(WorkbenchUi.CONNECT);}
+    @Override public void onStartTemporaryAgent() { launchEnetSetup(); }
+    @Override public void onDisconnectBluetooth(){if(!session.taskBusy)markDisconnected("Disconnected from the head unit. The temporary agent is left running until it stops or expires.");}
+    @Override public void onOpenEnetInstallation(){launchWorkbench(WorkbenchUi.INSTALL);}
+    @Override public void onReviewOperation(){
+        StoreOperationState previous=new StoreOperationJournal(getApplicationContext()).read();
+        if(previous.target.startsWith("BT:")){
+            BluetoothCompanion connection=session.bluetooth;
+            if(connection==null||!connection.isConnected()){screen.showMessage("Connect the original Bluetooth session, then review its operation. No commit will be replayed.");return;}
+            runWorker("Checking previous Bluetooth operation",()->queryUncertainOperation(connection),null);
+        }else launchWorkbench(WorkbenchUi.INSTALL,true);
+    }
+    @Override public void onOpenDiagnostics(){launchWorkbench(WorkbenchUi.ACTIVITY);}
+    private void launchWorkbench(int page){launchWorkbench(page,false);}
+    private void launchWorkbench(int page,boolean review){
+        if(session.taskBusy)return;
+        Intent intent=new Intent(this,MainActivity.class).putExtra("managed_workspace",true).putExtra("workbench_screen",page).putExtra("review_operation",review);
+        startActivity(intent);
+    }
+
+    private void launchEnetSetup() {
+        if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
+        Intent intent=new Intent(this,MainActivity.class).putExtra("managed_workspace",true).putExtra("workbench_screen",WorkbenchUi.CONNECT).putExtra("companion_setup",true);
+        try{startActivityForResult(intent,SETUP_REQUEST);}catch(Exception e){screen.showMessage("Could not open ENET setup: "+safeMessage(e));}
+    }
+
+    @Override public void onActivityResult(int requestCode,int resultCode,Intent data) {
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==SETUP_REQUEST) {
+            if(resultCode!=RESULT_OK||data==null) { screen.showMessage("ENET setup closed. The temporary agent was not confirmed."); return; }
+            String session=data.getStringExtra("companion_session"),pin=data.getStringExtra("companion_server_pin");
+            long expiry=data.getLongExtra("companion_expires",0);
+            try {
+                BluetoothCompanion.Lease value=new BluetoothCompanion.Lease(session,pin,expiry);
+                if(value.expired()||!saveLease(value)) throw new IOException("The temporary enrollment is expired or could not be saved");
+                screen.showMessage("Temporary agent enrollment confirmed. Select the paired HU and connect over Bluetooth.");
+            } catch(Exception e) { screen.showMessage("ENET did not return a valid temporary enrollment: "+safeMessage(e)); }
+            return;
+        }
+
+        if(requestCode==SAVE_LOG) {
+            byte[] bytes=session.pendingLog; session.pendingLog=null;
+            if(resultCode!=RESULT_OK||data==null||data.getData()==null||bytes==null) { session.sessionLog.record("EXPORT","Session log export cancelled",""); return; }
+            Uri uri=data.getData();
+            runWorker("Saving session log",()->{
+                try(OutputStream output=getContentResolver().openOutputStream(uri,"wt")) { if(output==null)throw new IOException("Cannot open selected destination"); output.write(bytes); output.flush(); }
+                return "Session log saved to the selected document. Nothing was sent automatically.";
+            },null);
+        }
+    }
+
+    @Override public void onSelectHeadUnit() {
+        if(session.taskBusy)return;
+        if(session.bluetooth!=null)markDisconnected("Selecting a different or confirmed paired HU closed the previous Bluetooth connection and cleared its live inventory snapshot.");
+        if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},BLUETOOTH_PERMISSION); return;
+        }
+        showPairedDevices();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+        if(requestCode==BLUETOOTH_PERMISSION) {
+            if(grantResults.length>0&&grantResults[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) showPairedDevices();
+            else screen.showMessage("Nearby devices permission is required to list paired HU devices.");
+        }
+    }
+
+    private void showPairedDevices() {
+        try {
+            List<BluetoothCompanion.Device> devices=BluetoothCompanion.devices(this);
+            if(devices.isEmpty()) {
+                screen.showMessage("No paired Bluetooth devices found. Pair the HU in Android Bluetooth settings, then select it here.");
+                try { startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); } catch(Exception ignored) { }
+                return;
+            }
+            String[] labels=new String[devices.size()];
+            for(int i=0;i<devices.size();i++) labels[i]=devices.get(i).name()+" · "+devices.get(i).address();
+            new AlertDialog.Builder(this).setTitle("Select paired head unit").setItems(labels,(dialog,which)->{
+                String chosen=devices.get(which).address();
+                boolean changed=!chosen.equals(session.selectedAddress);
+                if(changed) markDisconnected("Selected a different paired device. Refresh its HU inventory after connecting.");
+                session.selectedAddress=chosen;
+                getPreferences(MODE_PRIVATE).edit().putString("selected_hu_address",session.selectedAddress).putString("selected_hu_name",devices.get(which).name()).apply();
+                screen.setHeadUnit(devices.get(which).name());
+                session.sessionLog.record("BLUETOOTH","Selected paired device",devices.get(which).name());
+                screen.showMessage("Selected "+devices.get(which).name()+". Connect to the enrolled store service when the temporary agent is active.");
+            }).setNegativeButton("Cancel",null).show();
+        } catch(Exception e) { screen.showMessage("Could not list paired devices: "+safeMessage(e)); }
+    }
+
+    @Override public void onConnectBluetooth() {
+        if(session.taskBusy)return;
+        if(session.lease==null||session.lease.expired()) { screen.showMessage("The temporary agent enrollment is missing or expired. Start the agent over ENET first."); launchEnetSetup(); return; }
+        if(session.selectedAddress==null) { onSelectHeadUnit(); return; }
+        runWorker("Connecting to paired HU",()->{
+            markDisconnected("Connecting to the selected paired HU; previous inventory is stale.");
+            BluetoothCompanion connection=BluetoothCompanion.connect(this,session.selectedAddress,session.lease);
+            session.bluetooth=connection;
+            CompanionClient.Status connectedStatus=connection.call(()->connection.client().status(),30000);
+            CompanionClient.Inventory fresh=connection.call(()->connection.client().inventory(),30000);
+            Map<String,String> versions=new HashMap<>();
+            for(CompanionClient.Plugin plugin:fresh.plugins()) versions.put(plugin.id(),plugin.version());
+            String operationReport=queryUncertainOperation(connection);
+            if(!connection.isConnected())throw new IOException("Connection closed while querying the previous operation");
+            session.inventory=fresh.omitted()==0?Map.copyOf(versions):Map.of();
+            session.inventoryConfirmed=fresh.omitted()==0;
+            session.status=connectedStatus;
+            main.post(()->{
+                if(isFinishing())return;
+                screen.setConnection("Connected · "+session.selectedAddress,true,false);
+                screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed);
+                screen.setAgentState(!session.lease.expired(),formatUtc(session.lease.expiresUtcMillis()));
+                String summary="Connected. Confirmed inventory has "+fresh.plugins().size()+" managed entries"+(fresh.omitted()>0?" and "+fresh.omitted()+" omitted entries; install state is incomplete.":".");
+                if(!operationReport.isEmpty())summary+="\nPrevious Bluetooth operation query: "+operationReport;
+                if(connectedStatus.storeMapping()==1){summary+="\nThe store library is loaded. Store update is unavailable until the HMI is restarted normally and the store is left unopened.";}
+                else if(connectedStatus.storeMapping()==2){summary+="\nStore mapping is unknown; store updates are disabled.";}
+                if(!connectedStatus.mutationsAvailable())summary+="\nHU reports mutations unavailable.";
+                screen.showMessage(summary);
+                for(CatalogRelease release:session.releases) screen.setAppSupport(release.id,false,false,"You can download this app to your phone. Installing or removing it on the head unit is not available yet.");
+                session.sessionLog.record("BLUETOOTH","Connected to HU","Inventory rows="+fresh.plugins().size()+", omitted="+fresh.omitted()+", store mapping="+connectedStatus.storeMapping()+", mutations="+connectedStatus.mutationsAvailable());
+            });
+            return null;
+        },()->markBluetoothFailure("Bluetooth connection or read-only inventory failed."));
+    }
+
+    @Override public void onRefreshInventory() {
+        BluetoothCompanion connection=session.bluetooth;
+        if(connection==null||!connection.isConnected()) { screen.showMessage("Connect Bluetooth before refreshing HU inventory."); return; }
+        runWorker("Refreshing HU inventory",()->{
+            CompanionClient.Status current=connection.call(()->connection.client().status(),30000);
+            CompanionClient.Inventory fresh=connection.call(()->connection.client().inventory(),30000);
+            Map<String,String> versions=new HashMap<>(); for(CompanionClient.Plugin plugin:fresh.plugins())versions.put(plugin.id(),plugin.version());
+            session.inventoryConfirmed=fresh.omitted()==0; session.inventory=session.inventoryConfirmed?Map.copyOf(versions):Map.of();
+            session.status=current;
+            main.post(()->{
+                if(connection!=session.bluetooth)return;
+                screen.setConnection("Connected · "+session.selectedAddress,true,false);
+                screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed);
+                screen.showMessage(fresh.omitted()==0?"HU inventory refreshed from a confirmed response."+(current.storeMapping()==1?" The store library is loaded; leave it unopened and restart the HMI normally before a store update.":current.storeMapping()==2?" Store mapping is unknown; Bluetooth store updates are disabled.":""):
+                        "HU inventory response omitted "+fresh.omitted()+" rows; the snapshot is incomplete and package actions remain disabled.");
+            });
+            return null;
+        },()->markBluetoothFailure("HU inventory refresh failed; the previous snapshot is stale."));
+    }
+
+    private String queryUncertainOperation(BluetoothCompanion connection) {
+        PendingReceipt receipt=PendingReceipt.read(prefs());
+        if(receipt==null||receipt.phase.equals("COMPLETE"))return "";
+        if(receipt.offer==null)return "A saved operation receipt is malformed. It cannot be replayed or queried; inspect the session log before another update.";
+        if(session.lease==null||!receipt.leaseSession.equals(session.lease.session())) return "Previous operation belongs to another temporary session. No query or replay was attempted; inspect the phone receipt and HU state over ENET.";
+        if(receipt.phase.equals("QUERY_FAILED")) return "The previous read-only operation query failed. No mutation was repeated; the exact receiving operation may be resumed only by explicit user action.";
+        try {
+            String result=connection.call(()->connection.client().operation(receipt.offer),30000);
+            PendingReceipt queried=receipt.withQuery(result,Instant.now().toString());
+            if(queried.phase.equals("COMPLETE")){StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());StoreOperationState s=journal.read();if(s.operation.equals(receipt.offer.operation())&&s.target.equals("BT:"+session.lease.serverCertificateSha256()))journal.save(s.with(StoreOperationState.Phase.COMPLETE));}
+            if(!queried.save(prefs()))return "State queried but the phone receipt update failed; no operation was replayed.";
+            session.sessionLog.record("BLUETOOTH","Queried prior operation",receipt.offer.operation()+"\nHU state: "+result);
+            return receipt.offer.operation()+" state: "+result+". No transfer or commit was retried.";
+        } catch(Exception e) {
+            if(receipt.phase.equals("TRANSFER_INTENT")||receipt.phase.equals("RECEIVING")) {
+                PendingReceipt failed=new PendingReceipt(receipt.offer,"QUERY_FAILED",safeMessage(e),Instant.now().toString(),safeMessage(e),receipt.leaseSession);
+                failed.save(prefs());
+            }
+            session.sessionLog.record("BLUETOOTH","Prior operation query failed",receipt.offer.operation()+"\n"+safeMessage(e));
+            return receipt.offer.operation()+" could not be queried. No transfer or commit was retried.";
+        }
+    }
+
+    private void markBluetoothFailure(String message) {
+        BluetoothCompanion previous=session.bluetooth; session.bluetooth=null; session.status=null; session.inventoryConfirmed=false; session.inventory=Map.of();
+        if(previous!=null)previous.close();
+        postCurrent(current->{current.renderSession();current.screen.showMessage(message+" The previous HU snapshot is stale. No operation was retried.");});
+    }
+
+    @Override public void onDownload(String appId) {
+        if(session.taskBusy)return;
+        CatalogRelease release=null; for(CatalogRelease candidate:session.releases)if(candidate.id.equals(appId)){release=candidate;break;}
+        if(release==null){screen.showMessage("This release is no longer in the current catalog. Refresh before downloading.");return;}
+        CatalogRelease selected=release;
+        session.downloading=true;
+        runWorker("Downloading and verifying "+selected.name,()->{try{
+            File cache=new File(getFilesDir(),"catalog-cache");
+            if(!cache.isDirectory()&&!cache.mkdirs())throw new IOException("Cannot create private catalog cache");
+            CatalogPackage verified=session.catalog.download(selected,cache,session.cancelDownload::get,n->session.task.message("Downloading "+selected.name+": "+n+" / "+selected.assetSize+" bytes"));
+            session.downloads.put(verified.release.id,verified.packageVersion);
+            main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setDownloaded(verified.release.id,verified.packageVersion);});
+            session.sessionLog.record("CATALOG","Package downloaded and verified",verified.release.id+" "+verified.packageVersion+"\nAsset SHA-256: "+verified.release.assetDigest+"\nBytes: "+verified.release.assetSize+"\nKind: "+verified.kind);
+            return "Downloaded "+verified.release.name+" "+verified.packageVersion+". Verified and saved on this phone. Installation on the head unit is not available yet.";
+            }catch(Exception error){if(session.cancelDownload.get())return "Download cancelled. Previous verified downloads are kept. No vehicle operation was involved.";throw error;}finally{session.downloading=false;}
+        },null);
+    }
+
+    @Override public void onInstall(String appId) { screen.showMessage("HU plugin installation is unavailable until a reviewed native transaction adapter is connected. You can download and verify the package first."); }
+    @Override public void onUpdate(String appId) { onInstall(appId); }
+    @Override public void onRemove(String appId) { screen.showMessage("HU package removal is unavailable until a reviewed native management adapter is connected."); }
+
+    private void useBundledStore(boolean announce) {
+        session.selectionError="";
+        runWorker("Verifying bundled store kit",()->{
+            File cache=getDir("companion-store",MODE_PRIVATE);
+            BundledStore.Loaded loaded=BundledStore.load(getAssets().open("store/manager.zip"),getAssets().open("store/metadata.properties"),cache);
+            File raw=new File(cache,"bundled-"+loaded.digest()+".zip");
+            copyVerified(getAssets().open("store/manager.zip"),raw,65L*1024*1024,loaded.digest());
+            ManagerBundle.revalidate(loaded.bundle());StoreKitSupport.require(loaded.bundle().digest(),StoreKitSupport.read(getAssets().open("store-install/kit.sha256")));session.selectionError="";session.storeBundle=loaded.bundle(); session.storeArchive=raw; session.storeVersion=loaded.version();
+            main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setStoreKit("Bundled · "+loaded.version()+"\nVerified and included with this app",false);});
+            session.sessionLog.record("STORE","Bundled store kit ready",loaded.version()+"\nArchive SHA-256: "+loaded.digest());
+            return announce?"Bundled version selected. Open the ENET installer to continue.":null;
+        },null);
+    }
+
+    private void restoreLocalStore(String path){
+        screen.setStoreKit("Restoring selected ZIP...",true);
+        runWorker("Checking selected ZIP",()->{
+            File archive=new File(path);File folder=getDir("companion-store",MODE_PRIVATE).getCanonicalFile();
+            if(java.nio.file.Files.isSymbolicLink(archive.toPath())||!folder.equals(archive.getCanonicalFile().getParentFile())||!archive.isFile()||archive.length()>65L*1024*1024)throw new IOException("The selected ZIP is unavailable. Open store setup and choose the ZIP again.");
+            ManagerBundle.ImportedBundle imported;try(InputStream in=new FileInputStream(archive)){imported=StorePackageSelection.importZip(in,folder,StoreKitSupport.read(getAssets().open("store-install/kit.sha256"))).bundle();}
+            ManagerBundle.revalidate(imported);StoreKitSupport.require(imported.digest(),StoreKitSupport.read(getAssets().open("store-install/kit.sha256")));session.selectionError="";session.storeBundle=imported;session.storeArchive=archive;session.storeVersion="local-"+sha256(archive).substring(0,12);
+            main.post(()->{if(!isDestroyed())screen.setStoreKit("Local ZIP · verified\nSelected package restored",true);});return null;
+        },()->{screen.setStoreKit("Selected ZIP unavailable · choose it again",true);screen.showMessage("The previous ZIP could not be restored. Open store setup to choose it again or select the bundled version. Nothing was sent to the HU.");});
+    }
+
+    @Override public void onUpdateStore() {
+        if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){screen.showMessage("A store operation is unresolved. Reconnect its original transport to check the saved result. No Bluetooth mutation was sent.");return;}
+        if(session.taskBusy) { screen.showMessage("Wait for the current operation to finish."); return; }
+        BluetoothCompanion connection=session.bluetooth; CompanionClient.Status observed=session.status;
+        if(session.storeArchive==null||session.storeBundle==null) { screen.showMessage("Choose and verify the bundled store kit or a local store ZIP first."); return; }
+        if(connection==null||!connection.isConnected()||observed==null) { screen.showMessage("Connect to the enrolled HU before offering a store kit."); return; }
+        if(!session.inventoryConfirmed) { screen.showMessage("Refresh a complete confirmed HU inventory before offering a store kit."); return; }
+        if(observed.storeMapping()==1) { screen.showMessage("The store library is loaded. Leave the store unopened and restart the HMI normally before offering a store update."); return; }
+        if(observed.storeMapping()!=0) { screen.showMessage("Store mapping is unknown. This HU cannot safely accept a store update over Bluetooth."); return; }
+        if(!observed.mutationsAvailable()) { screen.showMessage("The HU agent reports mutations unavailable. No store bytes were offered."); return; }
+        if(session.storeArchive.length()>CompanionProtocol.MAX_ARCHIVE) { screen.showMessage("This store ZIP exceeds the Bluetooth offer limit. No bytes were sent."); return; }
+        String archiveHash;
+        try { ManagerBundle.revalidate(session.storeBundle); archiveHash=sha256(session.storeArchive); }
+        catch(Exception e) { screen.showMessage("The selected store kit changed or is invalid: "+safeMessage(e)); return; }
+        PendingReceipt old=PendingReceipt.read(prefs());
+        if(old!=null&&!old.phase.equals("COMPLETE")) {
+            if(old.offer==null) { screen.showMessage("The saved Bluetooth operation receipt is malformed. No retry is allowed; inspect the HU state over ENET."); return; }
+            if(!Objects.equals(old.leaseSession,session.lease.session())) { screen.showMessage("The previous store operation belongs to a different temporary agent session. No query or replay is allowed from this session."); return; }
+            if(!sameStoreOffer(old.offer,archiveHash,(int)session.storeArchive.length(),session.storeVersion)) { screen.showMessage("A different store archive is selected while another operation is unresolved. Keep the matching kit selected and query its operation first."); return; }
+            if(old.phase.equals("TRANSFERRED")) { confirmStoreCommit(connection,old.offer,session.lease.expiresUtcMillis()); return; }
+            if(old.phase.equals("RECEIVING")||old.phase.equals("TRANSFER_INTENT")||old.phase.equals("QUERY_FAILED")) {
+                new AlertDialog.Builder(this).setTitle("Resume store transfer?")
+                        .setMessage("The HU reports this exact store operation is still receiving bytes. Resume its existing operation with the same archive and session? No new operation ID will be created.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Resume transfer",(d,w)->resumeStoreTransfer(connection,old)) .show();
+                return;
+            }
+            screen.showMessage("Previous Bluetooth operation state is unresolved ("+old.phase+"). Its receipt blocks new store updates. No transfer or commit will be replayed."); return;
+        }
+        CompanionClient.Offer offer;
+        try { offer=new CompanionClient.Offer(ManagerSetup.newOperation(),archiveHash,(int)session.storeArchive.length(),"store","NpmManager",session.storeVersion); }
+        catch(IllegalArgumentException e) { screen.showMessage("The store kit cannot be offered: "+safeMessage(e)); return; }
+        PendingReceipt receipt=new PendingReceipt(offer,"TRANSFER_INTENT","",Instant.now().toString(),"",session.lease.session());
+        if(!receipt.save(prefs())) { screen.showMessage("Phone could not save the durable operation receipt. Nothing was sent."); return; }
+        startStoreTransfer(connection,offer,session.lease.expiresUtcMillis(),session.lease.session());
+    }
+
+    private boolean sameStoreOffer(CompanionClient.Offer offer,String digest,int size,String version) {
+        return offer.kind().equals("store")&&offer.app().equals("NpmManager")&&offer.digest().equals(digest)&&offer.size()==size&&offer.version().equals(version);
+    }
+
+    private void resumeStoreTransfer(BluetoothCompanion connection,PendingReceipt old) {
+        if(connection!=session.bluetooth||!connection.isConnected()||session.lease==null||session.lease.expired()||!old.leaseSession.equals(session.lease.session())) { screen.showMessage("The original temporary session is no longer active. No transfer was resumed."); return; }
+        PendingReceipt intent=new PendingReceipt(old.offer,"TRANSFER_INTENT",old.reply,Instant.now().toString(),old.query,old.leaseSession);
+        if(!intent.save(prefs())) { screen.showMessage("Could not update the durable transfer receipt. No transfer was resumed."); return; }
+        startStoreTransfer(connection,old.offer,session.lease.expiresUtcMillis(),session.lease.session());
+    }
+
+    private void startStoreTransfer(BluetoothCompanion connection,CompanionClient.Offer offer,long sessionExpiry,String sessionId) {
+        File archive=session.storeArchive;
+        runWorker("Transferring verified store kit",()->{
+            session.sessionLog.record("STORE","Bluetooth store offer",offer.operation()+"\nKit SHA-256: "+offer.digest()+"\nSize: "+offer.size()+"\nSession: "+sessionId);
+            connection.call(()->{ connection.client().transfer(offer,archive,n->session.task.message("Transferring store kit · "+n+" / "+offer.size()+" bytes")); return null; },180000);
+            PendingReceipt transferred=new PendingReceipt(offer,"TRANSFERRED","",Instant.now().toString(),"",sessionId);
+            if(!transferred.save(prefs()))throw new IOException("Transfer completed, but phone receipt could not be saved; do not retry. Query operation state after reconnecting.");
+            postCurrent(current->current.confirmStoreCommit(connection,offer,sessionExpiry));
+            return "Verified store kit transferred to the HU staging service. Review and confirm the one commit action.";
+        },()->markBluetoothFailure("Store transfer stopped. Reconnect and query the saved operation; no transfer or commit will be replayed."));
+    }
+
+    private void confirmStoreCommit(BluetoothCompanion connection,CompanionClient.Offer offer,long sessionExpiry) {
+        if(isFinishing()||isDestroyed()||connection!=session.bluetooth||!connection.isConnected()) { screen.showMessage("The Bluetooth session changed after transfer. Query the operation after reconnecting; no commit was sent."); return; }
+        new AlertDialog.Builder(this).setTitle("Commit store update?")
+                .setMessage("Turn CarPlay and Android Auto off first. A prior HU froze with low-memory diagnostics while CarPlay was active; this app cannot verify projection state automatically.\n\nThe complete store kit has been transferred and verified by the HU. Commit this single store update now?\n\nSHA-256: "+offer.digest()+"\nBytes: "+offer.size()+"\nOperation: "+offer.operation()+"\n\nIf the connection is lost after confirmation, the app will query the operation and will not replay the commit.")
+                .setNegativeButton("Do not commit",(d,w)->screen.showMessage("Store kit remains staged. No commit was sent. Query its operation before starting another store update."))
+                .setPositiveButton("Commit once",(d,w)->{
+                    if(session.taskBusy){screen.showMessage("Wait for the current operation, then confirm again. No commit was sent.");return;}
+                    if(connection!=session.bluetooth||!connection.isConnected()||session.lease==null||session.lease.expired()||session.lease.expiresUtcMillis()!=sessionExpiry||session.status==null||session.status.storeMapping()!=0||!session.status.mutationsAvailable()) { screen.showMessage("The Bluetooth session or store mapping changed; no commit was sent. Query operation state after reconnecting."); return; }
+                    PendingReceipt prior=PendingReceipt.read(prefs());
+                    String sessionId=session.lease.session();
+                    if(prior==null||prior.offer==null||!prior.offer.operation().equals(offer.operation())||!prior.phase.equals("TRANSFERRED")||!prior.leaseSession.equals(sessionId)) { screen.showMessage("The durable transfer receipt changed; no commit was sent."); return; }
+                    PendingReceipt sent=new PendingReceipt(offer,"COMMIT_SENT","",Instant.now().toString(),"",sessionId);
+                    if(!sent.save(prefs())) { screen.showMessage("Phone could not save the commit receipt. No commit was sent."); return; }
+                    runWorker("Committing store update once",()->{
+                        StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
+                        StoreOperationState current=new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,offer.operation(),session.storeBundle.digest(),"BT:"+session.lease.serverCertificateSha256());journal.save(current);
+                        String reply=connection.call(()->connection.client().commit(offer),180000);
+                        String phase=CompanionReceiptState.afterQuery("COMMIT_SENT",reply);if(phase.equals("COMPLETE"))journal.save(current.with(StoreOperationState.Phase.COMPLETE));
+                        PendingReceipt completed=new PendingReceipt(offer,CompanionReceiptState.afterQuery("COMMIT_SENT",reply),reply,Instant.now().toString(),"",sessionId);
+                        boolean saved=completed.save(prefs());
+                        session.sessionLog.record("STORE","Bluetooth store commit response",offer.operation()+"\nHU state: "+reply+"\nPhone receipt saved: "+saved);
+                        if(!saved)throw new IOException("HU returned a commit response, but phone receipt could not be updated. Query operation; do not retry.");
+                        return "HU replied to the single store commit request: "+reply+". This response is recorded; it does not prove the store remains healthy after HMI startup.";
+                    },()->markBluetoothFailure("Store commit response was not confirmed. Reconnect and query operation state; do not retry."));
+                }).show();
+    }
+
+    @Override public void onCancelDownload(){if(session.downloading){session.cancelDownload.set(true);session.catalog.cancelDownload();session.task.message("Cancelling download. No vehicle operation is involved.");}}
+    @Override public void onOpenLog() {
+        String snapshot=session.sessionLog.snapshot();
+        TextView view=new TextView(this); view.setText(snapshot); view.setTextSize(13); view.setTextColor(0xfff1f5fa); view.setPadding(24,20,24,20);
+        ScrollView scroll=new ScrollView(this);scroll.addView(view);
+        new AlertDialog.Builder(this).setTitle("Session log").setView(scroll).setNegativeButton("Close",null).setPositiveButton("Save log",(d,w)->saveLog()).show();
+    }
+
+    @Override public void onStopAgent() {
+        if(session.taskBusy)return;
+        BluetoothCompanion connection=session.bluetooth;
+        if(connection==null||!connection.isConnected()) { screen.showMessage("Connect to the enrolled HU before stopping its temporary agent."); return; }
+        new AlertDialog.Builder(this).setTitle("Stop temporary agent?")
+                .setMessage("This sends one stop request to the enrolled Bluetooth agent. If the response is lost, reconnect and query HU status. The stop request will not be retried.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Stop once",(d,w)->runWorker("Stopping temporary agent once",()->{
+                    connection.call(()->{connection.client().stopAgent();return null;},30000);
+                    session.bluetooth=null;session.status=null;session.inventoryConfirmed=false;session.inventory=Map.of();
+                    session.lease=null;prefs().edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").putString("agent_stop_result","STOP_ACKNOWLEDGED\n"+Instant.now()).commit();
+                    session.sessionLog.record("BLUETOOTH","Temporary agent stopped","HU acknowledged stop request. No retry.");
+                    main.post(()->{screen.setAgentState(false,"");screen.setConnection("Bluetooth disconnected",false,true);screen.showInventory(null,false);});
+                    return "The HU acknowledged the stop request. Bluetooth is disconnected; confirm the agent state over ENET before starting another session.";
+                },()->markBluetoothFailure("Stop response was not confirmed. The agent may have stopped; no retry was sent."))).show();
+    }
+
+    private void saveLog() {
+        session.pendingLog=session.sessionLog.bytes();
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-companion-session.log");
+        try { startActivityForResult(picker,SAVE_LOG); } catch(Exception e) { session.pendingLog=null; screen.showMessage("Could not open a document picker: "+safeMessage(e)); }
+    }
+
+    private interface Work<T> { T run() throws Exception; }
+    private void runWorker(String label,Work<String> work,Runnable failure) {
+        if(session.taskBusy){screen.showMessage("Another operation is already in progress.");return;}
+        session.taskBusy=true;session.cancelDownload.set(false);
+        String id=ManagerSetup.newOperation();long started=System.nanoTime();session.sessionLog.record("OPERATION","Started","id="+id+" action="+label);
+        session.task.start(label,()->{try{String result=work.run();session.sessionLog.record("OPERATION","Completed","id="+id+" duration_ms="+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+"\nResult:\n"+String.valueOf(result));return result;}catch(Exception error){session.sessionLog.record("OPERATION","Failed","id="+id+" action="+label+"\n"+safeMessage(error));session.sessionLog.record("ERROR",label,error.getClass().getSimpleName()+": "+safeMessage(error));if(failure!=null)main.post(failure);throw error;}},null);
+    }
+    private void renderTask(RetainedTask.Snapshot task){
+        session.taskBusy=task.busy();screen.setBusy(task.busy(),task.label());
+        screen.setDownloadCancelable(task.busy()&&session.downloading);
+        renderSession();if(task.message()!=null&&!task.message().isEmpty())screen.showMessage(task.failed()&&!session.selectionError.isEmpty()?session.selectionError+"\n"+task.message():task.message());
+    }
+    private void renderSession(){
+        WorkbenchSession enet=EnetWorkspace.peek();
+        if(enet!=null){
+            if(session.enetRevision!=enet.connectionRevision){session.enetRevision=enet.connectionRevision;session.inventoryConfirmed=false;session.inventory=Map.of();}
+            if(enet.managerBundle!=null&&enet.selectedArchive!=null){session.storeBundle=enet.managerBundle;session.storeArchive=enet.selectedArchive;session.storeVersion=enet.localArchive?"local-"+enet.managerBundle.digest().substring(0,12):enet.selectedKitName;session.selectionError="";}
+        }
+        screen.setCatalogNote(session.catalogNote);
+        screen.setOperationReviewRequired(new StoreOperationJournal(getApplicationContext()).read().blocksInstall());
+        boolean connected=session.bluetooth!=null&&session.bluetooth.isConnected();
+        screen.setConnection(connected?"Bluetooth connected":"Bluetooth disconnected",connected,!session.inventoryConfirmed);
+        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
+        screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
+        if(session.catalogBusy)screen.setCatalogLoading();
+        else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
+        if(session.catalogFailed)screen.showCatalogError();
+        if(session.storeBundle!=null)screen.setStoreKit((session.storeVersion.startsWith("local-")?"Local ZIP selected":session.storeVersion)+"\nChange the package in store setup",session.storeVersion.startsWith("local-"));
+        boolean wired=EnetWorkspace.connected();screen.setEnetStatus(wired,wired?"ENET connected ? "+EnetWorkspace.peek().ssh.verifiedEndpoint():"ENET not connected");
+        if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
+        for(Map.Entry<String,String> d:session.downloads.entrySet())screen.setDownloaded(d.getKey(),d.getValue());
+    }
+    @Override public Object onRetainNonConfigurationInstance(){session.navigation=screen.saveNavigation();return session;}
+    private void postCurrent(java.util.function.Consumer<CompanionActivity> action){main.post(()->{CompanionActivity current=session.owner.get();if(current!=null&&!current.isDestroyed()&&!current.isFinishing())action.accept(current);});}
+    private void closeBluetooth() {
+        BluetoothCompanion old=session.bluetooth; session.bluetooth=null; session.status=null;
+        if(old!=null)old.close();
+    }
+
+    private void markDisconnected(String message) {
+        closeBluetooth(); session.inventoryConfirmed=false; session.inventory=Map.of();
+        postCurrent(current->{current.renderSession();if(message!=null&&!message.isEmpty())current.screen.showMessage(message);});
+    }
+
+    @Override protected void onResume() {
+        super.onResume();renderSession();main.removeCallbacks(freshnessTick);main.post(freshnessTick);
+    }
+
+    @Override protected void onPause() {
+        main.removeCallbacks(freshnessTick); super.onPause();
+    }
+
+    private void checkConnectionFreshness() {
+        main.removeCallbacks(freshnessTick);main.postDelayed(freshnessTick,5000);
+        boolean wired=EnetWorkspace.connected();WorkbenchSession enet=EnetWorkspace.peek();screen.setEnetStatus(wired,wired&&enet!=null?"ENET connected ? "+enet.ssh.verifiedEndpoint():"ENET not connected");
+        if(session.lease!=null&&session.lease.expired()){
+            session.lease=null;prefs().edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").apply();
+            markDisconnected("Bluetooth session expired. Start a new session over ENET when needed. No agent was uploaded automatically.");renderSession();return;
+        }
+        BluetoothCompanion connection=session.bluetooth;if(connection==null)return;
+        if(!connection.isConnected()){markBluetoothFailure("Bluetooth disconnected; refresh inventory after reconnecting.");return;}
+        if(!session.taskBusy)worker.execute(()->{if(session.taskBusy||connection!=session.bluetooth)return;try{session.status=connection.call(()->connection.client().status(),15000);}catch(Exception failure){markBluetoothFailure("Bluetooth status check failed.");}});
+    }
+
+    private void copyVerified(InputStream input,File destination,long limit,String expectedDigest)throws IOException {
+        copyBounded(input,destination,limit);
+        if(!sha256(destination).equals(expectedDigest)) { destination.delete(); throw new IOException("Store kit archive digest mismatch"); }
+    }
+    private static void copyBounded(InputStream input,File destination,long limit)throws IOException {
+        try(InputStream in=input;OutputStream out=new FileOutputStream(destination)) {
+            byte[] buffer=new byte[16384];long total=0;int n;
+            while((n=in.read(buffer))!=-1) { if(Thread.currentThread().isInterrupted())throw new IOException("Copy interrupted"); if(total>limit-n)throw new IOException("Archive exceeds size limit");out.write(buffer,0,n);total+=n; }
+            out.flush();
+        } catch(IOException e) { destination.delete(); throw e; }
+    }
+    private static String sha256(File file)throws IOException {
+        try(InputStream in=new FileInputStream(file)) {
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");byte[] buffer=new byte[16384];int n;while((n=in.read(buffer))!=-1)digest.update(buffer,0,n);
+            StringBuilder out=new StringBuilder();for(byte b:digest.digest())out.append(String.format(Locale.ROOT,"%02x",b&255));return out.toString();
+        } catch(NoSuchAlgorithmException e) { throw new IOException("SHA-256 unavailable",e); }
+    }
+    private static String formatUtc(long millis) { return Instant.ofEpochMilli(millis).toString(); }
+    private static String safeMessage(Exception e) { String m=e.getMessage(); return m==null||m.isBlank()?e.getClass().getSimpleName():m; }
+
+    @Override protected void onDestroy() {
+        main.removeCallbacks(freshnessTick);
+        session.sessionLog.record("LIFECYCLE","Companion destroyed","controller="+session.id+" changingConfigurations="+isChangingConfigurations()+" finishing="+isFinishing()+" busy="+session.taskBusy+" bluetooth="+(session.bluetooth!=null&&session.bluetooth.isConnected()));
+        session.task.detach(this);if(session.owner.get()==this)session.owner.clear();
+        if(!isChangingConfigurations()){closeBluetooth();session.task.close();session.catalogWorker.shutdownNow();EnetWorkspace.release(session.enetOwner,false);}
+        super.onDestroy();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(screen!=null)state.putInt("store_tab",screen.selectedTab());state.putBundle("navigation",screen.saveNavigation());if(session.storeArchive!=null){state.putString("store_archive_path",session.storeArchive.getAbsolutePath());state.putBoolean("local_store",session.storeVersion!=null&&session.storeVersion.startsWith("local-"));}}
+    @Override public void onBackPressed(){if(screen!=null&&screen.handleBack())return;if(session.taskBusy){screen.showMessage("An operation is running. Keep the app open until it finishes.");return;}super.onBackPressed();}
+
+    private static final class PendingReceipt {
+        final CompanionClient.Offer offer; final String phase,reply,updated,query,leaseSession;
+        PendingReceipt(CompanionClient.Offer offer,String phase,String reply,String updated,String query,String leaseSession) { this.offer=offer;this.phase=phase;this.reply=reply;this.updated=updated;this.query=query;this.leaseSession=leaseSession; }
+        static PendingReceipt read(SharedPreferences p) {
+            String operation=p.getString("receipt_operation",null); if(operation==null)return null;
+            try {
+                CompanionClient.Offer offer=new CompanionClient.Offer(operation,p.getString("receipt_digest",""),p.getInt("receipt_size",0),
+                        p.getString("receipt_kind",""),p.getString("receipt_app",""),p.getString("receipt_version",""));
+                return new PendingReceipt(offer,p.getString("receipt_phase","UNKNOWN"),p.getString("receipt_reply",""),p.getString("receipt_updated",""),p.getString("receipt_query",""),p.getString("receipt_session",""));
+            } catch(Exception e) { return new PendingReceipt(null,"CORRUPT","","","",""); }
+        }
+        PendingReceipt withQuery(String response,String at) {
+            String next=CompanionReceiptState.afterQuery(phase,response);
+            return new PendingReceipt(offer,next,response==null?"":response,at,response==null?"":response,leaseSession);
+        }
+        boolean save(SharedPreferences prefs) {
+            if(offer==null)return false;
+            return prefs.edit().putString("receipt_operation",offer.operation()).putString("receipt_digest",offer.digest()).putInt("receipt_size",offer.size())
+                    .putString("receipt_kind",offer.kind()).putString("receipt_app",offer.app()).putString("receipt_version",offer.version())
+                    .putString("receipt_phase",phase).putString("receipt_reply",reply).putString("receipt_updated",updated).putString("receipt_query",query).putString("receipt_session",leaseSession).commit();
+        }
+    }
+}

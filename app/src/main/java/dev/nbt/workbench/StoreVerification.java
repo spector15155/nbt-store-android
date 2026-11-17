@@ -19,7 +19,11 @@ import java.util.regex.Pattern;
 
 /** A bounded, read-only snapshot. Never executes an installed manager binary or approves startup. */
 final class StoreVerification {
-    record Result(String summary, String report) {}
+    record Result(String summary,String report,boolean filesConfirmed,String kitState,boolean recoveryClear,Map<String,String> history) {
+        Result(String summary,String report){this(summary,report,false);}
+        Result(String summary,String report,boolean confirmed){this(summary,report,confirmed,confirmed?"CURRENT":"UNAVAILABLE",false,Map.of());}
+        boolean baselineIntact(){return kitState.equals("BASELINE");}
+    }
     private static final Pattern PROCESS=Pattern.compile("^\\s*([1-9][0-9]{0,9})\\s+(?:\\S*/)?HmiMain3D\\s*$");
     private StoreVerification() {}
 
@@ -43,7 +47,9 @@ final class StoreVerification {
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
         detail.append("Route: ").append(remote?"hu-omap via hu-jacinto":"hu-omap").append('\n');
         List<String> issues=new ArrayList<>();
-        int pluginMatches=0,helperMatches=0;
+        int pluginMatches=0,helperMatches=0,baselineMatches=0,readFiles=0;
+        SshClient.Result installation=read(ssh,remote,QnxReadCommands.Kind.INSTALLATION,generation,deadline,detail,issues);
+        String pluginLock=installationLock(installation);
         for(int i=0;i<QnxReadCommands.INSTALLED_NAMES.length;i++){
             check(ssh,generation);
             String name=QnxReadCommands.INSTALLED_NAMES[i];
@@ -62,10 +68,13 @@ final class StoreVerification {
                 SshClient.Result read=ssh.streamRead(QnxReadCommands.command(remote,QnxReadCommands.Kind.INSTALLED_FILE,i),new OutputStream(){
                     @Override public void write(int value){digest.update((byte)value);received[0]++;}
                     @Override public void write(byte[] bytes,int offset,int count){digest.update(bytes,offset,count);received[0]+=count;}
-                },expectedSize+1,timeout(deadline));
+                },2L*1024*1024+1,timeout(deadline));
                 String actual=hex(digest.digest());
+                boolean old=read.exitCode()==0&&actual.equals(StoreBaseline.HASHES.get(name));
+                if(read.exitCode()==0)readFiles++;
+                if(old)baselineMatches++;
                 state=read.exitCode()!=0?"unavailable (exit "+read.exitCode()+")":
-                        received[0]==expectedSize && actual.equals(expected)?"match":"different";
+                        received[0]==expectedSize && actual.equals(expected)?"match":old?"approved baseline":"different";
                 detail.append('\n').append(QnxReadCommands.installedPath(i)).append('\n')
                         .append("Expected SHA-256: ").append(expected).append('\n')
                         .append("Observed SHA-256: ").append(read.exitCode()==0?actual:"unavailable").append('\n')
@@ -81,8 +90,6 @@ final class StoreVerification {
         }
         progress.accept("Checking HMI, startup markers and manager logs (read-only)...");
         read(ssh,remote,QnxReadCommands.Kind.PATH_LAYOUT,generation,deadline,detail,issues);
-        SshClient.Result installation=read(ssh,remote,QnxReadCommands.Kind.INSTALLATION,generation,deadline,detail,issues);
-        String pluginLock=installationLock(installation);
         SshClient.Result before=read(ssh,remote,QnxReadCommands.Kind.HMI_PROCESS,generation,deadline,detail,issues);
         read(ssh,remote,QnxReadCommands.Kind.HMI_MEMORY,generation,deadline,detail,issues);
         SshClient.Result after=read(ssh,remote,QnxReadCommands.Kind.HMI_PROCESS,generation,deadline,detail,issues);
@@ -96,6 +103,9 @@ final class StoreVerification {
         for(Map.Entry<String,String> entry:states.entrySet())
             if(!entry.getValue().matches("present|absent"))unknownMarkers.add(entry.getKey()+"="+entry.getValue());
         if(!unknownMarkers.isEmpty())issues.add("Unreadable markers: "+String.join(", ",unknownMarkers));
+        Map<String,String> history=Map.of();
+        SshClient.Result historyRead=read(ssh,remote,QnxReadCommands.Kind.STORE_HISTORY,generation,deadline,detail,issues);
+        try{if(historyRead.exitCode()!=0)throw new IOException();history=StoreHistory.parse(historyRead.output());}catch(IOException missing){issues.add("Store-specific history unavailable or incomplete");}
         read(ssh,remote,QnxReadCommands.Kind.LOGS,generation,deadline,detail,issues);
         read(ssh,remote,QnxReadCommands.Kind.STATUS,generation,deadline,detail,issues);
         String firmwareState="Not requested";
@@ -122,6 +132,8 @@ final class StoreVerification {
             next="The plugin installation lock could not be checked safely. Save this report before any installation or repair.";
         else if(states.isEmpty() || !unknownMarkers.isEmpty())
             next="Startup and recovery markers could not be read safely. Review PATH_LAYOUT in the saved report before any installation or startup trial. Unreadable does not mean absent.";
+        else if(baselineMatches==9)
+            next="The exact approved predecessor is intact. The requested update did not replace it. Review operation artifacts and unload history; a new explicit precheck must still qualify the current HMI.";
         else if(pluginMatches!=5 || helperMatches!=4)
             next="Files are missing, unreadable or differ from the selected kit. Save the report before repairing; this check does not overwrite anything.";
         else if(!stable)
@@ -129,12 +141,16 @@ final class StoreVerification {
         else
             next="Files match and HMI was observed. Store initialization and current startup permission are not verified by this check. Save the report for startup review; do not clear trial markers or reinstall to retry.";
         String summary="Checked UTC: "+started+"\nStore files: "+pluginMatches+" / 5 match the selected kit\nDiagnostics: "+helperMatches+
-                " / 4 match\nPlugin installation lock: "+pluginLock+"\nHMI: "+hmi+"\nStartup markers: "+guard+
-                "\nFirmware comparison: "+firmwareState+"\nStore startup: unverified\n\nNext: "+next;
+                " / 4 match\nApproved predecessor: "+baselineMatches+" / 9 match\nPlugin installation lock: "+pluginLock+"\nHMI: "+hmi+"\nStartup markers: "+guard+
+                "\nStore-specific history: "+StoreHistory.blockers(history)+"\nFirmware comparison: "+firmwareState+"\nStore startup: unverified\n\nNext: "+next;
         detail.append("\nRESULT\n").append(summary).append("\n\nNotes: ").append(String.join("; ",issues))
                 .append("\nFinished UTC: ").append(Instant.now()).append('\n')
                 .append("A mapped library or an old log does not prove current initialization. No mounts, uploads, activation, HMI restart or arm commands were sent.\n");
-        return new Result(summary,detail.toString());
+        boolean confirmed=pluginMatches==5&&helperMatches==4&&stable&&"absent".equals(pluginLock)&&!states.isEmpty()&&unknownMarkers.isEmpty()
+                &&"absent".equals(states.get("pending_transaction"))&&"absent".equals(states.get("volume_uncertain"))&&"absent".equals(states.get("bootstrap_lock"));
+        String identity=pluginMatches==5&&helperMatches==4?"CURRENT":baselineMatches==9?"BASELINE":readFiles==9?"MIXED_OR_DIFFERENT":"UNAVAILABLE";
+        boolean clear=stable&&"absent".equals(pluginLock)&&!states.isEmpty()&&unknownMarkers.isEmpty()&&"absent".equals(states.get("pending_transaction"))&&"absent".equals(states.get("volume_uncertain"))&&"absent".equals(states.get("bootstrap_lock"));
+        return new Result(summary,detail.toString(),confirmed,identity,clear,history);
     }
 
     private static SshClient.Result read(SshClient ssh,boolean remote,QnxReadCommands.Kind kind,long generation,
@@ -151,16 +167,7 @@ final class StoreVerification {
     private static String excerpt(String value,int limit){
         return value.length()<=limit?value:value.substring(0,limit)+"\n[excerpt truncated; not evidence of absence]";
     }
-    private static String memoryExcerpt(String value){
-        StringBuilder libraries=new StringBuilder("Filtered mapping snapshot: .so lines only; physical-memory and thread rows omitted. No absence or initialization proof.\n");
-        int count=0;
-        for(String line:value.split("\\r?\\n"))if(line.contains(".so")){
-            if(++count>200){libraries.append("[library excerpt truncated]\n");break;}
-            libraries.append(excerpt(line,300)).append('\n');
-        }
-        if(count==0)libraries.append("No library names recognized; mapping remains unconfirmed.\n");
-        return libraries.toString();
-    }
+    private static String memoryExcerpt(String value){return MemorySummary.compact(value);}
     private static String installationLock(SshClient.Result result){
         String text=result.output().replace("\r\n","\n").trim();
         if(result.exitCode()!=0 || !text.startsWith("NBTPM-INSTALLATION-1\n") || !text.endsWith("\nEND-NBTPM-INSTALLATION"))return "unavailable";

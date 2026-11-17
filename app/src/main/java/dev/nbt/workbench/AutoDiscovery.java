@@ -43,6 +43,7 @@ public final class AutoDiscovery {
     private AutoDiscovery() {}
 
     /** Android can refuse the first bind to a USB Ethernet network with EPERM, then allow it. */
+    private static String failureDetail(Exception error){String value=error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage());if(error.getCause()!=null)value+="; "+error.getCause().getClass().getSimpleName()+": "+String.valueOf(error.getCause().getMessage());return value.length()>350?value.substring(0,350):value;}
     private static void bindVehicleSocket(Network network, DatagramSocket socket) throws Exception {
         java.net.SocketException last = null;
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -74,14 +75,14 @@ public final class AutoDiscovery {
             socket.setReuseAddress(true);
             socket.setBroadcast(true);
             socket.bind(new InetSocketAddress(UDP_SOURCE));
-            progress.accept("Vehicle discovery: UDP 6811 identification; SSH port 22 is not scanned");
+            progress.accept("Vehicle discovery: UDP 6811 identification; SSH port 22 is not scanned. Link: "+links.getLinkAddresses().toString());
             for (Inet4Address broadcast : broadcasts) {
                 try{socket.send(new DatagramPacket(IDENT_REQUEST, IDENT_REQUEST.length,new InetSocketAddress(broadcast,UDP_DESTINATION)));}
-                catch(java.io.IOException e){progress.accept("Discovery broadcast failed at "+broadcast.getHostAddress()+": "+e.getClass().getSimpleName());}
+                catch(java.io.IOException e){progress.accept("Discovery warning at "+broadcast.getHostAddress()+": "+failureDetail(e)+". Link-specific discovery continues.");}
             }
             for(String address:gatewayCandidates(links)){
                 try{socket.send(new DatagramPacket(IDENT_REQUEST,IDENT_REQUEST.length,new InetSocketAddress(address,UDP_DESTINATION)));}
-                catch(java.io.IOException e){progress.accept("Discovery unicast failed at "+address+": "+e.getClass().getSimpleName());}
+                catch(java.io.IOException e){progress.accept("Discovery unicast failed at "+address+": "+failureDetail(e));}
             }
             byte[] buffer = new byte[65_507];
             while (true) {
@@ -159,11 +160,13 @@ public final class AutoDiscovery {
     }
 
     /** Finds hosts on the directly connected IPv4 links that present an SSH protocol banner. */
-    public static List<String> sshHosts(Network network, LinkProperties links) throws Exception {
+    public static List<String> sshHosts(Network network,LinkProperties links)throws Exception{return sshHosts(network,links,message->{});}
+    public static List<String> sshHosts(Network network, LinkProperties links,java.util.function.Consumer<String> progress) throws Exception {
         requireIpv4(network, links);
         List<String> candidates = sshCandidates(links);
         if (candidates.isEmpty()) return Collections.emptyList();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SSH_WINDOW_MS);
+        long started=System.nanoTime();progress.accept("Bounded SSH search: "+candidates.size()+" candidates, "+MAX_SSH_WORKERS+" workers, "+SOCKET_TIMEOUT_MS+" ms per probe");
+        long deadline = started + TimeUnit.MILLISECONDS.toNanos(SSH_WINDOW_MS);
         ExecutorService pool = Executors.newFixedThreadPool(MAX_SSH_WORKERS);
         CompletionService<String> completion = new ExecutorCompletionService<>(pool);
         List<Future<String>> tasks = new ArrayList<>();
@@ -181,6 +184,7 @@ public final class AutoDiscovery {
                 } catch (java.util.concurrent.ExecutionException ignored) { }
             }
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException("SSH discovery interrupted");
+            progress.accept("SSH search complete: "+found.size()+" candidates "+found+"; duration ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
             return Collections.unmodifiableList(found);
         } finally {
             for (Future<String> task : tasks) task.cancel(true);

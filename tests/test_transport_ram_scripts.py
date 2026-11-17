@@ -7,6 +7,25 @@ class TransportRamTests(shared.RamScriptTests):
     target_class="TransportRamTarget"
     ram_prefix="nbtpm-transport-"
 
+    @classmethod
+    def setUpClass(cls):
+        original=shared.DRIVER
+        try:
+            shared.DRIVER=original.replace('case "run"->', 'case "review"->t.runStoreReview(123);case "after"->t.runStoreAfterReview(123);case "run"->')
+            super().setUpClass()
+        finally:shared.DRIVER=original
+
+    def test_review_then_install_uses_same_verified_executable(self):
+        self.payload=b'#!/bin/sh\n# production fixed argument fixture, no actual installation\necho "$@"\n'
+        self.sha=hashlib.sha256(self.payload).hexdigest()
+        self.assertEqual(self.invoke("create").returncode,0)
+        self.assertEqual(self.invoke("upload",self.payload).returncode,0)
+        result=self.invoke("review");self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),b'review-store '+b'a'*32+b' 123')
+        result=self.invoke("after");self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),b'install-store '+b'a'*32+b' 123')
+        self.assertEqual(self.invoke("cleanup").returncode,0)
+
     def test_loader_environment_is_fixed_and_trace_stays_in_stderr(self):
         self.payload=b'''#!/bin/sh
 [ "$LD_LIBRARY_PATH" = '/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib' ] || exit 81

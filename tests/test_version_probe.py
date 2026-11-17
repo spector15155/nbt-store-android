@@ -37,7 +37,7 @@ class VersionProbeTests(unittest.TestCase):
         cls.classpath=os.pathsep.join((str(folder),str(jar)));sources=[]
         for name,body in {**shared.shared.STUBS,'VersionSession':SESSION,'VersionDriver':DRIVER,'VersionFrameDriver':FRAME_DRIVER}.items():
             path=folder/(name+'.java');path.write_text(body,encoding='utf-8');sources.append(path)
-        sources.extend(JAVA/(name+'.java') for name in ('SshClient','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','TransportProbe','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'))
+        sources.extend(JAVA/(name+'.java') for name in ('SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','TransportProbe','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'))
         result=subprocess.run(['javac','-encoding','UTF-8','-cp',cls.classpath,'-d',str(folder),*map(str,sources)],capture_output=True)
         if result.returncode:raise AssertionError(result.stderr.decode('utf-8','replace'))
 

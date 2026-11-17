@@ -2,7 +2,8 @@ package dev.nbt.workbench;
 
 /** Fixed diagnostics and quoted, validated read-only paths within the plugin export roots. */
 final class QnxReadCommands {
-    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT, STARTUP_METADATA, STARTUP_FILE, STARTUP_FACTS }
+    enum Kind { RUNTIME, STATES, METADATA, FILE, INVENTORY, LOGS, STATUS, NETWORK, STORE, COMPARE, LAUNCHER, INSTALLED_FILE, HMI_PROCESS, HMI_MEMORY, INSTALLATION, PATH_LAYOUT, STARTUP_METADATA, STARTUP_FILE, STARTUP_FACTS, SYSTEM_MEMORY, STORE_HISTORY }
+    static final String[] HISTORY_NAMES={"store-unload-attempt","store-unload-ack","store-unload-result","store-install-attempt","boot-trial","boot-attempt","hmi-attempt","device.conf"};
     static final String[] INSTALLED_NAMES={"libNpmManager.so","NpmManager.manifest","NpmManager.xml","NpmManager_ALL_Texts.zip","NpmManager_ALL_Images.zip","nbtpm-inspect","nbtpm","nbtpm-boot-guard","bootstrap.npm"};
     static String installedPath(int index){
         if(index<0 || index>=INSTALLED_NAMES.length)throw new IllegalArgumentException("Unknown installed file");
@@ -27,7 +28,7 @@ final class QnxReadCommands {
         {"hmi_attempt","/var/opt/nbtpm/hmi-attempt"},{"hmi_arm","/var/opt/nbtpm/hmi-arm"},
         {"boot_trial","/var/opt/nbtpm/boot-trial"},{"boot_attempt","/var/opt/nbtpm/boot-attempt"},
         {"registered_start_attempt","/var/opt/nbtpm/registered-start-attempt"},
-        {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"}
+        {"bootstrap_lock","/var/opt/nbtpm-bootstrap.lock"},{"store_unload_attempt","/var/opt/nbtpm/store-unload-attempt"},{"store_unload_ack","/var/opt/nbtpm/store-unload-ack"},{"store_unload_result","/var/opt/nbtpm/store-unload-result"}
     };
     // Finite review candidates, not an installation allowlist. Missing files are reported.
     static final int STARTUP_BINARIES=9;
@@ -84,6 +85,12 @@ final class QnxReadCommands {
         if(kind==Kind.INSTALLED_FILE)return INSTALLED_NAMES.length;
         return 1;
     }
+    static String operationArtifacts(boolean remote,String operation,String kit){
+        if(!operation.matches("[0-9a-f]{32}")||!kit.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid operation identity");
+        String script=ENV+GUARD+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n";
+        script+="echo NBTPM-STORE-ARTIFACTS-1\necho operation="+operation+"\necho kit="+kit+"\n"+check("/fs/sda0/opt/nbtpm-store-"+operation)+"echo \"tx=$result\"\n"+check("/var/opt/nbtpm/store-install-"+kit.substring(0,16))+"echo \"history=$result\"\necho END-NBTPM-STORE-ARTIFACTS\n";
+        return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(script);
+    }
     static String entryNetworkCommand(int index){
         if(index<0 || index>=NETWORK_READS.length)throw new IllegalArgumentException("Unknown network check");
         return "/bin/sh -c "+quote(ENV+"[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-jacinto|hu-jacinto.*|hu-omap|hu-omap.*) ;; *) exit 41 ;; esac\n"+NETWORK_READS[index]+"\n");
@@ -132,11 +139,20 @@ final class QnxReadCommands {
                 String installed=installedPath(index);
                 body=GUARD+check(installed)+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(installed)+" ] && [ -r "+quote(installed)+" ] || exit 72\nexec cat "+quote(installed)+"\n";
                 break;
+            case STORE_HISTORY:
+                StringBuilder history=new StringBuilder(GUARD+"echo NBTPM-STORE-HISTORY-1\n");
+                for(String name:HISTORY_NAMES){String f="/var/opt/nbtpm/"+name;
+                    history.append("echo item=").append(name).append('\n').append(check(f));
+                    history.append("if [ \"$result\" = present ]; then\nif [ ! -f ").append(quote(f)).append(" ] || [ ! -r ").append(quote(f)).append(" ]; then result=unexpected_type; else\nmeta=$(ls -ldn ").append(quote(f)).append(") || result=unavailable\nset -- $meta\nif [ \"$result\" = present ]; then\nif [ \"$1\" != -rw------- ] || [ \"$2\" != 1 ] || [ \"$3\" != 0 ]; then result=unexpected_type; else\ncase \"$5\" in ''|*[!0-9]*) result=unavailable ;; *) if [ \"$5\" -gt 4096 ]; then result=oversized; fi ;; esac\nfi\nfi\nfi\nfi\necho \"state=$result\"\nif [ \"$result\" = present ]; then echo BEGIN-CONTENT; cat ").append(quote(f)).append(" || exit 74\necho END-CONTENT\nfi\n");
+                }
+                body=history+"echo END-NBTPM-STORE-HISTORY\n";break;
             case HMI_PROCESS:
                 body="command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin -p HmiMain3D -F '%a %n'\n";break;
             case HMI_MEMORY:
                 // QNX 6.5 supports memory; 'libs' requires a newer QNX version.
                 body="command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin -p HmiMain3D memory\n";break;
+            case SYSTEM_MEMORY:
+                body="command -v pidin >/dev/null 2>&1 || exit 73\nexec pidin info\n";break;
             case NETWORK: body=NETWORK_READS[index]+"\n";break;
             case RUNTIME:
                 body="echo NBTPM-RUNTIME-1\necho \"os=$(uname -s || echo unavailable)\"\necho \"release=$(uname -r || echo unavailable)\"\necho \"machine=$(uname -m || echo unavailable)\"\necho \"processor=$(uname -p || echo unavailable)\"\necho END-NBTPM-RUNTIME\n";break;
@@ -158,7 +174,7 @@ final class QnxReadCommands {
                 StringBuilder diagnostics=new StringBuilder(GUARD+"echo NBTPM-MANAGER-DIAG-2\nuname -n\necho 'Missing paths may not be installed yet.'\n"+
                         check("/var/opt/nbtpm/manager.log")+"echo \"logical_log_state=$result\"\nif [ \"$result\" = unsafe_symlink ]; then exit 0; fi\n");
                 for(String file:new String[]{"/fs/sda0/opt/nbtpm/nbtpm","/usr/lib/ldqnx.so.2","/fs/sda1/opt/nbtpm/manager.log","/fs/sda1/opt/nbtpm/ui-catalog"}){
-                    diagnostics.append(check(file)).append("echo ").append(quote("path="+file)).append("\necho \"state=$result\"\n")
+                    diagnostics.append(check(file)).append(file.equals("/usr/lib/ldqnx.so.2")?"if [ \"$result\" = unsafe_symlink ]; then result=symlink_not_followed; fi\n":"").append("echo ").append(quote("path="+file)).append("\necho \"state=$result\"\n")
                             .append("if [ \"$result\" = present ]; then ls -ldn ").append(quote(file)).append("; fi\n");
                     if(file.endsWith("manager.log"))diagnostics.append("if [ \"$result\" = present ] && [ -f ").append(quote(file)).append(" ]; then tail -n 60 ").append(quote(file)).append("; fi\n");
                     if(file.endsWith("ui-catalog"))diagnostics.append("if [ \"$result\" = present ] && [ -f ").append(quote(file)).append(" ]; then m=$(ls -ldn ").append(quote(file)).append("); set -- $m; case \"$5\" in ''|*[!0-9]*) ;; *) if [ \"$5\" -le 16384 ]; then cat ").append(quote(file)).append("; fi;; esac; fi\n");
@@ -171,7 +187,7 @@ final class QnxReadCommands {
                 body=diagnostics+"echo END-NBTPM-BT-METADATA\necho END-NBTPM-MANAGER-DIAG\n";break;
             case STATUS:
                 String target="/var/opt/nbtpm/status";
-                body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Manager status: $result (may not be installed yet)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\ncat "+quote(target)+"\n";break;
+                body=GUARD+check(target)+"[ \"$result\" = present ] || { echo \"Operation status file: $result (installation is checked separately)\"; exit 0; }\n[ -f "+quote(target)+" ] && [ -r "+quote(target)+" ] || exit 72\ncat "+quote(target)+"\n";break;
             case STORE: body=storeBody();break;
             case COMPARE:
                 body=GUARD+check(COMPARE_FILES[index])+"[ \"$result\" = present ] || exit 71\n[ -f "+quote(COMPARE_FILES[index])+" ] && [ -r "+quote(COMPARE_FILES[index])+" ] || exit 72\nexec cat "+quote(COMPARE_FILES[index])+"\n";

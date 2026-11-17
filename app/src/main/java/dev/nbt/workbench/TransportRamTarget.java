@@ -35,8 +35,12 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
     String runPermission(){return run("permission-check");}
     String runRegistered(){return run("registered-start");}
     String runStore(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store "+operation+" "+pid);}
+    String runStoreReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("review-store "+operation+" "+pid);}
+    String runStoreAfterReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store "+operation+" "+pid,true);}
+    String runStoreStart(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("start-store "+operation+" "+pid);}
     String runUnload(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("unload-store "+pid);}
-    private String run(String operation){return command("execute",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
+    private String run(String operation){return run(operation,false);}
+    private String run(String operation,boolean reviewed){return command("execute",owned()+metadata(path(),reviewed?"-rwx------|nrwx------":"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
             "ram_phase=loader_environment\nif [ \"${LD_DEBUG_OUTPUT+x}\" = x ]; then unset LD_DEBUG_OUTPUT || exit 39; fi\n"+
             "[ \"${LD_DEBUG_OUTPUT+x}\" != x ] || exit 39\n"+
             "LD_LIBRARY_PATH='"+LIBRARY_PATH+"'; export LD_LIBRARY_PATH\nDL_DEBUG=libs; export DL_DEBUG\n"+

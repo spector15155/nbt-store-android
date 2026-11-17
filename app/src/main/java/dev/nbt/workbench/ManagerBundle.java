@@ -127,6 +127,10 @@ public final class ManagerBundle {
     }
 
     /** Rechecks the imported local files immediately before use without changing them. */
+    static ImportedBundle restore(File directory,String digest)throws IOException{
+        List<File> files=new ArrayList<>();for(String name:PAYLOAD)files.add(new File(directory,name));files.add(new File(directory,MANIFEST));
+        ImportedBundle result=new ImportedBundle(digest,files,"Restored checked private package",directory);revalidate(result);return result;
+    }
     public static void revalidate(ImportedBundle bundle) throws IOException {
         if (bundle == null || bundle.digest() == null || !bundle.digest().matches("[0-9a-f]{64}") ||
                 bundle.directory() == null || bundle.files() == null || bundle.files().size() != 9)

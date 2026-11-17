@@ -21,7 +21,7 @@ class OldVersionCleanupTests(unittest.TestCase):
     cls.cp=os.pathsep.join((str(folder),str(jar)));sources=[]
     for name,body in {**STUBS,'CleanupScriptDriver':DRIVER}.items():
         p=folder/(name+'.java');p.write_text(body,encoding='utf-8');sources.append(p)
-    names=('SshClient','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','StagingTransaction','ManagerSetup','ManagerBundle','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository')
+    names=('SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','StagingTransaction','ManagerSetup','ManagerBundle','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository')
     sources.extend(JAVA/(name+'.java') for name in names)
     result=subprocess.run(['javac','-encoding','UTF-8','-cp',cls.cp,'-d',str(folder),*map(str,sources)],capture_output=True)
     if result.returncode:raise AssertionError(result.stderr.decode('utf-8','replace'))

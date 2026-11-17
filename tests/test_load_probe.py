@@ -51,7 +51,7 @@ class LoadProbeTests(unittest.TestCase):
         cls.classpath=os.pathsep.join((str(folder),str(jar)));sources=[]
         for name,body in {**shared.shared.STUBS,'LoadSession':SESSION,'LoadDriver':DRIVER,'LoadFrameDriver':FRAME_DRIVER}.items():
             p=folder/(name+'.java');p.write_text(body,encoding='utf-8');sources.append(p)
-        sources.extend(JAVA/(name+'.java') for name in ('SshClient','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','TransportProbe','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'))
+        sources.extend(JAVA/(name+'.java') for name in ('SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','TransportProbe','BootstrapPreflight','StoreStartPermission','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'))
         result=subprocess.run(['javac','-encoding','UTF-8','-cp',cls.classpath,'-d',str(folder),*map(str,sources)],capture_output=True)
         if result.returncode:raise AssertionError(result.stderr.decode('utf-8','replace'))
 
