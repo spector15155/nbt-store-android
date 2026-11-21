@@ -27,5 +27,7 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
     String readLease(){return read("status",2048);}
     String readCertificate(){return read("server.pem",32768);}
     String readLog(){String file="/dev/shmem/nbtpm-bt-"+session+"-log";return command("if [ ! -e "+quote(file)+" ]; then exit 0; fi\n[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+"); set -- $m\ncase \"$1\" in -rw-------|nrw-------) ;; *) exit 46;; esac\n[ \"$3\" = 0 ] || exit 47\ncase \"$5\" in ''|*[!0-9]*) exit 47;; esac\n[ \"$5\" -le 65536 ] || exit 47\nexec tail -n 60 "+quote(file)+"\n");}
+    /** Read an existing lease log. This target is not an upload. */
+    static String agentLog(String session,boolean remote){return new CompanionRamTarget(session,remote,"agent","0000000000000000000000000000000000000000000000000000000000000000",1).readLog();}
     private String read(String suffix,int maximum){String file="/dev/shmem/nbtpm-bt-"+session+"-"+suffix;return command("if [ ! -e "+quote(file)+" ]; then echo NBTPM-BT-PENDING; exit 0; fi\n[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+"); set -- $m\ncase \"$1\" in -rw-------|nrw-------) ;; *) exit 46;; esac\n[ \"$3\" = 0 ] || exit 47\ncase \"$5\" in ''|*[!0-9]*) exit 47;; esac\n[ \"$5\" -le "+maximum+" ] || exit 47\nexec cat "+quote(file)+"\n");}
 }

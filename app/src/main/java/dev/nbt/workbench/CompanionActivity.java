@@ -203,8 +203,14 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.lease==null||session.lease.expired()) { screen.showMessage("The temporary agent enrollment is missing or expired. Start the agent over ENET first."); launchEnetSetup(); return; }
         if(session.selectedAddress==null) { onSelectHeadUnit(); return; }
         runWorker("Connecting to paired HU",()->{
+            try{return connectPairedHu();}
+            catch(Exception failure){recordAgentLog();throw failure;}
+        },()->markBluetoothFailure("Bluetooth connection or read-only inventory failed."));
+    }
+
+    private String connectPairedHu()throws Exception{
             markDisconnected("Connecting to the selected paired HU; previous inventory is stale.");
-            BluetoothCompanion connection=BluetoothCompanion.connect(this,session.selectedAddress,session.lease);
+            BluetoothCompanion connection=BluetoothCompanion.connect(this,session.selectedAddress,session.lease,line->session.sessionLog.record("BLUETOOTH","RFCOMM dial",line));
             session.bluetooth=connection;
             CompanionClient.Status connectedStatus=connection.call(()->connection.client().status(),30000);
             CompanionClient.Inventory fresh=connection.call(()->connection.client().inventory(),30000);
@@ -230,7 +236,19 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.sessionLog.record("BLUETOOTH","Connected to HU","Inventory rows="+fresh.plugins().size()+", omitted="+fresh.omitted()+", store mapping="+connectedStatus.storeMapping()+", mutations="+connectedStatus.mutationsAvailable());
             });
             return null;
-        },()->markBluetoothFailure("Bluetooth connection or read-only inventory failed."));
+    }
+
+    private void recordAgentLog(){
+        if(session.lease==null)return;
+        WorkbenchSession enet=EnetWorkspace.peek();
+        if(enet==null||enet.busy||!enet.ssh.isEthernetConnection()){session.sessionLog.record("BLUETOOTH","Agent log","ENET is not free, so the RAM agent log was not read.");return;}
+        try{
+            SshClient.Result node=enet.ssh.execute(BootstrapPreflight.NODE_PROBE,null,10000);
+            if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+            SshClient.Result log=enet.ssh.execute(CompanionRamTarget.agentLog(session.lease.session(),remote),null,5000);
+            session.sessionLog.record("BLUETOOTH","Agent log","Exit: "+log.exitCode()+"\n"+log.output());
+        }catch(Exception error){session.sessionLog.record("BLUETOOTH","Agent log",safeMessage(error));}
     }
 
     @Override public void onRefreshInventory() {

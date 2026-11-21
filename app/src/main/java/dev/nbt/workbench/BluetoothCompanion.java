@@ -9,6 +9,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 
 /** Secure RFCOMM connection to the explicitly enrolled temporary agent. No discovery or startup writes. */
@@ -38,22 +39,49 @@ final class BluetoothCompanion implements AutoCloseable {
         result.sort(Comparator.comparing(Device::name).thenComparing(Device::address));return result;
     }
     @android.annotation.SuppressLint("MissingPermission") // adapter() rejects absent CONNECT; no fallback path.
-    static BluetoothCompanion connect(Context context,String address,Lease lease)throws Exception{
+    static BluetoothCompanion connect(Context context,String address,Lease lease,Consumer<String> note)throws Exception{
         if(lease==null || lease.expired())throw new IOException("Temporary agent enrollment expired; start it over ENET again");
         if(address==null || !BluetoothAdapter.checkBluetoothAddress(address))throw new IOException("Select a paired HU");
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
-        BluetoothSocket socket=adapter(context).getRemoteDevice(address).createRfcommSocketToServiceRecord(SERVICE);
-        BluetoothCompanion connection=new BluetoothCompanion(socket);connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);
-        connection.watcher=connection.timer.scheduleWithFixedDelay(()->{
-            if(lease.expired() || connection.deadline!=0 && System.nanoTime()>=connection.deadline)connection.close();
-        },100,100,TimeUnit.MILLISECONDS);
-        try{
-            socket.connect();
-            SSLContext tlsContext=BluetoothTlsStream.pinnedClientContext(new javax.net.ssl.KeyManager[]{CompanionCredentials.keyManagers(identity)},hex(lease.serverCertificateSha256()));
-            BluetoothTlsStream tls=new BluetoothTlsStream(tlsContext,socket.getInputStream(),socket.getOutputStream(),20000);tls.startHandshake();
-            connection.client=new CompanionClient(tls.getInputStream(),tls.getOutputStream(),connection,lease.session());
-            connection.client.status();connection.deadline=0;return connection;
-        }catch(Exception failure){connection.close();throw failure;}
+        BluetoothDevice device=adapter(context).getRemoteDevice(address);
+        long began=System.nanoTime();int failed=0;StringBuilder attempts=new StringBuilder();
+        while(true){
+            long tryMs=RfcommDial.tryMillis(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began));
+            if(tryMs==0)break;
+            BluetoothSocket socket=device.createRfcommSocketToServiceRecord(SERVICE);
+            BluetoothCompanion connection=new BluetoothCompanion(socket);
+            connection.deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(tryMs);
+            connection.watcher=connection.timer.scheduleWithFixedDelay(()->{
+                if(lease.expired() || connection.deadline!=0 && System.nanoTime()>=connection.deadline)connection.close();
+            },100,100,TimeUnit.MILLISECONDS);
+            try{
+                socket.connect();
+                connection.deadline=0;
+                SSLContext tlsContext=BluetoothTlsStream.pinnedClientContext(new javax.net.ssl.KeyManager[]{CompanionCredentials.keyManagers(identity)},hex(lease.serverCertificateSha256()));
+                BluetoothTlsStream tls=new BluetoothTlsStream(tlsContext,socket.getInputStream(),socket.getOutputStream(),20000);tls.startHandshake();
+                connection.client=new CompanionClient(tls.getInputStream(),tls.getOutputStream(),connection,lease.session());
+                connection.client.status();return connection;
+            }catch(Exception failure){
+                failed++;
+                String line=RfcommDial.describe(failed,errorCode(failure),channel(socket),failure.getMessage());
+                attempts.append(line).append('\n');if(note!=null)note.accept(line);connection.close();
+                if(Thread.currentThread().isInterrupted())throw new IOException("Bluetooth dial cancelled",failure);
+                long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-began);
+                if(!RfcommDial.roomForPause(elapsed,failed))break;
+                try{Thread.sleep(RfcommDial.pauseMillis(failed));}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IOException("Bluetooth dial cancelled",interrupted);}
+            }
+        }
+        throw new IOException("No RFCOMM link came up ("+failed+")\n"+attempts);
+    }
+    private static Integer errorCode(Throwable failure){
+        for(Throwable cursor=failure;cursor!=null;cursor=cursor.getCause())
+            if(Build.VERSION.SDK_INT>=34 && cursor instanceof BluetoothSocketException)return ((BluetoothSocketException)cursor).getErrorCode();
+        return null;
+    }
+    private static Integer channel(BluetoothSocket socket){
+        try{java.lang.reflect.Field port=BluetoothSocket.class.getDeclaredField("mPort");port.setAccessible(true);int value=port.getInt(socket);return value>0?value:null;}
+        catch(Exception ignored){return null;}
     }
     <T> T call(Callable<T> operation,long timeoutMs)throws Exception{
         if(closed.get() || client==null)throw new IOException("Bluetooth disconnected");

@@ -52,7 +52,9 @@ final class CompanionBootstrap {
                 X509Certificate server=(X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(publicCertificate.output().getBytes(StandardCharsets.US_ASCII)));
                 server.checkValidity();server.verify(server.getPublicKey());
                 String pin=CompanionAgentAsset.hex(MessageDigest.getInstance("SHA-256").digest(server.getEncoded()));
-                check(ssh,generation);return new BluetoothCompanion.Lease(session,pin,started+LEASE_SECONDS*1000L);
+                check(ssh,generation);
+                try{ssh.execute(binary.readLog(),null,5000);}catch(Exception ignored){}
+                return new BluetoothCompanion.Lease(session,pin,started+LEASE_SECONDS*1000L);
             }
             Thread.sleep(200);
         }
