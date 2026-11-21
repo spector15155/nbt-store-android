@@ -19,7 +19,7 @@ Open **Settings > Manage store**. Everything needed for installation is on one s
 
 The displayed HU kit reference comes from a bounded read of `bootstrap.npm`. It does not verify the other installed files or approve startup. Full file checks and native installation guards remain authoritative.
 
-The current APK is **0.14.53-dev**, with store **0.1.5-dev**. This APK separates task navigation and presents one required installation action at a time. The read-only native preflight, exact predecessor checks and retained unload-history review are unchanged. The store UI kit is unchanged. The inventory reader uses a clean QNX spawn environment, logs actual launch failures, accepts only a fresh request-bound response and ends waiting after a timeout. System plugins and the store itself are hidden. Enabled and Autostart settings remain read-only.
+The current APK is **0.14.54-dev**, with store **0.1.5-dev**. This APK separates task navigation and presents one required installation action at a time. The read-only native preflight, exact predecessor checks and retained unload-history review are unchanged. The store UI kit is unchanged. The inventory reader uses a clean QNX spawn environment, logs actual launch failures, accepts only a fresh request-bound response and ends waiting after a timeout. System plugins and the store itself are hidden. Enabled and Autostart settings remain read-only.
 
 Connection and worker state survive Android configuration recreation. Keep the app visible during vehicle operations; background execution is not guaranteed. After process death or an unknown reply, the saved operation blocks a new installation. **Review interrupted operation** opens the original transport's read-only check. Matching files do not prove that a prior HMI launch succeeded. An exact current-file check can expose the separate native-guarded one-time start. A strictly identified predecessor, matching prior trial/unload records and absent operation-specific artifacts can permit a new explicit native precheck. Neither path clears HU journals or certifies a previous launch.
 
@@ -67,18 +67,18 @@ To update native assets, build the manager UI pair, run its `tools/store_install
 
 ## Bluetooth debug session
 
-1. Stop Android Auto. Open Settings > Experimental Bluetooth > Set up temporary session and connect SSH.
-2. Press **Start temporary Bluetooth agent**. It runs from RAM for 20 minutes without autostart. Existing serial links prevent startup.
-3. Return to Settings, choose the paired HU and connect Bluetooth within two minutes. The phone redials for up to 40 seconds and records each attempt's error code and RFCOMM channel. A failed connect also reads the agent log from HU RAM when ENET is still free. Read status/inventory in Store and save the session log from Settings.
+1. Open Settings > Experimental Bluetooth > Set up temporary session and connect SSH. Android Auto may stay connected. Turn it off only for a store install if the HU has been low on memory.
+2. Press **Start temporary Bluetooth agent**. It runs from RAM for 20 minutes without autostart. A serial link that is already held does not block startup.
+3. Return to Settings, choose the paired HU and connect Bluetooth within two minutes. The phone listens as NbtStoreDebug and also redials. With listening, that window is 90 seconds; each attempt records its error code and RFCOMM channel. When the phone-opened link is held, the car dials the phone and the agent uses `/dev/nbtstore`. A failed connect also reads the agent log from HU RAM when ENET is still free. Read status/inventory in Store and save the session log from Settings.
 4. Settings > Manage store > Change package selects a local ZIP or the bundled version. Settings > Experimental Bluetooth > Update store over Bluetooth retains verified transfer, explicit commit and operation-result query. Only the exact APK-pinned store build is installable; unknown completion is never replayed.
 
 The private phone key stays in AndroidKeyStore. HU identity is enrolled over authenticated ENET. The Bluetooth service uses mutual TLS; pairing alone does not authorize installation. HU restart loses the debug agent and requires another ENET start. No automatic HU restart or boot hook is installed.
 
-Physical Bluetooth behavior is unverified. The first car test is registration, status/inventory and stopping the agent. This build requires Android Auto stopped; concurrent service ownership and stock Bluetooth readers remain unqualified. See [Bluetooth limits and test](../nbt-plugin-manager/docs/BLUETOOTH_UPDATES.md).
+Physical Bluetooth behavior is unverified. The first car test is registration, status/inventory and stopping the agent, with Android Auto left connected. Stock Bluetooth readers on the shared phone-opened node remain unqualified. See [Bluetooth limits and test](../nbt-plugin-manager/docs/BLUETOOTH_UPDATES.md).
 
 The catalog reads stable releases from [spector15155/nbt-store-plugins](https://github.com/spector15155/nbt-store-plugins). Downloads use phone Internet and verify the original archive. The catalog reports total release records and format/asset rejection counts, distinguishing unpublished entries from rejected releases. App installation/update/removal and editable HU settings remain disabled pending supported transaction adapters. The device profile still denies local unsigned packages. CarPlay Wi-Fi updating is not supported.
 
-To rebuild the temporary agent, run `python tools/build_companion_tls.py` and `python tools/build_companion.py` from the manager project after building its pinned store installer. That rebuild is what puts the `/dev/btspp0` gate into the HU binary: it refuses `NBTMediaMainApp` before `NbtStoreDebug` is registered. The APK asset includes the Mbed TLS license. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).
+To rebuild the temporary agent, run `python tools/build_companion_tls.py` and `python tools/build_companion.py` from the manager project after building its pinned store installer. That rebuild is what puts the `/dev/btspp0` gate and the car dial onto `/dev/nbtstore` into the HU binary. The gate refuses `NBTMediaMainApp` before `NbtStoreDebug` is registered. Android Auto may keep the phone-opened node. The APK asset includes the Mbed TLS license. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).
 
 ## Low-memory incident and manual start
 

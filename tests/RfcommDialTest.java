@@ -5,6 +5,8 @@ public class RfcommDialTest {
   if (RfcommDial.tryMillis(30_000) != 10_000) throw new AssertionError("capped try");
   if (RfcommDial.tryMillis(39_000) != 1_000) throw new AssertionError("last second");
   if (RfcommDial.tryMillis(39_500) != 0 || RfcommDial.tryMillis(40_000) != 0) throw new AssertionError("window closed");
+  if (RfcommDial.tryMillis(40_000, RfcommDial.LISTEN_WINDOW_MS) != 15_000) throw new AssertionError("listen window");
+  if (RfcommDial.tryMillis(89_500, RfcommDial.LISTEN_WINDOW_MS) != 0) throw new AssertionError("listen window closed");
   if (RfcommDial.pauseMillis(1) != 700 || RfcommDial.pauseMillis(2) != 1_400 || RfcommDial.pauseMillis(3) != 2_800) throw new AssertionError("pause");
   if (RfcommDial.pauseMillis(8) != 5_000) throw new AssertionError("pause cap");
   if (!RfcommDial.roomForPause(30_000, 1)) throw new AssertionError("30s plus 700ms leaves 9.3s, which is a try");

@@ -126,7 +126,7 @@ public final class MainActivity extends Activity {
     private void startCompanion(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         new AlertDialog.Builder(this).setTitle("Start temporary Bluetooth agent?")
-            .setMessage("Exit the Android Auto screen, then use Force Stop in its iDrive menu. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. Existing Bluetooth serial sessions prevent startup.\n\nThe phone certificate and verified agent are copied to HU RAM. No private key is sent. Bluetooth service behavior still needs testing on this HU.")
+            .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. If the phone's serial link is already held, the car dials the phone on a separate node.\n\nThe phone certificate and verified agent are copied to HU RAM. No private key is sent. Bluetooth service behavior still needs testing on this HU.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
                 final BluetoothCompanion.Lease[] lease={null};
                 run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Temporary Bluetooth agent ready. Return to the catalog and connect to the paired HU.";},()->{

@@ -32,7 +32,7 @@ final class CompanionBootstrap {
             ssh.uploadCompanionPayload(target==binary?agent.bytes():certificate,target);
         }
         check(ssh,generation);long started=System.currentTimeMillis();
-        progress.accept("Starting the 20-minute agent. Keep Android Auto stopped; pair the phone with the HU in Android Bluetooth settings.");
+        progress.accept("Starting the 20-minute agent. Android Auto may stay connected. Pair the phone with the HU in Android Bluetooth settings.");
         try{
         SshClient.Result start=ssh.execute(binary.start(identity.certificateSha256,LEASE_SECONDS),null,20000);
         if(start.exitCode()!=0 || !start.output().matches("NBTPM-BT-START-1\\r?\\n"+session+"\\r?\\n[1-9][0-9]*\\r?\\n"+LEASE_SECONDS+"\\r?\\nEND-NBTPM-BT-START\\r?\\n?"))
