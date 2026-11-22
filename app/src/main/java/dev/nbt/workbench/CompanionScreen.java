@@ -9,28 +9,30 @@ import android.view.*;
 import android.widget.*;
 import java.util.*;
 
-/** Three permanent tabs: Store, Install, Lab. Navigation never starts a vehicle operation. */
+/** Four tabs on one screen. Navigation never opens another activity. */
 public final class CompanionScreen {
-    private static final int INK=0xffeef2f8,MUTED=0xff99a7ba,ACCENT=0xff6ce2ca,BG=0xff0b1017,SURFACE=0xff151e2a,FIELD=0xff202b3a,LINE=0xff293647,AMBER=0xffffce88;
+    private static final int INK=0xffeef2f8,MUTED=0xff99a7ba,ACCENT=0xff6ce2ca,BG=0xff0b1017,SURFACE=0xff151e2a,FIELD=0xff202b3a,AMBER=0xffffce88;
     public interface Listener {
-        void onOpenEnetConnection();void onOpenEnetInstallation();void onOpenDiagnostics();void onReviewOperation();
+        void onConnectHu();void onInstallStore();void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStartTemporaryAgent();void onStopAgent();void onUpdateStore();
         void onPickNbtpkg();void onInstallNbtpkg();
-        void onOpenLog();void onCancelDownload();
+        void onOpenLog();void onCheckStore();void onUnloadStore();void onOperationStatus();
+        void onCancelDownload();
         void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
         void onInstall(String id);void onUpdate(String id);void onRemove(String id);
-        void onCustomPackage();
     }
     private final Activity activity;private final Listener listener;
-    private final LinearLayout root,catalogRows,installPage,labPage;
-    private final ScrollView storeScroll,installScroll,labScroll;
-    private final TextView title,subtitle,connectionText,connectionDetail,headUnit,agentState,kitState,installKitState,messageText,busyText,countText;
+    private final LinearLayout root,catalogRows,installPage,labPage,debugPage;
+    private final ScrollView storeScroll,installScroll,labScroll,debugScroll;
+    private final TextView title,subtitle,connectionText,connectionDetail,agentState,kitState,installKitState,messageText,busyText,countText,enetLine;
     private final ProgressBar progress;
     private final EditText search;
-    private final Button cancelDownload,customPackage;
+    private final Button cancelDownload;
     private boolean reviewRequired;
     private String enetLabel="ENET not connected";
-    private final Button storeTab,installTab,labTab,refreshButton,inventoryButton,connectButton,enetInstall,installPrimary,btInstall,pickNbtpkg,installNbtpkg,startButton,stopButton,logButton,diagnosticsButton;
+    private final Button storeTab,installTab,labTab,debugTab,refreshButton,inventoryButton,tetherSettings,connectHu,installStore,reviewOperation,startStore,advancedToggle,btInstall,pickNbtpkg,installNbtpkg,startButton,stopButton,logButton,checkStore,unloadStore,operationStatus;
+    private final EditText proxyHost,proxyPort;
+    private boolean manualStartAllowed=true;
     private TextView nbtpkgState;
     private final List<Button> filters=new ArrayList<>();
     private final Map<String,String> installed=new HashMap<>(),downloads=new HashMap<>();
@@ -58,61 +60,54 @@ public final class CompanionScreen {
         LinearLayout store=column();store.setPadding(dp(20),dp(14),dp(20),dp(24));storeScroll.addView(store);
         LinearLayout carCard=card(store);LinearLayout carLine=row();carLine.setGravity(Gravity.CENTER_VERTICAL);
         carLine.addView(icon(StoreIcon.CAR,ACCENT,24),new LinearLayout.LayoutParams(dp(24),dp(24)));
-        LinearLayout carText=column();carText.setPadding(dp(12),0,0,0);connectionText=text("Head unit not connected",15,INK);connectionText.setTypeface(null,Typeface.BOLD);carText.addView(connectionText);connectionDetail=text("Browse apps now. Set up a session in Lab to manage the HU.",12,MUTED);space(carText,connectionDetail,4);carLine.addView(carText,new LinearLayout.LayoutParams(0,-2,1));
-        Button openLab=iconButton(StoreIcon.CHEVRON,"Open Lab");openLab.setOnClickListener(v->showLab());carLine.addView(openLab,new LinearLayout.LayoutParams(dp(48),dp(48)));carCard.addView(carLine);
+        LinearLayout carText=column();carText.setPadding(dp(12),0,0,0);connectionText=text("Head unit not connected",15,INK);connectionText.setTypeface(null,Typeface.BOLD);carText.addView(connectionText);connectionDetail=text("Head unit is not connected.",12,MUTED);space(carText,connectionDetail,4);carLine.addView(carText,new LinearLayout.LayoutParams(0,-2,1));carCard.addView(carLine);
         LinearLayout searchBox=row();searchBox.setGravity(Gravity.CENTER_VERTICAL);searchBox.setPadding(dp(12),0,dp(8),0);searchBox.setBackground(shape(SURFACE,12));searchBox.addView(icon(StoreIcon.SEARCH,MUTED,20),new LinearLayout.LayoutParams(dp(20),dp(20)));
         search=new EditText(a);search.setSingleLine();search.setTextSize(15);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setHint("Search apps");search.setBackgroundColor(android.graphics.Color.TRANSPARENT);search.setPadding(dp(12),dp(12),0,dp(12));search.setSaveEnabled(false);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setMinimumHeight(dp(52));searchBox.addView(search,new LinearLayout.LayoutParams(0,-2,1));space(store,searchBox,18);
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString().trim().toLowerCase(Locale.ROOT);renderRows();}public void afterTextChanged(Editable s){}});
         LinearLayout filterRow=row();String[] names={"All apps","Installed","Updates"};for(int i=0;i<names.length;i++){final int at=i;Button button=button(names[i],false);button.setTextSize(12);button.setPadding(dp(8),0,dp(8),0);button.setOnClickListener(v->{filter=at;renderRows();});LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.leftMargin=dp(6);filterRow.addView(button,p);filters.add(button);}space(store,filterRow,14);
         LinearLayout tools=row();tools.setGravity(Gravity.CENTER_VERTICAL);countText=text("Available apps",17,INK);countText.setTypeface(null,Typeface.BOLD);tools.addView(countText,new LinearLayout.LayoutParams(0,-2,1));
-        customPackage=iconButton(StoreIcon.PLUS,"Install custom package");customPackage.setOnClickListener(v->listener.onCustomPackage());tools.addView(customPackage,new LinearLayout.LayoutParams(dp(48),dp(48)));
         inventoryButton=iconButton(StoreIcon.CAR,"Refresh installed apps");inventoryButton.setOnClickListener(v->listener.onRefreshInventory());tools.addView(inventoryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         refreshButton=iconButton(StoreIcon.REFRESH,"Refresh catalog");refreshButton.setOnClickListener(v->listener.onRefreshCatalog());tools.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));space(store,tools,12);catalogRows=column();store.addView(catalogRows);
 
-        installScroll=new ScrollView(a);installScroll.setFillViewport(false);body.addView(installScroll,new FrameLayout.LayoutParams(-1,-1));installPage=column();installPage.setPadding(dp(20),dp(10),dp(20),dp(26));installScroll.addView(installPage);
-        section(installPage,"STORE ON HU");
-        LinearLayout install=card(installPage);
-        LinearLayout installHeading=row();installHeading.setGravity(Gravity.CENTER_VERTICAL);
-        installHeading.addView(icon(StoreIcon.STORE,ACCENT,28),new LinearLayout.LayoutParams(dp(28),dp(28)));
-        LinearLayout installText=column();installText.setPadding(dp(14),0,0,0);TextView installTitle=text("NBT Plugin Manager",20,INK);installTitle.setTypeface(null,Typeface.BOLD);installText.addView(installTitle);note(installText,"ENET installation and updates only");installHeading.addView(installText,new LinearLayout.LayoutParams(0,-2,1));install.addView(installHeading);
-        installKitState=text("Bundled version included",14,MUTED);space(install,installKitState,14);
-        note(install,"Connect over ENET, confirm the kit, then install or update. Bluetooth packages and debug tools are in Lab.");
-        installPrimary=button("Manage store",true);installPrimary.setOnClickListener(v->{if(reviewRequired)listener.onReviewOperation();else listener.onOpenEnetInstallation();});space(install,installPrimary,16);
-        enetInstall=installPrimary;
+        installScroll=new ScrollView(a);installScroll.setFillViewport(false);body.addView(installScroll,new FrameLayout.LayoutParams(-1,-1));installPage=column();installPage.setPadding(dp(16),dp(8),dp(16),dp(20));installScroll.addView(installPage);
+        enetLine=text("ENET not connected",13,MUTED);installPage.addView(enetLine);
+        installKitState=text("Bundled version included",13,MUTED);space(installPage,installKitState,6);
+        tetherSettings=button("Ethernet settings",false);tetherSettings.setOnClickListener(v->listener.onOpenTetherSettings());space(installPage,tetherSettings,10);
+        connectHu=button("Connect to HU",true);connectHu.setOnClickListener(v->listener.onConnectHu());space(installPage,connectHu,6);
+        installStore=button("Install / update store",true);installStore.setOnClickListener(v->listener.onInstallStore());space(installPage,installStore,6);
+        reviewOperation=button("Review previous operation",false);reviewOperation.setOnClickListener(v->listener.onReviewOperation());reviewOperation.setVisibility(View.GONE);space(installPage,reviewOperation,6);
+        startStore=button("Start installed store once",false);startStore.setOnClickListener(v->listener.onStartInstalledStore());space(installPage,startStore,6);
+        advancedToggle=button("Advanced settings",false);space(installPage,advancedToggle,14);
+        LinearLayout advanced=column();advanced.setVisibility(View.GONE);
+        advancedToggle.setOnClickListener(v->{boolean open=advanced.getVisibility()!=View.VISIBLE;advanced.setVisibility(open?View.VISIBLE:View.GONE);advancedToggle.setText(open?"Hide advanced settings":"Advanced settings");});
+        note(advanced,"Optional HTTP proxy for enabling SSH. The car connection stays direct.");
+        proxyHost=field(advanced,"HTTP proxy host","Empty for a direct connection");
+        proxyPort=field(advanced,"HTTP proxy port","8080");proxyPort.setInputType(InputType.TYPE_CLASS_NUMBER);
+        installPage.addView(advanced);
 
-        labScroll=new ScrollView(a);labScroll.setFillViewport(false);body.addView(labScroll,new FrameLayout.LayoutParams(-1,-1));labPage=column();labPage.setPadding(dp(20),dp(10),dp(20),dp(26));labScroll.addView(labPage);
+        labScroll=new ScrollView(a);labScroll.setFillViewport(false);body.addView(labScroll,new FrameLayout.LayoutParams(-1,-1));labPage=column();labPage.setPadding(dp(16),dp(8),dp(16),dp(20));labScroll.addView(labPage);
+        agentState=text("No Bluetooth agent",13,MUTED);labPage.addView(agentState);
+        startButton=button("Start Bluetooth agent",true);startButton.setOnClickListener(v->listener.onStartTemporaryAgent());space(labPage,startButton,10);
+        stopButton=button("Stop Bluetooth agent",false);stopButton.setOnClickListener(v->listener.onStopAgent());space(labPage,stopButton,6);
+        kitState=text("Bundled store kit ready",13,MUTED);space(labPage,kitState,14);
+        btInstall=button("Update store over Bluetooth",false);btInstall.setOnClickListener(v->listener.onUpdateStore());space(labPage,btInstall,6);
+        nbtpkgState=text("No .nbtpkg selected",13,MUTED);space(labPage,nbtpkgState,10);
+        pickNbtpkg=button("Choose .nbtpkg",false);pickNbtpkg.setOnClickListener(v->listener.onPickNbtpkg());space(labPage,pickNbtpkg,6);
+        installNbtpkg=button("Install .nbtpkg",false);installNbtpkg.setOnClickListener(v->listener.onInstallNbtpkg());space(labPage,installNbtpkg,6);
 
-        section(labPage,"CONNECTION");
-        LinearLayout connection=card(labPage);
-        headUnit=text("Your head unit",18,INK);headUnit.setTypeface(null,Typeface.BOLD);connection.addView(headUnit);
-        note(connection,"Start the temporary session. This phone connects on its own while Bluetooth is on.");
-        connectButton=settingRow(connection,StoreIcon.CABLE,"ENET connection",enetLabel,listener::onOpenEnetConnection);
-        agentState=text("Bluetooth not configured",13,MUTED);space(connection,agentState,10);
-        startButton=button("Set up temporary session",false);startButton.setOnClickListener(v->listener.onStartTemporaryAgent());space(connection,startButton,8);
-        stopButton=button("Stop temporary session",false);stopButton.setOnClickListener(v->listener.onStopAgent());space(connection,stopButton,8);
-
-        section(labPage,"PACKAGES");
-        LinearLayout packages=card(labPage);
-        kitState=text("Bundled store kit ready",13,MUTED);packages.addView(kitState);
-        btInstall=button("Update store over Bluetooth",false);btInstall.setOnClickListener(v->listener.onUpdateStore());space(packages,btInstall,10);
-        note(packages,"Local .nbtpkg · signature checks off in this build");
-        nbtpkgState=text("No .nbtpkg selected",13,MUTED);space(packages,nbtpkgState,8);
-        pickNbtpkg=button("Choose .nbtpkg",false);pickNbtpkg.setOnClickListener(v->listener.onPickNbtpkg());space(packages,pickNbtpkg,8);
-        installNbtpkg=button("Install .nbtpkg over Bluetooth",false);installNbtpkg.setOnClickListener(v->listener.onInstallNbtpkg());space(packages,installNbtpkg,8);
-
-        section(labPage,"DIAGNOSTICS");
-        LinearLayout diagnostics=card(labPage);
-        diagnosticsButton=settingRow(diagnostics,StoreIcon.CABLE,"Diagnostics","Checks, exports, cleanup, live unload",listener::onOpenDiagnostics);divider(diagnostics);
-        logButton=settingRow(diagnostics,StoreIcon.LOG,"Session log","View activity or save a file",listener::onOpenLog);
+        debugScroll=new ScrollView(a);debugScroll.setFillViewport(false);body.addView(debugScroll,new FrameLayout.LayoutParams(-1,-1));debugPage=column();debugPage.setPadding(dp(16),dp(8),dp(16),dp(20));debugScroll.addView(debugPage);
+        logButton=button("Session log",false);logButton.setOnClickListener(v->listener.onOpenLog());debugPage.addView(logButton);
+        checkStore=button("Check installed store",false);checkStore.setOnClickListener(v->listener.onCheckStore());space(debugPage,checkStore,6);
+        unloadStore=button("Unload store once",false);unloadStore.setOnClickListener(v->listener.onUnloadStore());space(debugPage,unloadStore,6);
+        operationStatus=button("Last operation status",false);operationStatus.setOnClickListener(v->listener.onOperationStatus());space(debugPage,operationStatus,6);
 
         String version="";try{version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception ignored){}
-        TextView about=text("NBT Store  "+version,12,MUTED);about.setGravity(Gravity.CENTER);space(labPage,about,24);
+        TextView about=text("NBT Store  "+version,12,MUTED);about.setGravity(Gravity.CENTER);space(debugPage,about,18);
 
-        LinearLayout nav=row();nav.setGravity(Gravity.CENTER);nav.setPadding(dp(12),dp(8),dp(12),dp(8));nav.setBackgroundColor(SURFACE);
-        storeTab=navButton("Store",StoreIcon.STORE,0);installTab=navButton("Install",StoreIcon.DOWNLOAD,1);labTab=navButton("Lab",StoreIcon.SETTINGS,2);
-        LinearLayout.LayoutParams navCell=new LinearLayout.LayoutParams(0,-2,1);
-        nav.addView(storeTab,navCell);nav.addView(installTab,new LinearLayout.LayoutParams(0,-2,1));nav.addView(labTab,new LinearLayout.LayoutParams(0,-2,1));
-        storeTab.setMinimumHeight(dp(60));installTab.setMinimumHeight(dp(60));labTab.setMinimumHeight(dp(60));
+        LinearLayout nav=row();nav.setGravity(Gravity.CENTER);nav.setPadding(dp(8),dp(6),dp(8),dp(6));nav.setBackgroundColor(SURFACE);
+        storeTab=navButton("Store",StoreIcon.STORE,0);installTab=navButton("Install",StoreIcon.DOWNLOAD,1);labTab=navButton("Lab",StoreIcon.SETTINGS,2);debugTab=navButton("Debug",StoreIcon.LOG,3);
+        nav.addView(storeTab,new LinearLayout.LayoutParams(0,-2,1));nav.addView(installTab,new LinearLayout.LayoutParams(0,-2,1));nav.addView(labTab,new LinearLayout.LayoutParams(0,-2,1));nav.addView(debugTab,new LinearLayout.LayoutParams(0,-2,1));
+        storeTab.setMinimumHeight(dp(52));installTab.setMinimumHeight(dp(52));labTab.setMinimumHeight(dp(52));debugTab.setMinimumHeight(dp(52));
         root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         root.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
         showCatalogScreen();renderRows();updateEnabled();
@@ -121,17 +116,20 @@ public final class CompanionScreen {
     public View getView(){return root;}
     public int selectedTab(){return tab;}
     public void setDownloadCancelable(boolean cancelable){cancelDownload.setVisibility(cancelable?View.VISIBLE:View.GONE);}
+    public void setProxy(String host,String port){proxyHost.setText(host==null?"":host);proxyPort.setText(port==null?"":port);}
+    public String proxyHost(){return proxyHost.getText().toString().trim();}
+    public String proxyPort(){return proxyPort.getText().toString().trim();}
+    public void setManualStartAllowed(boolean allowed){manualStartAllowed=allowed;updateEnabled();}
     public void setOperationReviewRequired(boolean required){
         reviewRequired=required;
-        String label=required?"Review previous operation":"Manage store";
-        enetInstall.setText(label);installPrimary.setText(label);
-        enetInstall.setContentDescription(required?"Review the previous store operation without repeating it":"Open store installation and updates");
-        enetInstall.setEnabled(!busy);installPrimary.setEnabled(!busy);
+        reviewOperation.setVisibility(required?View.VISIBLE:View.GONE);
+        reviewOperation.setEnabled(!busy&&required);
+        installStore.setEnabled(!busy&&enetConnected&&!required);
     }
     public android.os.Bundle saveNavigation(){
         android.os.Bundle b=new android.os.Bundle();
         b.putInt("tab",tab);b.putInt("filter",filter);b.putString("search",search.getText().toString());
-        b.putInt("storeScroll",storeScroll.getScrollY());b.putInt("installScroll",installScroll.getScrollY());b.putInt("labScroll",labScroll.getScrollY());
+        b.putInt("storeScroll",storeScroll.getScrollY());b.putInt("installScroll",installScroll.getScrollY());b.putInt("labScroll",labScroll.getScrollY());b.putInt("debugScroll",debugScroll.getScrollY());
         return b;
     }
     public void restoreNavigation(android.os.Bundle b){
@@ -139,32 +137,36 @@ public final class CompanionScreen {
         filter=Math.max(0,Math.min(2,b.getInt("filter")));
         search.setText(b.getString("search",""));
         int restored=b.getInt("tab");
-        if(restored==1 && b.containsKey("advanced") && !b.containsKey("installScroll")) restored=2; // old Settings → Lab
-        select(Math.max(0,Math.min(2,restored)));
+        if(restored==1 && b.containsKey("advanced") && !b.containsKey("installScroll")) restored=2;
+        select(Math.max(0,Math.min(3,restored)));
         renderRows();
         storeScroll.post(()->storeScroll.scrollTo(0,b.getInt("storeScroll")));
         installScroll.post(()->installScroll.scrollTo(0,b.getInt("installScroll",b.getInt("settingsScroll"))));
         labScroll.post(()->labScroll.scrollTo(0,b.getInt("labScroll",b.getInt("settingsScroll"))));
+        debugScroll.post(()->debugScroll.scrollTo(0,b.getInt("debugScroll")));
     }
-    public void showSettings(){showLab();}
+    public void showSettings(){showDebug();}
     public void showLab(){select(2);}
     public void showInstall(){select(1);}
+    public void showDebug(){select(3);}
     public void showCatalogScreen(){select(0);}
     private void select(int at){
         tab=at;
         storeScroll.setVisibility(at==0?View.VISIBLE:View.GONE);
         installScroll.setVisibility(at==1?View.VISIBLE:View.GONE);
         labScroll.setVisibility(at==2?View.VISIBLE:View.GONE);
-        title.setText(at==0?"Store":at==1?"Install":"Lab");
-        subtitle.setText(at==0?"Apps for your iDrive":at==1?"ENET store installation":"Connection, packages and diagnostics");
+        debugScroll.setVisibility(at==3?View.VISIBLE:View.GONE);
+        title.setText(at==0?"Store":at==1?"Install":at==2?"Lab":"Debug");
+        subtitle.setText(at==0?"Apps for your iDrive":at==1?"ENET and the store":at==2?"Bluetooth agent and packages":"Logs and checks");
         tabAppearance(storeTab,at==0,StoreIcon.STORE);
         tabAppearance(installTab,at==1,StoreIcon.DOWNLOAD);
         tabAppearance(labTab,at==2,StoreIcon.SETTINGS);
+        tabAppearance(debugTab,at==3,StoreIcon.LOG);
         android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)activity.getSystemService(Activity.INPUT_METHOD_SERVICE);
         keyboard.hideSoftInputFromWindow(root.getWindowToken(),0);
     }
     public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}return false;}
-    public void setHeadUnit(String name){selectedName=name==null?"":name;headUnit.setText(selectedName.isEmpty()?"Your head unit":selectedName);}
+    public void setHeadUnit(String name){selectedName=name==null?"":name;}
     public void setStoreKit(String summary,boolean local){kit=summary;localKit=local;kitState.setText(summary);installKitState.setText(summary);updateEnabled();}
     public void setNbtpkg(String summary){if(nbtpkgState!=null)nbtpkgState.setText(summary==null||summary.isEmpty()?"No .nbtpkg selected":summary);updateEnabled();}
     public void setCatalogNote(String note){catalogNote=note==null?"":note;}
@@ -172,9 +174,9 @@ public final class CompanionScreen {
     public void showCatalogError(){catalogLoading=false;catalogError="Could not refresh apps. Check the phone's Internet connection and try again.";renderRows();updateEnabled();}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions){showCatalog(available,versions,false);}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){releases=available==null?Collections.emptyList():new ArrayList<>(available);installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null && live && connected && !stale;catalogLoading=false;catalogLoaded=true;catalogError="";renderRows();updateEnabled();}
-    public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;connectionDetail.setText(connected?(snapshot?"Installed apps refreshed from the head unit.":"Refresh the installed app list."):"Browse apps now. Set up a session in Lab to manage the HU.");renderRows();updateEnabled();}
-    public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;connectionText.setText(huLinked()?"Head unit connected":"Head unit not connected");connectionDetail.setText(connected?(snapshot?"Installed apps are up to date.":"Refresh the installed app list."):(enetConnected?"ENET ready. Bluetooth inventory needs Lab.":"Browse apps now. Set up a session in Lab."));connectionText.setTextColor(huLinked()?ACCENT:INK);if(status!=null)connectionText.setContentDescription(status);updateEnabled();renderRows();}
-    public void setAgentState(boolean valid,String expiry){agentValid=valid;agentState.setText(valid?"Temporary session until "+expiry+(connected?"":" · waiting for the car"):"No temporary session · set up below");agentState.setTextColor(valid?ACCENT:MUTED);updateEnabled();}
+    public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;connectionDetail.setText(connected?(snapshot?"Installed apps refreshed from the head unit.":"Refresh the installed app list."):"Head unit is not connected.");renderRows();updateEnabled();}
+    public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;connectionText.setText(huLinked()?"Head unit connected":"Head unit not connected");connectionDetail.setText(connected?(snapshot?"Installed apps are up to date.":"Refresh the installed app list."):(enetConnected?"ENET is connected.":"Head unit is not connected."));connectionText.setTextColor(huLinked()?ACCENT:INK);if(status!=null)connectionText.setContentDescription(status);updateEnabled();renderRows();}
+    public void setAgentState(boolean valid,String expiry){agentValid=valid;agentState.setText(valid?"Bluetooth agent until "+expiry+(connected?"":" · waiting for the car"):"No Bluetooth agent · start it below");agentState.setTextColor(valid?ACCENT:MUTED);updateEnabled();}
     public void setBusy(String message){setBusy(message!=null&&!message.isEmpty(),message);}
     public void setBusy(boolean value,String message){boolean changed=busy!=value;busy=value;progress.setVisibility(value?View.VISIBLE:View.GONE);busyText.setText(message);busyText.setVisibility(value?View.VISIBLE:View.GONE);if(changed)renderRows();updateEnabled();}
     public void showMessage(String message){fullMessage=message==null?"":message;messageText.setText(fullMessage);messageText.setVisibility(fullMessage.isEmpty()?View.GONE:View.VISIBLE);messageText.setContentDescription(fullMessage+". Tap for details.");}
@@ -188,12 +190,12 @@ public final class CompanionScreen {
     private void renderRows(){
         if(catalogRows==null)return;catalogRows.removeAllViews();for(int i=0;i<filters.size();i++){filters.get(i).setBackground(interactive(i==filter?0xff25433e:SURFACE,12));filters.get(i).setTextColor(i==filter?ACCENT:MUTED);filters.get(i).setSelected(i==filter);}
         countText.setText(filter==0?"Available apps":filter==1?"Installed apps":"Available updates");
-        if(filter!=0&&!snapshot){if(connected)empty("Installed list unavailable","A complete fresh response is required. No missing or partial list is treated as empty.","Refresh installed apps",listener::onRefreshInventory);else empty("Connect to check your apps","Installed versions need a Bluetooth session from Lab.","Open Lab",this::showLab);return;}
+        if(filter!=0&&!snapshot){if(connected)empty("Installed list unavailable","A complete fresh response is required. No missing or partial list is treated as empty.","Refresh installed apps",listener::onRefreshInventory);else empty("Head unit is not connected","Installed versions appear after a Bluetooth session.","Refresh",listener::onRefreshCatalog);return;}
         if(!catalogError.isEmpty()){TextView warning=text(catalogError,13,AMBER);space(catalogRows,warning,8);}
         if(filter==0&&catalogLoading&&releases.isEmpty()){empty("Checking for apps","The catalog downloads over your phone's Internet connection.",null,null);return;}
         int shown=0;Set<String> catalogIds=new HashSet<>();for(CatalogRelease release:releases){catalogIds.add(packageId(release.id));if(matches(release)){appRow(release);shown++;}}
         if(filter==1&&snapshot)for(Map.Entry<String,String> row:installed.entrySet())if(!catalogIds.contains(row.getKey())&&(query.isEmpty()||(row.getKey().equals("NbtAad")?"android auto":row.getKey().toLowerCase(Locale.ROOT)).contains(query))){LinearLayout card=card(catalogRows);TextView name=text(row.getKey().equals("NbtAad")?"Android Auto":row.getKey(),18,INK);card.addView(name);note(card,"Installed on HU · "+(row.getValue().equals("unknown")?"version unavailable":row.getValue()));shown++;}
-        if(shown==0){String heading=!query.isEmpty()?"No matching apps":filter==1?"No installed apps":filter==2?(catalogLoading?"Checking update availability":!catalogError.isEmpty()?"Update availability unknown":"No confirmed updates"):!catalogError.isEmpty()?"Catalog unavailable":!catalogNote.isEmpty()?"No compatible catalog entries":catalogLoaded?"No apps published yet":"Catalog unavailable";String help=filter==2?"Only known installed versions can be compared with the catalog.":filter==1?"Apps reported by your head unit will appear here.":!query.isEmpty()?"Try another name or choose a different filter.":"Published apps will appear here. Use + for a local .nbtpkg, or open Lab to connect.";if(filter==0&&query.isEmpty()&&!catalogNote.isEmpty())help=catalogNote;empty(heading,help,filter==0&&query.isEmpty()?"Refresh":null,listener::onRefreshCatalog);}
+        if(shown==0){String heading=!query.isEmpty()?"No matching apps":filter==1?"No installed apps":filter==2?(catalogLoading?"Checking update availability":!catalogError.isEmpty()?"Update availability unknown":"No confirmed updates"):!catalogError.isEmpty()?"Catalog unavailable":!catalogNote.isEmpty()?"No compatible catalog entries":catalogLoaded?"No apps published yet":"Catalog unavailable";String help=filter==2?"Only known installed versions can be compared with the catalog.":filter==1?"Apps reported by your head unit will appear here.":!query.isEmpty()?"Try another name or choose a different filter.":"Published apps will appear here.";if(filter==0&&query.isEmpty()&&!catalogNote.isEmpty())help=catalogNote;empty(heading,help,filter==0&&query.isEmpty()?"Refresh":null,listener::onRefreshCatalog);}
     }
     private void appRow(CatalogRelease release){
         LinearLayout card=card(catalogRows);LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);ImageView image=icon(release.id.equals("aa")?StoreIcon.CAR:StoreIcon.STORE,ACCENT,28);image.setPadding(dp(10),dp(10),dp(10),dp(10));image.setBackground(shape(0xff203d38,14));heading.addView(image,new LinearLayout.LayoutParams(dp(52),dp(52)));LinearLayout texts=column();texts.setPadding(dp(12),0,0,0);TextView name=text(release.name,18,INK);name.setTypeface(null,Typeface.BOLD);texts.addView(name);TextView version=text("Version "+release.version,13,MUTED);space(texts,version,4);heading.addView(texts,new LinearLayout.LayoutParams(0,-2,1));card.addView(heading);
@@ -216,22 +218,28 @@ public final class CompanionScreen {
         }
         space(card,actions,14);
     }
-    private void appDetails(CatalogRelease r){AppSupport value=support.get(r.id);String current=snapshot?installed.get(packageId(r.id)):null;String info="Catalog version: "+r.version+"\nInstalled: "+(snapshot?(current==null?"not reported":current):"connect in Lab to check")+"\n\n"+(value==null||value.reason==null?"Downloads are verified on this phone. Installing this app on the head unit is not available yet.":value.reason);AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(r.name).setMessage(info).setPositiveButton("Close",null);if(!busy&&snapshot&&connected&&!stale&&current!=null&&value!=null&&value.remove)dialog.setNeutralButton("Remove app",(d,w)->listener.onRemove(r.id));dialog.show();}
-    private void empty(String heading,String detail,String action,Runnable callback){LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(12),dp(38),dp(12),dp(34));ImageView icon=icon(StoreIcon.STORE,MUTED,38);empty.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));TextView h=text(heading,20,INK);h.setTypeface(null,Typeface.BOLD);h.setGravity(Gravity.CENTER);space(empty,h,18);TextView description=text(detail,14,MUTED);description.setGravity(Gravity.CENTER);description.setLineSpacing(dp(3),1);space(empty,description,8);if(action!=null){Button button=button(action,false);button.setEnabled(action.equals("Open Lab")||!busy&&(!action.equals("Refresh")||!catalogLoading));button.setOnClickListener(v->{if(callback!=null)callback.run();});space(empty,button,18);}catalogRows.addView(empty);}
+    private void appDetails(CatalogRelease r){AppSupport value=support.get(r.id);String current=snapshot?installed.get(packageId(r.id)):null;String info="Catalog version: "+r.version+"\nInstalled: "+(snapshot?(current==null?"not reported":current):"not connected")+"\n\n"+(value==null||value.reason==null?"Downloads are verified on this phone. Installing this app on the head unit is not available yet.":value.reason);AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(r.name).setMessage(info).setPositiveButton("Close",null);if(!busy&&snapshot&&connected&&!stale&&current!=null&&value!=null&&value.remove)dialog.setNeutralButton("Remove app",(d,w)->listener.onRemove(r.id));dialog.show();}
+    private void empty(String heading,String detail,String action,Runnable callback){LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(12),dp(38),dp(12),dp(34));ImageView icon=icon(StoreIcon.STORE,MUTED,38);empty.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));TextView h=text(heading,20,INK);h.setTypeface(null,Typeface.BOLD);h.setGravity(Gravity.CENTER);space(empty,h,18);TextView description=text(detail,14,MUTED);description.setGravity(Gravity.CENTER);description.setLineSpacing(dp(3),1);space(empty,description,8);        if(action!=null){Button button=button(action,false);button.setEnabled(!busy&&(!action.equals("Refresh")||!catalogLoading));button.setOnClickListener(v->{if(callback!=null)callback.run();});space(empty,button,18);}catalogRows.addView(empty);}
     private void updateEnabled(){
         if(refreshButton==null)return;refreshButton.setEnabled(!catalogLoading);inventoryButton.setVisibility(connected?View.VISIBLE:View.GONE);inventoryButton.setEnabled(!busy&&connected);
-        customPackage.setEnabled(!busy);
-        connectButton.setEnabled(!busy);enetInstall.setEnabled(!busy);installPrimary.setEnabled(!busy);
-        btInstall.setEnabled(!busy&&connected&&!reviewRequired);pickNbtpkg.setEnabled(!busy);installNbtpkg.setEnabled(!busy&&connected&&agentValid);startButton.setEnabled(!busy&&!connected);stopButton.setEnabled(!busy&&connected);logButton.setEnabled(!busy);diagnosticsButton.setEnabled(!busy);
+        tetherSettings.setEnabled(!busy);
+        connectHu.setEnabled(!busy);connectHu.setText(enetConnected?"Disconnect ENET":"Connect to HU");
+        installStore.setEnabled(!busy&&enetConnected&&!reviewRequired);
+        startStore.setEnabled(!busy&&enetConnected&&manualStartAllowed);
+        proxyHost.setEnabled(!busy&&!enetConnected);proxyPort.setEnabled(!busy&&!enetConnected);
+        reviewOperation.setVisibility(reviewRequired?View.VISIBLE:View.GONE);reviewOperation.setEnabled(!busy&&reviewRequired);
+        btInstall.setEnabled(!busy&&connected&&!reviewRequired);pickNbtpkg.setEnabled(!busy);installNbtpkg.setEnabled(!busy&&connected&&agentValid);
+        startButton.setEnabled(!busy&&enetConnected&&!connected);stopButton.setEnabled(!busy&&connected);
+        logButton.setEnabled(!busy);checkStore.setEnabled(!busy&&enetConnected);unloadStore.setEnabled(!busy&&enetConnected);operationStatus.setEnabled(!busy&&enetConnected);
         for(int i=0;i<catalogRows.getChildCount();i++)setAppButtonsEnabled(catalogRows.getChildAt(i));
     }
     public void setEnetStatus(boolean active,String label){
         enetConnected=active;enetLabel=label==null?"ENET not connected":label;
-        connectButton.setText("ENET connection\n"+enetLabel);
+        enetLine.setText(enetLabel);enetLine.setTextColor(active?ACCENT:MUTED);
         if(!connected){
             connectionText.setText(active?"Head unit linked · ENET":"Head unit not connected");
             connectionText.setTextColor(active?ACCENT:INK);
-            connectionDetail.setText(active?"ENET tools are ready. Bluetooth inventory needs Lab.":"Browse apps now. Set up a session in Lab.");
+            connectionDetail.setText(active?"ENET is connected.":"Head unit is not connected.");
         }
         renderRows();updateEnabled();
     }
@@ -239,15 +247,13 @@ public final class CompanionScreen {
     private Button navButton(String label,int icon,int index){Button b=button(label,false);b.setGravity(Gravity.CENTER);b.setTextSize(12);b.setPadding(0,dp(4),0,dp(4));b.setOnClickListener(v->select(index));b.setContentDescription(label+" tab");return b;}
     private void tabAppearance(Button b,boolean selected,int icon){if(b==null)return;b.setBackground(interactive(selected?0xff203c39:SURFACE,16));b.setTextColor(selected?ACCENT:MUTED);StoreIcon drawable=new StoreIcon(icon,selected?ACCENT:MUTED);drawable.setBounds(0,0,dp(22),dp(22));b.setCompoundDrawables(null,drawable,null,null);b.setCompoundDrawablePadding(dp(4));b.setSelected(selected);}
     private LinearLayout card(LinearLayout parent){LinearLayout c=column();c.setPadding(dp(16),dp(16),dp(16),dp(16));c.setBackground(shape(SURFACE,16));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(10);parent.addView(c,p);return c;}
-    private void section(LinearLayout p,String title){TextView t=text(title,11,MUTED);t.setLetterSpacing(.1f);space(p,t,20);}
     private void note(LinearLayout p,String value){TextView t=text(value,13,MUTED);t.setLineSpacing(dp(2),1);space(p,t,7);}
+    private EditText field(LinearLayout parent,String label,String hint){TextView caption=text(label,12,MUTED);space(parent,caption,8);EditText value=new EditText(activity);value.setHint(hint);value.setHintTextColor(MUTED);value.setTextColor(INK);value.setTextSize(13);value.setSingleLine(true);value.setPadding(dp(10),dp(6),dp(10),dp(6));value.setMinHeight(dp(36));value.setMinimumHeight(dp(36));value.setBackground(shape(FIELD,10));value.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);space(parent,value,4);return value;}
     private void space(LinearLayout p,View view,int top){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(top);p.addView(view,lp);}
     private void twoButtons(LinearLayout row,Button a,Button b){row.addView(a,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=dp(8);row.addView(b,p);}
-    private void divider(LinearLayout p){View line=new View(activity);line.setBackgroundColor(LINE);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.topMargin=dp(8);lp.bottomMargin=dp(8);p.addView(line,lp);}
-    private Button settingRow(LinearLayout parent,int icon,String title,String detail,Runnable action){Button b=button(title+"\n"+detail,false);b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setTextSize(14);StoreIcon d=new StoreIcon(icon,ACCENT);d.setBounds(0,0,dp(22),dp(22));b.setCompoundDrawables(d,null,null,null);b.setCompoundDrawablePadding(dp(12));b.setBackgroundColor(android.graphics.Color.TRANSPARENT);b.setOnClickListener(v->action.run());b.setMinimumHeight(dp(64));parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;}
     private Button iconButton(int icon,String label){Button b=button("",false);StoreIcon d=new StoreIcon(icon,MUTED);d.setBounds(0,0,dp(21),dp(21));b.setCompoundDrawables(d,null,null,null);b.setPadding(dp(13),0,0,0);b.setBackgroundColor(android.graphics.Color.TRANSPARENT);b.setContentDescription(label);return b;}
     private ImageView icon(int icon,int color,int size){ImageView image=new ImageView(activity);image.setImageDrawable(new StoreIcon(icon,color));image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);image.setMinimumWidth(dp(size));image.setMinimumHeight(dp(size));return image;}
-    private Button button(String label,boolean primary){Button b=new Button(activity);b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setStateListAnimator(null);b.setElevation(0);b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{MUTED,primary?BG:ACCENT}));b.setBackground(interactive(primary?ACCENT:FIELD,12));b.setBackgroundTintList(null);return b;}
+    private Button button(String label,boolean primary){Button b=new Button(activity);b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(36));b.setMinimumHeight(dp(36));b.setPadding(dp(10),dp(4),dp(10),dp(4));b.setStateListAnimator(null);b.setElevation(0);b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{MUTED,primary?BG:ACCENT}));b.setBackground(interactive(primary?ACCENT:FIELD,10));b.setBackgroundTintList(null);return b;}
     private TextView text(String value,int size,int color){TextView t=new TextView(activity);t.setText(value);t.setTextColor(color);t.setTextSize(size);return t;}
     private LinearLayout column(){LinearLayout v=new LinearLayout(activity);v.setOrientation(LinearLayout.VERTICAL);return v;}
     private LinearLayout row(){return new LinearLayout(activity);}

@@ -39,7 +39,7 @@ final class BluetoothCompanion implements AutoCloseable {
     /** Wait until the car dials this phone, then finish mutual TLS. One wait, then the caller listens again. */
     @android.annotation.SuppressLint("MissingPermission") // adapter() rejects absent CONNECT; no fallback path.
     static BluetoothCompanion acceptFromCar(Context context,Lease lease,Consumer<String> note)throws Exception{
-        if(lease==null || lease.expired())throw new IOException("Temporary agent enrollment expired; start it over ENET again");
+        if(lease==null || lease.expired())throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
         BluetoothAdapter radio=adapter(context);
         BluetoothServerSocket server=radio.listenUsingRfcommWithServiceRecord(SERVICE_NAME,SERVICE);
@@ -47,7 +47,7 @@ final class BluetoothCompanion implements AutoCloseable {
         if(previous!=null)try{previous.close();}catch(IOException ignored){}
         if(note!=null)note.accept("listening for the car on "+SERVICE_NAME);
         long waitMs=Math.min(20000L,lease.expiresUtcMillis()-System.currentTimeMillis());
-        if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Temporary agent enrollment expired; start it over ENET again");}
+        if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");}
         ScheduledExecutorService clock=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"companion-listen-deadline");t.setDaemon(true);return t;});
         clock.schedule(()->{try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
         BluetoothSocket accepted;

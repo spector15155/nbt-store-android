@@ -91,6 +91,7 @@ public final class MainActivity extends Activity {
         ui.saveRecoveryReport.setOnClickListener(v->saveRecoveryReport());
         restoreStoreCheck();
         restoreRecoveryReport();
+        // NBT-UNUSED: inventory and manager logs stay wired here with no companion button.
         ui.inventory.setOnClickListener(v -> diagnostic(Commands.INVENTORY));
         ui.logs.setOnClickListener(v -> diagnostic(Commands.LOGS));
         ui.status.setOnClickListener(v -> diagnostic(Commands.STATUS));
@@ -125,11 +126,11 @@ public final class MainActivity extends Activity {
     }
     private void startCompanion(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        new AlertDialog.Builder(this).setTitle("Start temporary Bluetooth agent?")
+        new AlertDialog.Builder(this).setTitle("Start Bluetooth agent?")
             .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. If the phone's serial link is already held, the car dials the phone on a separate node.\n\nThe phone certificate and verified agent are copied to HU RAM. No private key is sent. Bluetooth service behavior still needs testing on this HU.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
                 final BluetoothCompanion.Lease[] lease={null};
-                run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Temporary Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";},()->{
+                run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";},()->{
                     BluetoothCompanion.Lease value=lease[0];Intent result=new Intent().putExtra("companion_session",value.session()).putExtra("companion_server_pin",value.serverCertificateSha256()).putExtra("companion_expires",value.expiresUtcMillis());
                     setResult(RESULT_OK,result);
                     if(getIntent().getBooleanExtra("companion_setup",false))finish();
@@ -170,7 +171,6 @@ public final class MainActivity extends Activity {
         if(!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         if(!mutationAllowed(false))return;
         ManagerBundle.ImportedBundle selected=session.managerBundle;
-        ui.select(WorkbenchUi.INSTALL);
         run(()->{
             String operation=ManagerSetup.newOperation();
             String receipt="operation="+operation+"\nkit="+selected.digest();
@@ -208,7 +208,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Cancel",(d,w)->session.sessionLog.record("ACTION","Live unload cancelled",""))
             .setPositiveButton("Test unload once",(d,w)->{
                 if(session.busy || generation!=ssh.generation() || !ssh.isEthernetConnection() || android.os.SystemClock.elapsedRealtime()>expires){show("Test confirmation expired or ENET changed. No unload was sent.");return;}
-                ui.select(WorkbenchUi.ACTIVITY);run(()->{
+                run(()->{
                     TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-unload/unload.bin"),getAssets().open("store-unload/metadata.properties"));
                     StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),this::show);
                     session.sessionLog.record("LIVE UNLOAD","Store unload test",result.report());
@@ -217,6 +217,7 @@ public final class MainActivity extends Activity {
                 });
             }).show();
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void listOldVersions(){
         if(!mutationAllowed(false))return;
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before cleaning up old versions.");return;}
@@ -241,6 +242,7 @@ public final class MainActivity extends Activity {
     private void startSimpleConnect(){
         if(session.busy || ssh.isConnected())return;
         if(host.getText().toString().trim().isEmpty()){if(session.activationConfirmed)findSshForConnect();else prepareUnlock();return;}
+        // NBT-UNUSED: manual SSH host, key and custom credentials. The phone connects without these fields.
         if(!validHost(host) || !validPort())return;
         String manual=pin.getText().toString().trim();
         try{if(!manual.isEmpty())Commands.pin(manual);}catch(Exception e){pin.setError(e.getMessage());return;}
@@ -309,9 +311,10 @@ public final class MainActivity extends Activity {
                         catch(Exception e){show(e.getMessage());return;}
                         connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
                     }).show();
-            }else if(ssh.isConnected()){if(getIntent().getBooleanExtra("companion_setup",false))ui.showBluetoothSetup();else ui.select(entryPage);}
+            }else if(ssh.isConnected()&&getIntent().getBooleanExtra("companion_setup",false))ui.showBluetoothSetup();
         });
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void forgetSavedHost(){
         if(session.busy || ssh.isConnected() || !validHost(host) || !validPort())return;
         String endpoint=host.getText().toString().trim()+":"+Integer.parseInt(port.getText().toString().trim());
@@ -322,9 +325,10 @@ public final class MainActivity extends Activity {
                 catch(Exception e){show(e.getMessage());}
             }).show();
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void collectHuReport(){
         if(session.busy || !ssh.isConnected()){show("Connect SSH before collecting a report. No installation is required.");return;}
-        session.lastHuReport=null;ui.report(false,"Collecting read-only HU diagnostics...");ui.select(WorkbenchUi.ACTIVITY);
+        session.lastHuReport=null;ui.report(false,"Collecting read-only HU diagnostics...");
         run(()->{
             try{
                 String version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
@@ -379,6 +383,7 @@ public final class MainActivity extends Activity {
             if(bytes.size()>0){session.lastRecoveryReport=bytes.toByteArray();ui.recoveryReport(true,"An older recovery diagnostic snapshot is saved on this phone. Check again for the current HU, or export the previous report.");}
         }catch(IOException ignored){session.lastRecoveryReport=null;}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void checkRecovery(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before checking recovery diagnostics.");return;}
         ui.recoveryReport(false,"Checking the APK-pinned diagnostic executable...");
@@ -404,6 +409,7 @@ public final class MainActivity extends Activity {
             return summary;
         });
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void saveRecoveryReport(){
         if(session.busy || session.lastRecoveryReport==null)return;
         session.pendingRecoveryReport=session.lastRecoveryReport.clone();
@@ -411,6 +417,7 @@ public final class MainActivity extends Activity {
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-recovery-check-"+stamp+".txt");
         try{startActivityForResult(picker,SAVE_RECOVERY_REPORT);}catch(android.content.ActivityNotFoundException e){session.pendingRecoveryReport=null;show("No document picker available to save the recovery report");}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void exportPlugins(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting plugins.");return;}
         session.pendingPluginsGeneration=ssh.generation();
@@ -419,6 +426,7 @@ public final class MainActivity extends Activity {
         picker.putExtra(Intent.EXTRA_LOCAL_ONLY,true);picker.putExtra(Intent.EXTRA_TITLE,"nbt-plugins-"+stamp+".zip");
         try{startActivityForResult(picker,SAVE_PLUGIN_ARCHIVE);}catch(android.content.ActivityNotFoundException e){session.pendingPluginsGeneration=-1;show("No document picker available to export plugins");}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void exportStartupReview(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting startup evidence.");return;}
         session.pendingStartupGeneration=ssh.generation();
@@ -427,6 +435,7 @@ public final class MainActivity extends Activity {
         picker.putExtra(Intent.EXTRA_LOCAL_ONLY,true);picker.putExtra(Intent.EXTRA_TITLE,"nbt-startup-review-"+stamp+".zip");
         try{startActivityForResult(picker,SAVE_STARTUP_REVIEW);}catch(android.content.ActivityNotFoundException e){session.pendingStartupGeneration=-1;show("No document picker available to export startup evidence");}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void exportFirmwareReview(){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET before exporting firmware for review.");return;}
         session.pendingFirmwareGeneration=ssh.generation();
@@ -442,6 +451,7 @@ public final class MainActivity extends Activity {
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("text/plain");picker.putExtra(Intent.EXTRA_TITLE,"nbt-store-check-"+stamp+".txt");
         try{startActivityForResult(picker,SAVE_STORE_CHECK);}catch(android.content.ActivityNotFoundException e){session.pendingStoreCheck=null;show("No document picker available to save the check report");}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void compareHmi(){
         if(session.busy || !ssh.isConnected()){show("Connect SSH before comparing the HMI binary.");return;}
         File plugin=null;
@@ -450,6 +460,7 @@ public final class MainActivity extends Activity {
         ui.select(WorkbenchUi.ACTIVITY);
         run(()->HmiBinaryCheck.compare(ssh,selected,this::show));
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void findLauncher(){
         if(session.busy || !ssh.isConnected()){show("Connect SSH before looking for the HMI startup command.");return;}
         ui.select(WorkbenchUi.ACTIVITY);
@@ -462,6 +473,7 @@ public final class MainActivity extends Activity {
             return result.output();
         });
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void collectStorePlan(){
         if(session.busy || !ssh.isConnected()){show("Connect SSH before collecting the store plan report. No installation is required.");return;}
         session.lastStorePlan=null;ui.storePlan(false,"Collecting the read-only store plan report...");ui.select(WorkbenchUi.ACTIVITY);
@@ -479,6 +491,7 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void saveStorePlan(){
         if(session.busy || session.lastStorePlan==null)return;
         session.pendingStorePlan=session.lastStorePlan;
@@ -486,6 +499,7 @@ public final class MainActivity extends Activity {
         Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("application/json");picker.putExtra(Intent.EXTRA_TITLE,"nbt-store-plan-"+stamp+".json");
         try{startActivityForResult(picker,SAVE_STORE_PLAN);}catch(android.content.ActivityNotFoundException e){session.pendingStorePlan=null;show("No document picker available to save the store plan report");}
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void saveHuReport(){
         if(session.busy || session.lastHuReport==null)return;
         byte[] data=session.lastHuReport.jsonBytes();
@@ -542,6 +556,7 @@ public final class MainActivity extends Activity {
     private void discoverEnetVehicle(boolean offerActivation){
         if(session.busy || ssh.isConnected())return;
         if(offerActivation)session.activationConfirmed=false;
+        // NBT-UNUSED: manual diagnostic gateway. The phone discovers the vehicle without it.
         boolean manual=ui.manualGateway.isChecked();String manualAddress=gateway.getText().toString().trim();
         if(manual && !validHost(gateway))return;
         int generation=session.unlockGeneration;
@@ -594,10 +609,10 @@ public final class MainActivity extends Activity {
         try { int value=Integer.parseInt(port.getText().toString().trim()); if(value<1||value>65535) throw new NumberFormatException(); return true; }
         catch(NumberFormatException e) { port.setError("Use a port from 1 to 65535"); port.requestFocus(); return false; }
     }
-    private void diagnostic(String command) { ui.select(WorkbenchUi.ACTIVITY); run(() -> QnxDiagnostics.run(ssh,command)); }
+    private void diagnostic(String command) { run(() -> QnxDiagnostics.run(ssh,command)); }
     private void refresh() { if(ui!=null){ui.update(session.busy,ssh.isConnected(),session.unlocking);ui.operationState(operationJournal.read());} }
     private String targetKey(){return ssh.verifiedEndpoint()+"|"+ssh.verifiedFingerprint();}
-    private boolean mutationAllowed(boolean manual){StoreOperationState s=operationJournal.read();if(s.blocksInstall()&&!(manual&&s.phase==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN&&session.managerBundle!=null&&s.kit.equals(session.managerBundle.digest())&&s.target.equals(targetKey()))){show("Previous operation needs a read-only check. No new mutation was sent.");ui.select(WorkbenchUi.INSTALL);return false;}return true;}
+    private boolean mutationAllowed(boolean manual){StoreOperationState s=operationJournal.read();if(s.blocksInstall()&&!(manual&&s.phase==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN&&session.managerBundle!=null&&s.kit.equals(session.managerBundle.digest())&&s.target.equals(targetKey()))){show("Previous operation needs a read-only check. No new mutation was sent.");return false;}return true;}
     private void reconcileOperation(){reconcileOperation(false);}
     private void reconcileOperation(boolean sameVehicleConfirmed){
         StoreOperationState receipt=operationJournal.read();
@@ -623,12 +638,12 @@ public final class MainActivity extends Activity {
             boolean baseline=association&&artifacts.exitCode()==0&&StoreHistory.baselineBeforePublication(check,artifacts.output(),receipt);
             boolean current=association&&check.filesConfirmed();
             if(baseline||current)operationJournal.saveReview(receipt,new StoreOperationState(baseline?StoreOperationState.Phase.BASELINE_INTACT:StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN,receipt.operation,receipt.kit,currentTarget));
-            String outcome=baseline?"The exact predecessor and prior trial/unload identity are intact; this operation has no publication artifacts. Install / update is available for a new explicit native precheck. Historical records remain.":current?"Current files are confirmed. Startup remains unknown. Open More store actions for the separate guarded start; no launch was repeated.":"Review could not resolve the previous operation. Diagnostics and temporary Bluetooth setup remain available. Save this report; installation stays blocked.";
+            String outcome=baseline?"The exact predecessor and prior trial/unload identity are intact; this operation has no publication artifacts. Install / update is available for a new explicit native precheck. Historical records remain.":current?"Current files are confirmed. Startup remains unknown. Open More store actions for the separate guarded start; no launch was repeated.":"Review could not resolve the previous operation. Diagnostics and the Bluetooth agent remain available. Save this report; installation stays blocked.";
             installationMessage(outcome);return report+"\n\n"+outcome;
         });
     }
     private void collectUnassociatedReview(StoreOperationState receipt,ManagerBundle.ImportedBundle kit){
-        run(()->{StoreVerification.Result check=StoreVerification.collect(ssh,kit,session.appVersion,this::show);String report=retainStoreCheck(check);String reason=!StoreReviewTarget.identified(receipt)?"The old phone receipt has no recoverable operation ID.":!receipt.kit.equals(kit.digest())?"Choose the original package to reconcile this operation.":"Review this Bluetooth operation through its original session.";installationMessage(reason+" A read-only HU report was collected. Diagnostics and temporary Bluetooth setup remain available; no operation was cleared.");return report+"\n\n"+reason;});
+        run(()->{StoreVerification.Result check=StoreVerification.collect(ssh,kit,session.appVersion,this::show);String report=retainStoreCheck(check);String reason=!StoreReviewTarget.identified(receipt)?"The old phone receipt has no recoverable operation ID.":!receipt.kit.equals(kit.digest())?"Choose the original package to reconcile this operation.":"Review this Bluetooth operation through its original session.";installationMessage(reason+" A read-only HU report was collected. Diagnostics and the Bluetooth agent remain available; no operation was cleared.");return report+"\n\n"+reason;});
     }
     private void cancelUnlock() { synchronized(session){session.unlockGeneration++; UnlockSession active=session.activeUnlock; if(active!=null)active.close();} }
     private Network internet() throws IOException {
@@ -804,15 +819,17 @@ public final class MainActivity extends Activity {
         }
         return "";
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void collectHuNetwork(){
         if(session.busy || !ssh.isConnected()){show("Connect existing SSH over ENET first. This collector never enables SSH or changes networking.");return;}
-        int generation=session.unlockGeneration;ui.select(WorkbenchUi.ACTIVITY);
+        int generation=session.unlockGeneration;
         run(()->{
             HuNetworkCollector.collect(ssh,session.appVersion,()->generation==session.unlockGeneration && !isDestroyed(),this::show,
                 (key,snapshot)->session.enetEvidence.add(key,session.sessionLog.redact(snapshot)));
             return "HU network snapshots saved privately, including unavailable checks and exit codes. No configuration, firewall, processes or files on the HU were changed. Choose Save ENET report to export the snapshots with the current Ethernet status.";
         },()->ui.enetReport(session.enetEvidence.ready(),"HU network evidence captured. Missing tools and failed commands remain visible in the report."));
     }
+    // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.
     private void saveEnetReport(){
         if(session.busy)return;
         session.enetEvidence.add("ethernet",session.sessionLog.redact(liveText));

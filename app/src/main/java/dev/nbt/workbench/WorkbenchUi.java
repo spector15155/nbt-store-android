@@ -86,7 +86,7 @@ final class WorkbenchUi {
         enable=button(card,"Identify car & enable SSH",false);actions.add(enable);
         disconnect=button(card,"Disconnect ENET",false);
         card=card(page,"Bluetooth debug session","Optional. Start over authenticated ENET, then return to Settings on the phone to connect Bluetooth. No boot autostart.");
-        startCompanion=button(card,"Start temporary Bluetooth agent",true);actions.add(startCompanion);diagnostics.add(startCompanion);
+        startCompanion=button(card,"Start Bluetooth agent",true);actions.add(startCompanion);diagnostics.add(startCompanion);
         companionGate=text("Connect to the HU over ENET first.",13,MUTED);card.addView(companionGate);
         hint(card,"Stop Android Auto first. The debug session expires after 20 minutes and stops on HU restart.");
         card=card(connectionTools,"Manual SSH settings","Leave these unchanged for automatic connection.");

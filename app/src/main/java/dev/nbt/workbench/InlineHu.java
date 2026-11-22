@@ -1,0 +1,377 @@
+package dev.nbt.workbench;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.SystemClock;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+/** ENET connect, store install and the few checks the phone still shows. No second screen. */
+final class InlineHu {
+    private final Activity activity;
+    private final WorkbenchSession session;
+    private final SshClient ssh;
+    private final StoreOperationJournal journal;
+    private boolean projectionVisible;
+    private String hostAddress="";
+
+    InlineHu(Activity activity,WorkbenchSession session){
+        this.activity=activity;this.session=session;this.ssh=session.ssh;
+        this.journal=new StoreOperationJournal(activity.getApplicationContext());
+    }
+
+    void connect(){
+        if(session.busy||ssh.isConnected())return;
+        if(session.activationConfirmed)findSsh();else discover(true);
+    }
+
+    void disconnect(){
+        session.unlockGeneration++;
+        UnlockSession active=session.activeUnlock;if(active!=null)active.close();
+        ssh.close();session.sshNetwork=null;
+        show("Disconnected. Commands already sent to the vehicle cannot be undone.");
+    }
+
+    void install(ManagerBundle.ImportedBundle bundle){
+        if(bundle==null){show("The bundled store kit is not ready.");return;}
+        session.managerBundle=bundle;
+        if(!allowed(false))return;
+        confirmProjection(this::installConfirmed);
+    }
+
+    void startInstalled(ManagerBundle.ImportedBundle bundle){
+        if(bundle!=null)session.managerBundle=bundle;
+        if(!allowed(true))return;
+        confirmProjection(this::startInstalledConfirmed);
+    }
+
+    void startAgent(Consumer<BluetoothCompanion.Lease> ready){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        new AlertDialog.Builder(activity).setTitle("Start Bluetooth agent?")
+            .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. The car dials this phone on its own node.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
+                BluetoothCompanion.Lease[] lease={null};
+                run("Start Bluetooth agent",()->{
+                    lease[0]=CompanionBootstrap.start(activity,ssh,this::show);
+                    return "Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";
+                },()->{if(lease[0]!=null)ready.accept(lease[0]);});
+            }).show();
+    }
+
+    void checkStore(){
+        if(session.busy||!ssh.isConnected()||session.managerBundle==null){show("Connect SSH and keep the bundled store kit selected.");return;}
+        ManagerBundle.ImportedBundle selected=session.managerBundle;
+        run("Check installed store",()->{
+            StoreVerification.Result result=StoreVerification.collect(ssh,selected,session.appVersion,this::show,true);
+            return retain(result);
+        },null);
+    }
+
+    void unload(){
+        if(!allowed(false))return;
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET before the live unload test.");return;}
+        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;
+        new AlertDialog.Builder(activity).setTitle("Test live unload of the store?")
+            .setMessage("Experimental: HMI may crash or restart. Keep the car parked and leave the store screen first. One unload is sent. No files are removed and nothing is loaded again.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Unload once",(d,w)->{
+                if(session.busy||generation!=ssh.generation()||!ssh.isEthernetConnection()||SystemClock.elapsedRealtime()>expires){show("Test confirmation expired or ENET changed. No unload was sent.");return;}
+                run("Unload store once",()->{
+                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-unload/unload.bin"),activity.getAssets().open("store-unload/metadata.properties"));
+                    StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),this::show);
+                    session.sessionLog.record("LIVE UNLOAD","Store unload test",result.report());
+                    if(!result.observationConfirmed())throw new IOException(result.summary());
+                    return result.summary();
+                },null);
+            }).show();
+    }
+
+    void operationStatus(){
+        if(session.busy||!ssh.isConnected()){show("Connect SSH over ENET first.");return;}
+        run("Last operation status",()->QnxDiagnostics.run(ssh,Commands.STATUS),null);
+    }
+
+    void review(ManagerBundle.ImportedBundle bundle){
+        if(bundle==null){show("The bundled store kit is not ready.");return;}
+        session.managerBundle=bundle;
+        StoreOperationState receipt=journal.read();
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect the HU before checking the previous operation.");return;}
+        if(!receipt.blocksInstall()&&receipt.phase!=StoreOperationState.Phase.REJECTED_BEFORE_PUBLICATION&&receipt.phase!=StoreOperationState.Phase.BASELINE_INTACT){checkStore();return;}
+        String current=target();long generation=ssh.generation();
+        run("Review previous operation",()->{
+            StoreVerification.Result check=StoreVerification.collect(ssh,bundle,session.appVersion,this::show);
+            String report=retain(check);
+            show(check.summary()+"\nPrevious operation phase: "+receipt.phase+". Installation stays blocked until this check is accepted by the existing rules.");
+            if(generation!=ssh.generation()||!current.equals(target()))throw new IOException("SSH changed; review cannot update the receipt");
+            if(StoreReviewTarget.identified(receipt)&&receipt.kit.equals(bundle.digest())&&!receipt.target.startsWith("BT:")&&StoreReviewTarget.canAssociate(receipt,current,true)&&check.filesConfirmed()){
+                journal.saveReview(receipt,new StoreOperationState(StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN,receipt.operation,receipt.kit,current));
+                return report+"\nCurrent files are confirmed. Startup remains unknown. No launch was repeated.";
+            }
+            return report+"\nReview did not clear the previous operation. Installation stays blocked.";
+        },null);
+    }
+
+    private void confirmProjection(Runnable action){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        if(projectionVisible)return;
+        projectionVisible=true;
+        long generation=ssh.generation(),confirmation=++session.confirmationGeneration;
+        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("Turn phone projection off first")
+            .setMessage("Turn off CarPlay and Android Auto, keep the vehicle parked and stay on a stock iDrive screen. This app cannot verify that projection is off.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Projection is off",(d,w)->{
+                if(session.busy||confirmation!=session.confirmationGeneration||ssh.generation()!=generation||!ssh.isEthernetConnection()){show("Confirmation expired or ENET changed. Nothing started.");return;}
+                session.confirmationGeneration++;action.run();
+            }).create();
+        dialog.setOnDismissListener(d->projectionVisible=false);dialog.show();
+    }
+
+    private void installConfirmed(){
+        if(session.busy||session.managerBundle==null||!ssh.isEthernetConnection()||!allowed(false))return;
+        ManagerBundle.ImportedBundle selected=session.managerBundle;
+        run("Install / update store",()->{
+            String operation=ManagerSetup.newOperation();
+            String receipt="operation="+operation+"\nkit="+selected.digest();
+            StoreOperationState intent=new StoreOperationState(StoreOperationState.Phase.PREPARING,operation,selected.digest(),target());
+            journal.save(intent);
+            if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save operation receipt; nothing sent");
+            try{
+                TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-install/installer.bin"),activity.getAssets().open("store-install/metadata.properties"));
+                String supported;
+                try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+                StoreInstaller.Result result=StoreInstaller.install(ssh,selected,binary,supported,operation,this::show,report->session.sessionLog.record("INSTALLATION","Store install / update",report),()->{journal.save(intent.with(StoreOperationState.Phase.MAY_HAVE_RUN));session.connectionRevision++;});
+                journal.save(intent.with(result.installed()?StoreOperationState.Phase.COMPLETE:StoreOperationState.Phase.ALREADY_INSTALLED));
+                session.installedResult=result.installed();session.alreadyInstalledResult=!result.installed();session.resultTarget=target();session.resultGeneration=ssh.generation();
+                boolean saved=activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","COMPLETED\n"+receipt).commit();
+                String summary=result.summary()+(saved?"":"\nPhone receipt could not be updated; see the session log.");
+                show(summary);return summary;
+            }catch(Exception error){
+                if(error instanceof StoreInstaller.RejectedBeforePublication)journal.save(intent.with(StoreOperationState.Phase.REJECTED_BEFORE_PUBLICATION));
+                else if(journal.read().phase==StoreOperationState.Phase.PREPARING)journal.save(intent.with(StoreOperationState.Phase.FAILED_BEFORE_EXECUTION));
+                session.sessionLog.record("INSTALLATION","Store install / update stopped",receipt+"\n"+error.getClass().getSimpleName()+": "+error.getMessage());
+                String message="Installation stopped. "+error.getMessage()+"\nNo automatic retry or HU restart.";
+                show(message);throw error;
+            }
+        },null);
+    }
+
+    private void startInstalledConfirmed(){
+        if(session.busy||!ssh.isEthernetConnection()||!allowed(true))return;
+        session.connectionRevision++;
+        run("Start installed store once",()->{
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-install/installer.bin"),activity.getAssets().open("store-install/metadata.properties"));
+            String kit;
+            try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}kit=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            String operation=ManagerSetup.newOperation();String receipt="operation="+operation+"\nkit="+kit+"\n"+java.time.Instant.now();
+            if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot persist manual start intent");
+            journal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,target()));
+            String result=StoreSessionStart.start(ssh,binary,kit,operation,this::show,report->session.sessionLog.record("MANUAL START","Store session trial",report));
+            journal.save(new StoreOperationState(StoreOperationState.Phase.COMPLETE,operation,kit,target()));
+            activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","ACKNOWLEDGED\n"+receipt).commit();
+            return result;
+        },null);
+    }
+
+    private String[] proxy()throws IOException{
+        String host="",portText="";
+        if(activity instanceof CompanionActivity){CompanionActivity companion=(CompanionActivity)activity;host=companion.proxyHost();portText=companion.proxyPort();}
+        else{android.content.SharedPreferences saved=activity.getPreferences(Activity.MODE_PRIVATE);host=saved.getString("relay_proxy_host","");portText=saved.getString("relay_proxy_port","");if(host==null)host="";if(portText==null)portText="";}
+        host=host.trim();portText=portText.trim();
+        activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("relay_proxy_host",host).putString("relay_proxy_port",portText).apply();
+        if(host.isEmpty()&&portText.isEmpty())return new String[]{"","0"};
+        if(host.isEmpty()||portText.isEmpty())throw new IOException("Enter both the HTTP proxy host and port, or leave both empty");
+        if(!host.matches("[A-Za-z0-9.-]{1,253}"))throw new IOException("The HTTP proxy host must be a hostname or IPv4 address, without http://");
+        int port;
+        try{port=Integer.parseInt(portText);}catch(NumberFormatException e){throw new IOException("The HTTP proxy port must be a number from 1 to 65535");}
+        if(port<1||port>65535)throw new IOException("The HTTP proxy port must be a number from 1 to 65535");
+        session.sessionLog.record("ACTIVATION","HTTP proxy selected",host+":"+port);
+        return new String[]{host,Integer.toString(port)};
+    }
+
+    private boolean allowed(boolean manual){
+        StoreOperationState state=journal.read();
+        if(state.blocksInstall()&&!(manual&&state.phase==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN&&session.managerBundle!=null&&state.kit.equals(session.managerBundle.digest())&&state.target.equals(target()))){
+            show("Previous operation needs a read-only check. No new mutation was sent.");return false;
+        }
+        return true;
+    }
+
+    private void discover(boolean offerActivation){
+        if(session.busy||ssh.isConnected())return;
+        if(offerActivation)session.activationConfirmed=false;
+        int generation=session.unlockGeneration;
+        List<VehicleDiscovery.Vehicle> vehicles=new ArrayList<>();Network[] car={null};
+        run("Identify vehicle",()->{
+            Network network=ethernet();car[0]=network;
+            session.sessionLog.record("ACTIVATION","Identify vehicle before SSH","UDP 6811 / TCP 6801. Port 22 is not scanned.");
+            LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(network);
+            vehicles.addAll(AutoDiscovery.vehicles(network,links,message->{
+                if(generation!=session.unlockGeneration)throw new CancellationException("Vehicle search cancelled");
+                show(message);
+            }));
+            if(generation!=session.unlockGeneration||!network.equals(ethernet()))throw new IOException("Vehicle discovery cancelled or ENET changed");
+            return vehicles.isEmpty()?"No complete vehicle identity received over ENET. No activation or SSH scan was attempted.":"Vehicle identification complete. Confirm the vehicle before SSH.";
+        },()->{
+            if(generation!=session.unlockGeneration||vehicles.isEmpty())return;
+            Consumer<VehicleDiscovery.Vehicle> choose=vehicle->{
+                if(generation!=session.unlockGeneration)return;
+                session.sessionLog.hideSecret(vehicle.vin());session.sessionLog.hideSecret(vehicle.mac());
+                try{session.vehicleHintIdentity=hex(vehicle.vin()+"\n"+vehicle.mac());}catch(Exception invalid){session.vehicleHintIdentity="";}
+                if(offerActivation)confirm(car[0],vehicle);
+            };
+            if(vehicles.size()==1)choose.accept(vehicles.get(0));
+            else{
+                String[] labels=new String[vehicles.size()];
+                for(int i=0;i<labels.length;i++)labels[i]=vehicles.get(i).vin()+" | "+vehicles.get(i).gateway();
+                new AlertDialog.Builder(activity).setTitle("Choose your vehicle").setItems(labels,(dialog,index)->choose.accept(vehicles.get(index))).setNegativeButton("Cancel",null).show();
+            }
+        });
+    }
+
+    private void confirm(Network car,VehicleDiscovery.Vehicle selected){
+        long expires=SystemClock.elapsedRealtime()+60000,confirmation=++session.confirmationGeneration;int generation=session.unlockGeneration;
+        new AlertDialog.Builder(activity).setTitle("Connect to this vehicle")
+            .setMessage("VIN: "+selected.vin()+"\nDiagnostic gateway: "+selected.gateway()+"\n\nUse existing SSH if it is already enabled. Enable access only if needed. Keep the vehicle parked.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Use existing access",(dialog,which)->{
+                if(confirmation!=session.confirmationGeneration||generation!=session.unlockGeneration||SystemClock.elapsedRealtime()>expires){show("Vehicle confirmation expired. Identify the vehicle again.");return;}
+                session.confirmationGeneration++;session.activationConfirmed=true;findSsh();
+            })
+            .setNeutralButton("Enable SSH",(dialog,which)->{
+                if(confirmation!=session.confirmationGeneration||SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Confirmation expired or connection changed. Identify the vehicle again.");return;}
+                session.confirmationGeneration++;session.unlocking=true;
+                final String relayHost;final int relayPort;
+                try{String[] proxy=proxy();relayHost=proxy[0];relayPort=Integer.parseInt(proxy[1]);}
+                catch(IOException invalid){session.unlocking=false;show(invalid.getMessage());return;}
+                run("Enable SSH",()->{
+                    if(!car.equals(ethernet()))throw new IOException("ENET changed; identify the vehicle again");
+                    Network online=internet();
+                    if(!selected.equals(VehicleDiscovery.query(car,selected.gateway())))throw new IOException("Vehicle identity changed before activation");
+                    UnlockSession unlock=new UnlockSession();
+                    synchronized(session){if(generation!=session.unlockGeneration)throw new IOException("SSH activation cancelled");session.activeUnlock=unlock;}
+                    try{return unlock.enable(car,online,selected.gateway(),selected.diag(),selected.mac(),selected.vin(),this::show,relayHost,relayPort);}
+                    finally{unlock.close();session.activeUnlock=null;}
+                },()->{session.activationConfirmed=true;findAfter(car,selected,generation);});
+            }).show();
+    }
+
+    private void findAfter(Network car,VehicleDiscovery.Vehicle selected,int generation){
+        List<String> found=new ArrayList<>();
+        run("Find SSH",()->{
+            if(generation!=session.unlockGeneration||!car.equals(ethernet()))throw new IOException("ENET changed after activation; no retry");
+            LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(car);
+            found.addAll(AutoDiscovery.sshAfterActivation(car,links,selected.gateway(),session.activationConfirmed,this::show));
+            return found.isEmpty()?"SSH was enabled, but no banner was found yet. Try Connect to HU again. Activation will not be repeated automatically.":"SSH is available. Connecting...";
+        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0));});
+    }
+
+    private void findSsh(){
+        int generation=session.unlockGeneration;List<String> found=new ArrayList<>();
+        run("Find SSH",()->{
+            Network network=ethernet();
+            LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(network);
+            String hint=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_address","");
+            if(!session.vehicleHintIdentity.isEmpty()&&session.vehicleHintIdentity.equals(activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle",""))&&!hint.isEmpty()&&AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links)&&!AutoDiscovery.isLocal(hint,links)){
+                if(AutoDiscovery.hasSshBanner(network,hint,System.nanoTime()+TimeUnit.SECONDS.toNanos(2),this::show))found.add(hint);
+            }
+            if(found.isEmpty())found.addAll(AutoDiscovery.sshHosts(network,links,this::show));
+            if(generation!=session.unlockGeneration||!network.equals(ethernet()))throw new IOException("Connection search cancelled or network changed");
+            return found.isEmpty()?"No SSH reply over ENET. No login was attempted.":"SSH found. Preparing sign-in...";
+        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0));
+            else if(generation==session.unlockGeneration&&found.size()>1)new AlertDialog.Builder(activity).setTitle("Choose your HU SSH address").setItems(found.toArray(new String[0]),(d,i)->{if(generation==session.unlockGeneration)signIn(found.get(i));}).setNegativeButton("Cancel",null).show();});
+    }
+
+    private void signIn(String address){
+        hostAddress=address;
+        ConnectionDefaults.Credentials credentials=ConnectionDefaults.credentials(false,"","");
+        session.sessionLog.hideSecret(credentials.password());
+        connectSsh(address,22,credentials,"",true,session.unlockGeneration,null);
+    }
+
+    private void connectSsh(String address,int sshPort,ConnectionDefaults.Credentials credentials,String manual,boolean compatibility,int generation,Network requiredNetwork){
+        if(session.busy||generation!=session.unlockGeneration)return;
+        SshClient.HostKeyRequired[] challenge={null};Network[] attempted={null};String endpoint=address+":"+sshPort;
+        run("Connect to HU",()->{
+            Network selected=ethernet();
+            if(requiredNetwork!=null&&!selected.equals(requiredNetwork))throw new IOException("Network changed while confirming the SSH key. Connect again.");
+            if(generation!=session.unlockGeneration)throw new IOException("Connection cancelled");
+            SshHostTrust trust=SshHostTrust.from(endpoint,manual,session.hostTrust.snapshot());
+            attempted[0]=selected;session.sshNetwork=selected;
+            try{
+                ssh.connect((ConnectivityManager)activity.getApplicationContext().getSystemService(Activity.CONNECTIVITY_SERVICE),selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility);
+                if(generation!=session.unlockGeneration||!selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
+                session.hostTrust.remember(endpoint,ssh.verifiedFingerprint());session.connectionRevision++;
+                if(!session.vehicleHintIdentity.isEmpty())activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("ssh_hint_vehicle",session.vehicleHintIdentity).putString("ssh_hint_address",address).apply();
+                return "Connected over ENET. Ready to install or update the store.";
+            }catch(SshClient.HostKeyRequired e){challenge[0]=e;session.sshNetwork=null;return "New HU SSH key. Confirm it once to continue.";}
+            catch(Exception e){ssh.close();session.sshNetwork=null;throw e;}
+        },()->{
+            if(generation!=session.unlockGeneration||challenge[0]==null)return;
+            long expires=SystemClock.elapsedRealtime()+60_000;
+            new AlertDialog.Builder(activity).setTitle("Trust this HU SSH key?")
+                .setMessage("Address: "+endpoint+"\nKey: "+challenge[0].fingerprint+"\n\nContinue only on your car's connection. The app remembers this public key.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remember and connect",(d,w)->{
+                    if(SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Key confirmation expired. Connect again.");return;}
+                    try{session.hostTrust.remember(endpoint,challenge[0].fingerprint);}catch(Exception e){show(e.getMessage());return;}
+                    connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
+                }).show();
+        });
+    }
+
+    private String retain(StoreVerification.Result result)throws IOException{
+        byte[] report=session.sessionLog.redact(result.report()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if(report.length>256*1024)throw new IOException("Store check report exceeds limit");
+        session.lastStoreCheck=report;
+        android.util.AtomicFile file=new android.util.AtomicFile(new File(activity.getFilesDir(),"store-check.txt"));
+        FileOutputStream destination=null;
+        try{destination=file.startWrite();destination.write(report);file.finishWrite(destination);}
+        catch(IOException failed){file.failWrite(destination);}
+        String summary=result.summary()+"\nSnapshot only; check again after reconnecting or making changes.";
+        show(summary);return summary;
+    }
+
+    private String target(){return ssh.isConnected()?ssh.verifiedEndpoint()+"|"+ssh.verifiedFingerprint():"";}
+
+    private Network ethernet()throws Exception{
+        ConnectivityManager cm=(ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE);
+        Network network=EthernetAccess.select(cm);EthernetAccess.require(cm,network);return network;
+    }
+
+    private Network internet()throws IOException{
+        ConnectivityManager cm=(ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE);
+        for(Network n:cm.getAllNetworks()){
+            NetworkCapabilities c=cm.getNetworkCapabilities(n);
+            if(c!=null&&!c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)&&c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))return n;
+        }
+        throw new IOException("Connect Wi-Fi or mobile data with working Internet for the relay service");
+    }
+
+    private void show(String text){if(text==null)return;if(session.sessionLog!=null)session.sessionLog.record("UI","Message",text);session.task.message(text);}
+
+    private void run(String label,Callable<String> job,Runnable onSuccess){
+        if(session.busy||session.task.snapshot().busy()){show("An operation is running");return;}
+        session.busy=true;session.actionLabel=label;
+        boolean started=session.task.start(label,()->{
+            try{return job.call();}
+            catch(Exception error){session.sessionLog.record("ERROR",label,error.getClass().getSimpleName()+": "+error.getMessage());throw error instanceof IOException?(IOException)error:new IOException(error.getMessage(),error);}
+        },()->{session.busy=false;session.unlocking=false;if(onSuccess!=null)onSuccess.run();});
+        if(!started)session.busy=false;
+    }
+
+    private static String hex(String value)throws Exception{
+        StringBuilder out=new StringBuilder();
+        for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.US_ASCII)))out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        return out.toString();
+    }
+}

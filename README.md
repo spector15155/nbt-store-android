@@ -2,7 +2,7 @@
 
 Phone catalog and experimental Bluetooth companion for NBT Plugin Manager. Dark theme only. ENET remains initial setup and diagnostics. Independent project; the build does not commit files.
 
-The bottom tabs are **Store**, **Install**, and **Lab**. **Store** is the catalog plus **+** for a local `.nbtpkg` (Bluetooth). **Install** is ENET store install/update only. **Lab** holds connection, temporary Bluetooth session, Bluetooth store update, `.nbtpkg` tools, diagnostics and the session log—always visible, not collapsed. Opening a destination does not disconnect Bluetooth or start a vehicle operation. The ENET workspace is shared while the app owns it; changing screens does not close SSH.
+The bottom tabs are **Store**, **Install**, **Lab**, and **Debug**. **Store** is the app list, with Install, Update and Details on each row. **Install** connects to the HU and installs or updates the store on the same screen. **Lab** starts and stops the Bluetooth agent, updates the store over Bluetooth, and installs a local `.nbtpkg`. **Debug** shows the session log, the installed-store check, one trial unload, and the last operation status. Changing tabs does not open another screen, disconnect Bluetooth, or start a vehicle operation. The ENET workspace stays shared while the app owns it.
 
 The installer also checks a retained preparation directory from an earlier failed installation. It must contain the complete pinned new kit and old helper copies, with an unchanged installed version and only the matching initial journal phase. The app restores and verifies read-only mode, preserves the old preparation, and starts a separate transaction. Incomplete, changed or advanced state stays blocked. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
 
@@ -15,11 +15,11 @@ Open **Install**. Everything needed for ENET store installation is one step away
 3. Press **Install / update store** or **Update store**, confirm phone projection is off and wait for the result. Autostart stays off. A pending operation exposes **Check previous operation** instead. A current/different kit reference exposes **Check installation**, which only reads files.
 4. **Done** returns to the app. The result is associated with the same SSH connection; reconnecting does not reuse an old success as a fresh result.
 
-**Lab > ENET connection** opens connection status and troubleshooting without requiring a ZIP. **Lab > Diagnostics** opens logs and read-only tools. **More store actions** in store setup retains the separate guarded one-time start. Cleanup of old versions remains under advanced diagnostics.
+**Install** shows one Ethernet status line, **Ethernet settings**, **Connect to HU**, **Install / update store**, and **Start installed store once**. **Review previous operation** appears only when an earlier operation blocks installation. **Advanced settings** holds the optional HTTP proxy used only while enabling SSH. There is no manual SSH or gateway form.
 
 The displayed HU kit reference comes from a bounded read of `bootstrap.npm`. It does not verify the other installed files or approve startup. Full file checks and native installation guards remain authoritative.
 
-The current APK is **0.15.0-dev**, with store **0.1.5-dev**. This APK separates task navigation and presents one required installation action at a time. The read-only native preflight, exact predecessor checks and retained unload-history review are unchanged. The store UI kit is unchanged. The inventory reader uses a clean QNX spawn environment, logs actual launch failures, accepts only a fresh request-bound response and ends waiting after a timeout. System plugins and the store itself are hidden. Enabled and Autostart settings remain read-only.
+The current APK is **0.16.1-dev**, with store **0.1.5-dev**. Connect, installation, the Bluetooth agent, and the kept checks all run on the four tabs. The read-only native preflight, exact predecessor checks and retained unload-history review are unchanged. The bundled store kit is the current UI build; the previously bundled kit is the accepted predecessor. The inventory reader uses a clean QNX spawn environment, logs actual launch failures, accepts only a fresh request-bound response and ends waiting after a timeout. System plugins and the store itself are hidden. Enabled and Autostart settings remain read-only.
 
 Connection and worker state survive Android configuration recreation. Keep the app visible during vehicle operations; background execution is not guaranteed. After process death or an unknown reply, the saved operation blocks a new installation. **Review interrupted operation** opens the original transport's read-only check. Matching files do not prove that a prior HMI launch succeeded. An exact current-file check can expose the separate native-guarded one-time start. A strictly identified predecessor, matching prior trial/unload records and absent operation-specific artifacts can permit a new explicit native precheck. Neither path clears HU journals or certifies a previous launch.
 
@@ -39,17 +39,17 @@ A prior unload experiment is historical only when its trusted journal identifies
 
 ## Old versions
 
-Diagnostics > Show advanced diagnostics > **Clean up old versions** lists legacy `nbtpm-removed-*` copies and asks before deleting them. Current store files, Android Auto and `nbtpm-store-*` backups from the new updater are excluded. No cleanup runs during installation.
+Cleanup of old versions stays in the workbench code and has no button. It lists legacy `nbtpm-removed-*` copies and asks before deleting them. Current store files, Android Auto and `nbtpm-store-*` backups from the new updater are excluded. No cleanup runs during installation.
 
 ## Experimental live unload
 
-Diagnostics > Show advanced diagnostics > **Test live unload of store** sends one NpmManager/RO unload after confirmation. The store must already be loaded; switch iDrive to a stock screen before testing. HMI may crash or restart. This test is optional and is never part of installation or cleanup.
+**Debug > Unload store once** sends one NpmManager/RO unload after confirmation. The store must already be loaded; switch iDrive to a stock screen before testing. HMI may crash or restart. This test is optional and is never part of installation or cleanup.
 
 The helper pins firmware and store files, journals the attempt, then records the stock reply and 20 seconds of HMI PID/start-time/module observations. It sends no load, restart, remount or permission reset. The journal blocks repeats, including after HU restart; this build has no re-enable action. Save the session log after the test. See [the test and its limits](../nbt-plugin-manager/docs/LIVE_UNLOAD.md).
 
 ## Logs and diagnostics
 
-Activity records progress, SSH results and errors privately on the phone. **Save session log** exports a file; nothing is sent automatically. Advanced diagnostics are collapsed there, including Check store, firmware/startup exports and Export all plugins ZIP. Exports can contain identifiers and proprietary files; review before sharing. Plugin exports are not automatic restore packages.
+Activity records progress, SSH results and errors privately on the phone. **Debug > Session log** collects and saves that file; nothing is sent automatically. **Check installed store** and **Last operation status** are on the same tab. Older reports, firmware and plugin exports, HMI comparison, inventory, and manager logs remain in code without buttons. Exports can contain identifiers and proprietary files; review before sharing. Plugin exports are not automatic restore packages.
 
 Stop on an installation error or unknown completion. Backups, transaction markers and trial history are retained. Do not delete them or remove/reinstall to force a retry. Only the validated preparation failures described above can be archived by a later explicit installation action. A successful launch acknowledgement does not certify UI health or recovery.
 
@@ -67,10 +67,10 @@ To update native assets, build the manager UI pair, run its `tools/store_install
 
 ## Bluetooth debug session
 
-1. Open **Lab > Set up temporary session** and connect SSH. Android Auto may stay connected. Turn it off only for a store install if the HU has been low on memory.
-2. Press **Set up temporary session**. The agent runs from RAM for 20 minutes without autostart. A serial link that is already held does not block startup.
-3. Leave the phone connected to the head unit in Android Bluetooth settings. After the agent starts, the car dials this phone. The phone listens as NbtStoreDebug and does not choose a device. The agent opens `/dev/nbtstore`. Read status/inventory in Store; save the session log from Lab.
-4. **Install** opens ENET store setup (Change package / Install). **Lab > Update store over Bluetooth** retains verified transfer, explicit commit and operation-result query. Store **+** installs a local `.nbtpkg` after the Lab session is up. Only the exact APK-pinned store build is installable over Bluetooth store update; unknown completion is never replayed.
+1. Open **Install** and press **Connect to HU**. Android Auto may stay connected. Turn it off only for a store install if the HU has been low on memory.
+2. Open **Lab** and press **Start Bluetooth agent**. The agent runs from RAM for 20 minutes without autostart. A serial link that is already held does not block startup.
+3. Leave the phone connected to the head unit in Android Bluetooth settings. After the agent starts, the car dials this phone. The phone listens as NbtStoreDebug and does not choose a device. The agent opens `/dev/nbtstore`. Read status in Store; save the session log from **Debug**.
+4. **Install / update store** stays on **Install**. **Lab > Update store over Bluetooth** retains verified transfer, explicit commit and operation-result query. **Lab** also chooses and installs a local `.nbtpkg` after the session is up. Only the exact APK-pinned store build is installable over Bluetooth store update; unknown completion is never replayed.
 
 The private phone key stays in AndroidKeyStore. HU identity is enrolled over authenticated ENET. The Bluetooth service uses mutual TLS; pairing alone does not authorize installation. HU restart loses the debug agent and requires another ENET start. No automatic HU restart or boot hook is installed.
 
@@ -84,7 +84,7 @@ To rebuild the temporary agent, run `python tools/build_companion_tls.py` and `p
 
 Turn CarPlay and Android Auto off before installation or a manual trial. A supplied HU hung immediately after 0.1.4 installation with a scanner low-memory fault while CarPlay was active. The session log alone does not establish the cause. Store 0.1.5 reduces the UI to two pages and 32 models, and stops idle inventory polling. Memory snapshots now enter the session log. Hardware verification is still needed.
 
-After installing this build, a later normal HMI restart can use **Install > Already installed? > Start installed store once**. It requires the exact installed kit, a newer inactive HMI process and expired prior permission. It preserves trial evidence and permits one explicit attempt in that HMI session. It does not reinstall files or enable autostart. An already-installed response is not a failed installation and does not repeat a prior start automatically.
+After a normal HMI restart, **Install > Start installed store once** can start this APK's exact installed version. It requires the exact installed kit, a newer inactive HMI process and expired prior permission. It preserves trial evidence and permits one explicit attempt in that HMI session. It does not reinstall files or enable autostart. An already-installed response is not a failed installation and does not repeat a prior start automatically.
 
 Bluetooth startup now accepts the exact QNX pidin header recorded in the supplied log. A retained previous agent payload blocks another RAM upload until a normal HU restart; failed attempts cannot accumulate more agent binaries.
 

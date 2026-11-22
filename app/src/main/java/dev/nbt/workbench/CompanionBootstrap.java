@@ -25,7 +25,7 @@ final class CompanionBootstrap {
         CompanionRamTarget enrollment=new CompanionRamTarget(session,remote,"client.pem",CompanionAgentAsset.hex(MessageDigest.getInstance("SHA-256").digest(certificate)),certificate.length);
         SshClient.Result available=ssh.execute(binary.preflight(),null,15000);
         if(available.exitCode()!=0 || !available.output().trim().equals("NBTPM-BT-RAM-AVAILABLE"))throw new IOException("A previous Bluetooth agent RAM payload is retained or RAM could not be checked. Restart the HU normally before another debug session; no new payload was uploaded.");
-        progress.accept("Transferring the temporary Bluetooth agent to HU RAM...");
+        progress.accept("Transferring the Bluetooth agent to HU RAM...");
         for(CompanionRamTarget target:new CompanionRamTarget[]{binary,enrollment}){
             check(ssh,generation);SshClient.Result claim=ssh.execute(target.create(),null,15000);
             if(claim.exitCode()!=0 || !claim.output().trim().equals("NBTPM-BT-FILE-READY"))throw new IOException("Private RAM claim failed; agent not started");
@@ -40,11 +40,11 @@ final class CompanionBootstrap {
         long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
         while(System.nanoTime()<deadline){
             check(ssh,generation);SshClient.Result state=ssh.execute(binary.readLease(),null,5000);
-            if(state.exitCode()!=0)throw new IOException("Cannot read temporary agent state");
+            if(state.exitCode()!=0)throw new IOException("Cannot read Bluetooth agent state");
             if(!state.output().trim().equals("NBTPM-BT-PENDING")){
                 String[] fields=state.output().replace("\r\n","\n").split("\n");
                 if(fields.length!=6 || !fields[0].equals("NBTPM-BT-LEASE-1") || !fields[1].equals(session) || !fields[2].matches("[1-9][0-9]*") || !fields[3].matches("[0-9]{1,4}"))throw new IOException("Unrecognized agent state");
-                if(fields[4].equals("failed") || fields[4].equals("stopped"))throw new IOException("Temporary agent: "+fields[5]);
+                if(fields[4].equals("failed") || fields[4].equals("stopped"))throw new IOException("Bluetooth agent: "+fields[5]);
                 if(!fields[4].equals("waiting"))throw new IOException("Unexpected agent state: "+fields[4]);
                 if(Integer.parseInt(fields[3])!=LEASE_SECONDS)throw new IOException("Unexpected lease duration");
                 SshClient.Result publicCertificate=ssh.execute(binary.readCertificate(),null,5000);
@@ -68,6 +68,6 @@ final class CompanionBootstrap {
         }
     }
     private static void check(SshClient ssh,long generation)throws IOException{
-        if(Thread.currentThread().isInterrupted() || ssh.generation()!=generation || !ssh.isEthernetConnection())throw new IOException("ENET changed; temporary agent start was not repeated");
+        if(Thread.currentThread().isInterrupted() || ssh.generation()!=generation || !ssh.isEthernetConnection())throw new IOException("ENET changed; Bluetooth agent start was not repeated");
     }
 }
