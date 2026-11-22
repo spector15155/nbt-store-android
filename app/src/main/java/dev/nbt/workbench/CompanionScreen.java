@@ -16,6 +16,7 @@ public final class CompanionScreen {
         void onOpenEnetConnection();void onOpenEnetInstallation();void onOpenDiagnostics();void onReviewOperation();
         void onSelectHeadUnit();void onConnectBluetooth();void onDisconnectBluetooth();
         void onStartTemporaryAgent();void onStopAgent();void onUpdateStore();
+        void onPickNbtpkg();void onInstallNbtpkg();
         void onOpenLog();void onCancelDownload();
         void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
         void onInstall(String id);void onUpdate(String id);void onRemove(String id);
@@ -29,7 +30,8 @@ public final class CompanionScreen {
     private final Button cancelDownload,bluetoothConnect;
     private boolean reviewRequired;
     private String enetLabel="ENET not connected";
-    private final Button storeTab,settingsTab,refreshButton,inventoryButton,connectButton,chooseButton,enetInstall,btInstall,startButton,stopButton,logButton,diagnosticsButton;
+    private final Button storeTab,settingsTab,refreshButton,inventoryButton,connectButton,chooseButton,enetInstall,btInstall,pickNbtpkg,installNbtpkg,startButton,stopButton,logButton,diagnosticsButton;
+    private TextView nbtpkgState;
     private final List<Button> filters=new ArrayList<>();
     private final Map<String,String> installed=new HashMap<>(),downloads=new HashMap<>();
     private final Map<String,AppSupport> support=new HashMap<>();
@@ -90,6 +92,10 @@ public final class CompanionScreen {
         bluetoothConnect=button("Connect Bluetooth",false);bluetoothConnect.setOnClickListener(v->{if(connected)listener.onDisconnectBluetooth();else listener.onConnectBluetooth();});space(advanced,bluetoothConnect,8);
         startButton=button("Set up temporary session",false);startButton.setOnClickListener(v->listener.onStartTemporaryAgent());space(advanced,startButton,8);
         btInstall=button("Update store over Bluetooth",false);btInstall.setOnClickListener(v->listener.onUpdateStore());space(advanced,btInstall,8);
+        note(advanced,"Local .nbtpkg packages use the same temporary Bluetooth session. Signature checks are off in this build.");
+        nbtpkgState=text("No .nbtpkg selected",14,MUTED);space(advanced,nbtpkgState,10);
+        pickNbtpkg=button("Choose .nbtpkg",false);pickNbtpkg.setOnClickListener(v->listener.onPickNbtpkg());space(advanced,pickNbtpkg,8);
+        installNbtpkg=button("Install .nbtpkg over Bluetooth",false);installNbtpkg.setOnClickListener(v->listener.onInstallNbtpkg());space(advanced,installNbtpkg,8);
         stopButton=button("Stop temporary session",false);stopButton.setOnClickListener(v->listener.onStopAgent());space(advanced,stopButton,8);
         String version="";try{version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception ignored){}TextView about=text("NBT Store  "+version,12,MUTED);about.setGravity(Gravity.CENTER);space(settingsPage,about,24);
 
@@ -110,6 +116,7 @@ public final class CompanionScreen {
     private void advancedVisibility(){advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE);}
     public void setHeadUnit(String name){selectedName=name==null?"":name;headUnit.setText(selectedName.isEmpty()?"Your head unit":selectedName);}
     public void setStoreKit(String summary,boolean local){kit=summary;localKit=local;kitState.setText(summary);updateEnabled();}
+    public void setNbtpkg(String summary){if(nbtpkgState!=null)nbtpkgState.setText(summary==null||summary.isEmpty()?"No .nbtpkg selected":summary);updateEnabled();}
     public void setCatalogNote(String note){catalogNote=note==null?"":note;}
     public void setCatalogLoading(){catalogLoading=true;catalogError="";renderRows();updateEnabled();}
     public void showCatalogError(){catalogLoading=false;catalogError="Could not refresh apps. Check the phone's Internet connection and try again.";renderRows();updateEnabled();}
@@ -150,7 +157,7 @@ public final class CompanionScreen {
         if(refreshButton==null)return;refreshButton.setEnabled(!catalogLoading);inventoryButton.setVisibility(connected?View.VISIBLE:View.GONE);inventoryButton.setEnabled(!busy&&connected);
         chooseButton.setEnabled(!busy);connectButton.setEnabled(!busy);enetInstall.setEnabled(!busy);
         bluetoothConnect.setEnabled(!busy&&(connected||agentValid));bluetoothConnect.setText(connected?"Disconnect Bluetooth":"Connect Bluetooth");
-        btInstall.setEnabled(!busy&&connected&&!reviewRequired);startButton.setEnabled(!busy&&!connected);stopButton.setEnabled(!busy&&connected);logButton.setEnabled(!busy);diagnosticsButton.setEnabled(!busy);
+        btInstall.setEnabled(!busy&&connected&&!reviewRequired);pickNbtpkg.setEnabled(!busy);installNbtpkg.setEnabled(!busy&&connected&&agentValid);startButton.setEnabled(!busy&&!connected);stopButton.setEnabled(!busy&&connected);logButton.setEnabled(!busy);diagnosticsButton.setEnabled(!busy);
         for(int i=0;i<catalogRows.getChildCount();i++)setAppButtonsEnabled(catalogRows.getChildAt(i));
     }
     public void setEnetStatus(boolean active,String label){

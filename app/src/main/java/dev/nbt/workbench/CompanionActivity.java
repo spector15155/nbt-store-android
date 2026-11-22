@@ -36,7 +36,7 @@ import java.util.function.Consumer;
 
 /** Catalog launcher. All vehicle operations use the enrolled TLS service; no implicit startup. */
 public final class CompanionActivity extends Activity implements CompanionScreen.Listener {
-    private static final int SETUP_REQUEST=500, SAVE_LOG=502, BLUETOOTH_PERMISSION=503;
+    private static final int SETUP_REQUEST=500, SAVE_LOG=502, BLUETOOTH_PERMISSION=503, PICK_NBTPKG=504;
     private static final String PREFS="nbt_companion_activity";
     private CompanionSession session;
     private ExecutorService worker;
@@ -154,6 +154,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             runWorker("Saving session log",()->{
                 try(OutputStream output=getContentResolver().openOutputStream(uri,"wt")) { if(output==null)throw new IOException("Cannot open selected destination"); output.write(bytes); output.flush(); }
                 return "Session log saved to the selected document. Nothing was sent automatically.";
+            },null);
+            return;
+        }
+
+        if(requestCode==PICK_NBTPKG){
+            if(resultCode!=RESULT_OK||data==null||data.getData()==null){screen.showMessage("No .nbtpkg selected.");return;}
+            Uri uri=data.getData();
+            runWorker("Verifying .nbtpkg",()->{
+                File dir=new File(getFilesDir(),"nbtpkg-cache");
+                try(InputStream in=getContentResolver().openInputStream(uri)){
+                    if(in==null)throw new IOException("Cannot open selected document");
+                    NbtpkgArchive.Verified verified=NbtpkgArchive.verify(in,dir);
+                    session.nbtpkg=verified;
+                    session.sessionLog.record("NBTPKG","Local package verified",verified.summary());
+                    postCurrent(current->current.screen.setNbtpkg(verified.summary()+(verified.manifest.laterFormat?"\nLater-format fields present; install may be refused.":"")));
+                    if(verified.manifest.laterFormat) return "Package verified with later-format fields. Install is blocked until those fields are supported.\n"+verified.summary();
+                    return "Package verified.\n"+verified.summary();
+                }
             },null);
         }
     }
@@ -321,6 +339,87 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onInstall(String appId) { screen.showMessage("HU plugin installation is unavailable until a reviewed native transaction adapter is connected. You can download and verify the package first."); }
     @Override public void onUpdate(String appId) { onInstall(appId); }
     @Override public void onRemove(String appId) { screen.showMessage("HU package removal is unavailable until a reviewed native management adapter is connected."); }
+
+    @Override public void onPickNbtpkg(){
+        if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/octet-stream","application/zip","*/*"});
+        try{startActivityForResult(picker,PICK_NBTPKG);}catch(Exception e){screen.showMessage("Could not open a document picker: "+safeMessage(e));}
+    }
+
+    @Override public void onInstallNbtpkg(){
+        if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){screen.showMessage("A store operation is unresolved. Resolve it first. No nbtpkg bytes were sent.");return;}
+        if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
+        NbtpkgArchive.Verified pkg=session.nbtpkg;
+        BluetoothCompanion connection=session.bluetooth;
+        if(pkg==null){screen.showMessage("Choose and verify a .nbtpkg first.");return;}
+        if(pkg.manifest.laterFormat){screen.showMessage("This package declares later-format fields. Install is refused.");return;}
+        if(connection==null||!connection.isConnected()||session.lease==null||session.lease.expired()){screen.showMessage("Connect to the enrolled HU before installing a .nbtpkg.");return;}
+        if(pkg.size>CompanionProtocol.MAX_ARCHIVE){screen.showMessage("This package exceeds the Bluetooth offer limit.");return;}
+        PendingReceipt old=PendingReceipt.read(prefs());
+        if(old!=null&&!old.phase.equals("COMPLETE")&&old.offer!=null&&old.offer.kind().equals("nbtpkg")){
+            if(!Objects.equals(old.leaseSession,session.lease.session())){screen.showMessage("A previous nbtpkg operation belongs to another temporary session.");return;}
+            if(old.phase.equals("TRANSFERRED")&&old.offer.digest().equals(pkg.sha256)){confirmNbtpkgCommit(connection,old.offer,pkg);return;}
+            screen.showMessage("Previous nbtpkg operation state is unresolved ("+old.phase+"). Query it before another install.");return;
+        }
+        if(old!=null&&!old.phase.equals("COMPLETE")&&old.offer!=null&&old.offer.kind().equals("store")){screen.showMessage("A store Bluetooth operation is unresolved. Finish or query it first.");return;}
+        CompanionClient.Offer offer;
+        try{offer=new CompanionClient.Offer(ManagerSetup.newOperation(),pkg.sha256,(int)pkg.size,"nbtpkg",pkg.manifest.id,pkg.manifest.version);}
+        catch(IllegalArgumentException e){screen.showMessage("This package cannot be offered: "+safeMessage(e));return;}
+        StringBuilder plan=new StringBuilder();
+        plan.append(pkg.summary()).append("\n\nPlacements:\n");
+        for(NbtpkgManifest.Placement p:pkg.manifest.placements) plan.append("  ").append(p.dest).append('\n');
+        if(!pkg.manifest.serialServices.isEmpty()){
+            plan.append("\nSerial services:\n");
+            for(NbtpkgManifest.SerialService s:pkg.manifest.serialServices) plan.append("  ").append(s.name).append(" / ").append(s.program).append('\n');
+        }
+        plan.append("\nTransfer this package to the HU temporary agent?");
+        new AlertDialog.Builder(this).setTitle("Install "+pkg.manifest.name+"?")
+                .setMessage(plan.toString())
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Transfer",(d,w)->{
+                    PendingReceipt receipt=new PendingReceipt(offer,"TRANSFER_INTENT","",Instant.now().toString(),"",session.lease.session());
+                    if(!receipt.save(prefs())){screen.showMessage("Phone could not save the operation receipt. Nothing was sent.");return;}
+                    startNbtpkgTransfer(connection,offer,pkg);
+                }).show();
+    }
+
+    private void startNbtpkgTransfer(BluetoothCompanion connection,CompanionClient.Offer offer,NbtpkgArchive.Verified pkg){
+        File archive=pkg.file;
+        runWorker("Transferring nbtpkg",()->{
+            session.sessionLog.record("NBTPKG","Bluetooth offer",offer.operation()+"\n"+offer.app()+" "+offer.version()+"\nSHA-256: "+offer.digest()+"\nSize: "+offer.size());
+            connection.call(()->{connection.client().transfer(offer,archive,n->session.task.message("Transferring package · "+n+" / "+offer.size()+" bytes"));return null;},180000);
+            PendingReceipt transferred=new PendingReceipt(offer,"TRANSFERRED","",Instant.now().toString(),"",session.lease.session());
+            if(!transferred.save(prefs()))throw new IOException("Transfer completed, but phone receipt could not be saved; do not retry.");
+            postCurrent(current->current.confirmNbtpkgCommit(connection,offer,pkg));
+            return "Package transferred and verified by the HU. Confirm the one commit action.";
+        },()->markBluetoothFailure("nbtpkg transfer stopped. Reconnect and query the saved operation; no transfer will be replayed."));
+    }
+
+    private void confirmNbtpkgCommit(BluetoothCompanion connection,CompanionClient.Offer offer,NbtpkgArchive.Verified pkg){
+        if(isFinishing()||isDestroyed()||connection!=session.bluetooth||!connection.isConnected()){screen.showMessage("The Bluetooth session changed after transfer. Query the operation after reconnecting.");return;}
+        String reboot=pkg.manifest.needsRebootNote();
+        new AlertDialog.Builder(this).setTitle("Commit "+pkg.manifest.name+"?")
+                .setMessage("The HU verified the package. Commit this single install now?\n\n"+pkg.summary()+"\nOperation: "+offer.operation()+"\n\n"+reboot+"\nIf the connection is lost after confirmation, query the operation; do not replay the commit.")
+                .setNegativeButton("Do not commit",(d,w)->screen.showMessage("Package remains staged. No commit was sent."))
+                .setPositiveButton("Commit once",(d,w)->{
+                    if(session.taskBusy){screen.showMessage("Wait for the current operation. No commit was sent.");return;}
+                    if(connection!=session.bluetooth||!connection.isConnected()||session.lease==null||session.lease.expired()){screen.showMessage("The Bluetooth session changed; no commit was sent.");return;}
+                    String sessionId=session.lease.session();
+                    PendingReceipt prior=PendingReceipt.read(prefs());
+                    if(prior==null||prior.offer==null||!prior.offer.operation().equals(offer.operation())||!prior.phase.equals("TRANSFERRED")||!prior.leaseSession.equals(sessionId)){screen.showMessage("The durable transfer receipt changed; no commit was sent.");return;}
+                    PendingReceipt sent=new PendingReceipt(offer,"COMMIT_SENT","",Instant.now().toString(),"",sessionId);
+                    if(!sent.save(prefs())){screen.showMessage("Phone could not save the commit receipt. No commit was sent.");return;}
+                    runWorker("Committing nbtpkg once",()->{
+                        String reply=connection.call(()->connection.client().commit(offer),180000);
+                        PendingReceipt completed=new PendingReceipt(offer,CompanionReceiptState.afterQuery("COMMIT_SENT",reply),reply,Instant.now().toString(),"",sessionId);
+                        boolean saved=completed.save(prefs());
+                        session.sessionLog.record("NBTPKG","Bluetooth commit response",offer.operation()+"\nHU state: "+reply+"\nPhone receipt saved: "+saved);
+                        if(!saved)throw new IOException("HU returned a commit response, but phone receipt could not be updated. Query operation; do not retry.");
+                        return "HU replied to the single nbtpkg commit: "+reply;
+                    },()->markBluetoothFailure("nbtpkg commit response was not confirmed. Reconnect and query operation state; do not retry."));
+                }).show();
+    }
 
     private void useBundledStore(boolean announce) {
         session.selectionError="";
@@ -491,6 +590,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
         if(session.catalogFailed)screen.showCatalogError();
         if(session.storeBundle!=null)screen.setStoreKit((session.storeVersion.startsWith("local-")?"Local ZIP selected":session.storeVersion)+"\nChange the package in store setup",session.storeVersion.startsWith("local-"));
+        if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary()+(session.nbtpkg.manifest.laterFormat?"\nLater-format fields present; install may be refused.":""));
+        else screen.setNbtpkg(null);
         boolean wired=EnetWorkspace.connected();screen.setEnetStatus(wired,wired?"ENET connected ? "+EnetWorkspace.peek().ssh.verifiedEndpoint():"ENET not connected");
         if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
         for(Map.Entry<String,String> d:session.downloads.entrySet())screen.setDownloaded(d.getKey(),d.getValue());

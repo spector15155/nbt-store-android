@@ -10,7 +10,7 @@ final class CompanionClient implements AutoCloseable {
     record Plugin(String id,String version,int enabled,int autostart,int kind,int source){}
     record Inventory(List<Plugin> plugins,int omitted){}
     record Offer(String operation,String digest,int size,String kind,String app,String version){
-        Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin") || !app.matches("[A-Za-z0-9_-]{1,40}") || !version.matches("[A-Za-z0-9_.-]{1,40}"))throw new IllegalArgumentException("Invalid offer");}
+        Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
     }
     private final InputStream input;private final OutputStream output;private final AutoCloseable transport;private final String session;
     private int nextId=1;private boolean closed;

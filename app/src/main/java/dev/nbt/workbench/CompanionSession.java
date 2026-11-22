@@ -33,6 +33,7 @@ final class CompanionSession {
     ManagerBundle.ImportedBundle storeBundle;
     File storeArchive;
     String storeVersion;
+    NbtpkgArchive.Verified nbtpkg;
     byte[] pendingLog;
 
 }
