@@ -5,7 +5,7 @@ import android.graphics.drawable.Drawable;
 
 /** Small consistent line icons; no font glyphs or downloaded artwork. */
 final class StoreIcon extends Drawable {
-    static final int STORE=0,SETTINGS=1,CAR=2,REFRESH=3,CHEVRON=4,DOWNLOAD=5,FILE=6,CABLE=7,BLUETOOTH=8,LOG=9,SEARCH=10,CHECK=11,BACK=12;
+    static final int STORE=0,SETTINGS=1,CAR=2,REFRESH=3,CHEVRON=4,DOWNLOAD=5,FILE=6,CABLE=7,BLUETOOTH=8,LOG=9,SEARCH=10,CHECK=11,BACK=12,PLUS=13;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);private final int kind;
     StoreIcon(int kind,int color){this.kind=kind;paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.7f);paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);}
     private void line(Canvas c,float x,float y,float a,float b){c.drawLine(x,y,a,b,paint);}
@@ -27,6 +27,7 @@ final class StoreIcon extends Drawable {
             case LOG:canvas.drawRoundRect(4,3,20,21,2,2,paint);for(int i=0;i<3;i++)line(canvas,8,8+i*4,16,8+i*4);break;
             case SEARCH:canvas.drawCircle(10,10,6,paint);line(canvas,15,15,21,21);break;
             case CHECK:line(canvas,5,12,10,17);line(canvas,10,17,20,6);break;
+            case PLUS:line(canvas,12,5,12,19);line(canvas,5,12,19,12);break;
             default:canvas.drawCircle(12,12,8,paint);
         }
         canvas.restoreToCount(save);

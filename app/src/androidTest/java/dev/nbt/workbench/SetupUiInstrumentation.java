@@ -35,10 +35,10 @@ public final class SetupUiInstrumentation extends Instrumentation {
         Bundle result=new Bundle();int code=Activity.RESULT_CANCELED;CompanionActivity parent=null;MainActivity child=null;
         try{
             parent=(CompanionActivity)startActivitySync(new Intent(getTargetContext(),CompanionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));settled(parent);
-            CompanionActivity catalog=parent;runOnMainSync(()->{try{((CompanionScreen)field(catalog,"screen")).showSettings();}catch(Exception e){throw new RuntimeException(e);}});capture(parent,"settings");
+            CompanionActivity catalog=parent;runOnMainSync(()->{try{((CompanionScreen)field(catalog,"screen")).showLab();}catch(Exception e){throw new RuntimeException(e);}});capture(parent,"lab");
             WorkbenchSession workspace=EnetWorkspace.peek();
             child=open(parent,WorkbenchUi.CONNECT);WorkbenchUi connection=(WorkbenchUi)field(child,"ui");require(connection.selectedPage()==WorkbenchUi.CONNECT,"Connection opened installation");capture(child,"connection");
-            MainActivity first=child;runOnMainSync(first::finish);waitForIdleSync();require(EnetWorkspace.peek()==workspace,"Returning to Settings disposed the shared workspace");child=null;
+            MainActivity first=child;runOnMainSync(first::finish);waitForIdleSync();require(EnetWorkspace.peek()==workspace,"Returning to Lab disposed the shared workspace");child=null;
             child=open(parent,WorkbenchUi.ACTIVITY);require(((WorkbenchUi)field(child,"ui")).selectedPage()==WorkbenchUi.ACTIVITY,"Diagnostics opened installation");MainActivity diagnostics=child;runOnMainSync(diagnostics::finish);waitForIdleSync();child=null;
             child=open(parent,WorkbenchUi.INSTALL);WorkbenchUi ui=(WorkbenchUi)field(child,"ui");require(ui.selectedPage()==WorkbenchUi.INSTALL,"Store setup lost its destination");require(ui.primaryAction()==StoreSetupState.Action.CONNECT,"Disconnected setup has the wrong action");capture(child,"store-setup");
             runOnMainSync(()->{ui.update(false,true,false);ui.managerKit(true,"Bundled store 0.1.5-dev · verified locally");ui.operationState(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,"a".repeat(32),"b".repeat(64),"synthetic"));});

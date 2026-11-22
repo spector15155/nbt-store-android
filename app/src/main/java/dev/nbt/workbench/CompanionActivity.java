@@ -57,7 +57,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
         screen.setConnection("Bluetooth is not connected",false,true);
-        if(state!=null && state.getInt("store_tab",0)==1)screen.showSettings();
+        if(state!=null){int tab=state.getInt("store_tab",0);if(tab==1)screen.showInstall();else if(tab==2)screen.showLab();}
         screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
         session.sessionLog.record("LIFECYCLE","Companion attached","controller="+session.id+" retained="+reattached+" busy="+session.task.snapshot().busy()+". No implicit agent startup or connection.");
         String savedArchive=state==null?null:state.getString("store_archive_path");
@@ -340,6 +340,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onUpdate(String appId) { onInstall(appId); }
     @Override public void onRemove(String appId) { screen.showMessage("HU package removal is unavailable until a reviewed native management adapter is connected."); }
 
+    @Override public void onCustomPackage(){
+        if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
+        if(session.lease==null||session.lease.expired()){
+            screen.showLab();
+            screen.showMessage("Set up a temporary Bluetooth session in Lab first, then use + again to choose a .nbtpkg.");
+            return;
+        }
+        onPickNbtpkg();
+    }
+
     @Override public void onPickNbtpkg(){
         if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT);picker.addCategory(Intent.CATEGORY_OPENABLE);picker.setType("*/*");
@@ -354,7 +364,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         BluetoothCompanion connection=session.bluetooth;
         if(pkg==null){screen.showMessage("Choose and verify a .nbtpkg first.");return;}
         if(pkg.manifest.laterFormat){screen.showMessage("This package declares later-format fields. Install is refused.");return;}
-        if(connection==null||!connection.isConnected()||session.lease==null||session.lease.expired()){screen.showMessage("Connect to the enrolled HU before installing a .nbtpkg.");return;}
+        if(connection==null||!connection.isConnected()||session.lease==null||session.lease.expired()){
+            screen.showLab();
+            screen.showMessage("Set up and connect the temporary Bluetooth session in Lab before installing a .nbtpkg.");
+            return;
+        }
         if(pkg.size>CompanionProtocol.MAX_ARCHIVE){screen.showMessage("This package exceeds the Bluetooth offer limit.");return;}
         PendingReceipt old=PendingReceipt.read(prefs());
         if(old!=null&&!old.phase.equals("COMPLETE")&&old.offer!=null&&old.offer.kind().equals("nbtpkg")){
