@@ -4,6 +4,7 @@ import android.os.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Retained data and work, with no owned View or Activity. */
 final class CompanionSession {
@@ -25,6 +26,8 @@ final class CompanionSession {
     SessionLog sessionLog;
     volatile BluetoothCompanion.Lease lease;
     volatile BluetoothCompanion bluetooth;
+    final AtomicBoolean listening=new AtomicBoolean();
+    boolean askBluetooth=true;
     volatile CompanionClient.Status status;
     String selectedAddress;
     List<CatalogRelease> releases=new ArrayList<>();

@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
             .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. If the phone's serial link is already held, the car dials the phone on a separate node.\n\nThe phone certificate and verified agent are copied to HU RAM. No private key is sent. Bluetooth service behavior still needs testing on this HU.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
                 final BluetoothCompanion.Lease[] lease={null};
-                run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Temporary Bluetooth agent ready. Return to the catalog and connect to the paired HU.";},()->{
+                run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Temporary Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";},()->{
                     BluetoothCompanion.Lease value=lease[0];Intent result=new Intent().putExtra("companion_session",value.session()).putExtra("companion_server_pin",value.serverCertificateSha256()).putExtra("companion_expires",value.expiresUtcMillis());
                     setResult(RESULT_OK,result);
                     if(getIntent().getBooleanExtra("companion_setup",false))finish();
