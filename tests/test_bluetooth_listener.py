@@ -1,0 +1,152 @@
+"""Exercise the real listener lifecycle and socket deadlines with an in-memory radio."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+JAVA = ROOT / "app/src/main/java/dev/nbt/workbench"
+STUBS = {
+    "android/annotation/SuppressLint.java": '''package android.annotation;
+public @interface SuppressLint { String[] value(); }''',
+    "android/os/Build.java": '''package android.os;
+public class Build { public static class VERSION { public static int SDK_INT=31; } }''',
+    "android/content/pm/PackageManager.java": '''package android.content.pm;
+public class PackageManager { public static final int PERMISSION_GRANTED=0; }''',
+    "android/content/Context.java": '''package android.content;
+public class Context {
+ public static final String BLUETOOTH_SERVICE="bluetooth"; public boolean allowed=true;
+ public int checkSelfPermission(String permission){return allowed?0:-1;}
+ public Object getSystemService(String name){return new android.bluetooth.BluetoothManager();}
+}''',
+    "android/bluetooth/BluetoothManager.java": '''package android.bluetooth;
+public class BluetoothManager { public BluetoothAdapter getAdapter(){return BluetoothAdapter.radio;} }''',
+    "android/bluetooth/BluetoothAdapter.java": '''package android.bluetooth;
+public class BluetoothAdapter {
+ public static final BluetoothAdapter radio=new BluetoothAdapter();
+ public boolean enabled=true; public int registrations; public BluetoothServerSocket server;
+ public boolean isEnabled(){return enabled;}
+ public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name,java.util.UUID uuid){
+  registrations++;server=new BluetoothServerSocket();return server;
+ }
+}''',
+    "android/bluetooth/BluetoothServerSocket.java": '''package android.bluetooth;
+public class BluetoothServerSocket {
+ public volatile boolean closed; public volatile int waiting; private BluetoothSocket pending;
+ public synchronized void offer(BluetoothSocket socket){pending=socket;notifyAll();}
+ public synchronized BluetoothSocket accept()throws java.io.IOException{
+  waiting++;try{while(pending==null&&!closed)wait();}
+  catch(InterruptedException e){throw new java.io.IOException(e);}finally{waiting--;}
+  if(closed)throw new java.io.IOException("listener closed");
+  BluetoothSocket socket=pending;pending=null;return socket;
+ }
+ public synchronized void close()throws java.io.IOException{closed=true;notifyAll();}
+}''',
+    "android/bluetooth/BluetoothDevice.java": '''package android.bluetooth;
+public class BluetoothDevice { public String getAddress(){return "00:11:22:33:44:55";} }''',
+    "android/bluetooth/BluetoothSocket.java": '''package android.bluetooth;
+public class BluetoothSocket {
+ private boolean closed;
+ private final java.io.InputStream input=new java.io.InputStream(){
+  public int read()throws java.io.IOException{
+   synchronized(BluetoothSocket.this){try{while(!closed)BluetoothSocket.this.wait();}
+   catch(InterruptedException e){throw new java.io.IOException(e);}}
+   throw new java.io.IOException("peer closed");
+  }
+ };
+ public java.io.InputStream getInputStream(){return input;}
+ public java.io.OutputStream getOutputStream(){return new java.io.ByteArrayOutputStream();}
+ public BluetoothDevice getRemoteDevice(){return new BluetoothDevice();}
+ public synchronized boolean isConnected(){return !closed;}
+ public synchronized void close()throws java.io.IOException{closed=true;notifyAll();}
+}''',
+    "dev/nbt/workbench/bluetooth/BluetoothTlsStream.java": '''package dev.nbt.workbench.bluetooth;
+public class BluetoothTlsStream {
+ private final java.io.InputStream in;private final java.io.OutputStream out;
+ public static javax.net.ssl.SSLContext pinnedClientContext(javax.net.ssl.KeyManager[] keys,byte[] pin){return null;}
+ public BluetoothTlsStream(javax.net.ssl.SSLContext context,java.io.InputStream in,java.io.OutputStream out,int timeout){this.in=in;this.out=out;}
+ public void startHandshake(){}
+ public java.io.InputStream getInputStream(){return in;}
+ public java.io.OutputStream getOutputStream(){return out;}
+}''',
+    "dev/nbt/workbench/CompanionCredentials.java": '''package dev.nbt.workbench;
+class CompanionCredentials {
+ static class Identity {}
+ static Identity get(android.content.Context context){return new Identity();}
+ static javax.net.ssl.KeyManager keyManagers(Identity identity){return null;}
+}''',
+    "dev/nbt/workbench/CompanionClient.java": '''package dev.nbt.workbench;
+class CompanionClient {
+ CompanionClient(java.io.InputStream in,java.io.OutputStream out,AutoCloseable socket,String session){}
+ Object status(){return new Object();}
+}''',
+}
+DRIVER = r'''
+package dev.nbt.workbench;
+import android.bluetooth.*;
+import android.content.Context;
+import java.io.IOException;
+import java.util.concurrent.*;
+public class ListenerDriver {
+ static void ok(boolean value,String why){if(!value)throw new AssertionError(why);}
+ static void waiting(BluetoothServerSocket server)throws Exception{
+  long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+  while(server.waiting==0&&System.nanoTime()<end)Thread.sleep(5);
+  ok(server.waiting==1,"listener did not start");
+ }
+ public static void main(String[] args)throws Exception{
+  Context context=new Context();BluetoothAdapter radio=BluetoothAdapter.radio;
+  context.allowed=false;
+  try{BluetoothCompanion.prepareListening(context);throw new AssertionError("permission bypass");}catch(IOException expected){}
+  context.allowed=true;radio.enabled=false;
+  try{BluetoothCompanion.prepareListening(context);throw new AssertionError("disabled radio accepted");}catch(IOException expected){}
+  radio.enabled=true;ok(radio.registrations==0,"failed preflight advertised a service");
+  BluetoothServerSocket advertised=BluetoothCompanion.prepareListening(context);
+  ok(radio.registrations==1,"service not advertised before enrollment");
+  BluetoothCompanion.Lease lease=new BluetoothCompanion.Lease("1".repeat(32),"2".repeat(64),System.currentTimeMillis()+10000);
+  ExecutorService executor=Executors.newSingleThreadExecutor();
+  try{
+   Future<BluetoothCompanion> first=executor.submit(()->BluetoothCompanion.acceptFromCar(context,lease,null));
+   waiting(advertised);ok(radio.registrations==1&&!advertised.closed,"accept replaced the published SDP service");
+   BluetoothSocket peer=new BluetoothSocket();advertised.offer(peer);
+   BluetoothCompanion connection=first.get(2,TimeUnit.SECONDS);
+   ok(!advertised.closed,"accepted connection removed the SDP service");
+   long start=System.nanoTime();
+   try{connection.call(()->peer.getInputStream().read(),100);throw new AssertionError("blocked peer call returned");}catch(IOException expected){}
+   ok(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(2),"socket deadline did not unblock a read");
+   ok(!connection.isConnected(),"timed out peer is still connected");
+   Future<BluetoothCompanion> second=executor.submit(()->BluetoothCompanion.acceptFromCar(context,lease,null));
+   waiting(advertised);ok(radio.registrations==1&&!advertised.closed,"reconnect lost the original SDP registration");
+   advertised.offer(new BluetoothSocket());second.get(2,TimeUnit.SECONDS).close();
+   BluetoothCompanion.stopListening();ok(advertised.closed,"stop did not close the listener");
+   BluetoothServerSocket expiring=BluetoothCompanion.prepareListening(context);
+   BluetoothCompanion.Lease shortLease=new BluetoothCompanion.Lease("3".repeat(32),"4".repeat(64),System.currentTimeMillis()+1800);
+   Future<BluetoothCompanion> expires=executor.submit(()->BluetoothCompanion.acceptFromCar(context,shortLease,null));
+   waiting(expiring);
+   try{expires.get(3,TimeUnit.SECONDS);throw new AssertionError("expired enrollment accepted");}catch(ExecutionException expected){}
+   ok(expiring.closed,"lease expiry left the service registered");
+   System.out.println("Bluetooth publication, reconnect, blocked-read deadline and expiry passed");
+  }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
+ }
+}
+'''
+
+
+class BluetoothListenerTests(unittest.TestCase):
+    def test_continuous_publication_and_bounded_calls(self):
+        with tempfile.TemporaryDirectory(prefix="nbt-listener-") as directory:
+            folder = Path(directory)
+            sources = []
+            for name, source in {**STUBS, "dev/nbt/workbench/ListenerDriver.java": DRIVER}.items():
+                path = folder / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+                sources.append(str(path))
+            subprocess.run(["javac", "--release", "17", "-d", directory,
+                            str(JAVA / "BluetoothCompanion.java"), *sources], check=True, timeout=30)
+            subprocess.run(["java", "-cp", directory, "dev.nbt.workbench.ListenerDriver"],
+                           check=True, timeout=10)
+
+
+if __name__ == "__main__":
+    unittest.main()

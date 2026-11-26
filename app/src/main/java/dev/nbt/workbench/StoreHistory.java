@@ -21,8 +21,11 @@ final class StoreHistory {
     static String blockers(Map<String,String> values){StringBuilder out=new StringBuilder();for(String n:new String[]{"store-unload-attempt","store-unload-ack","store-unload-result","store-install-attempt"})if(!"absent".equals(values.get(n)))out.append(n).append('=').append(values.getOrDefault(n,"unavailable")).append('\n');return out.length()==0?"No store-specific history markers observed.":out.toString();}
     static boolean baselineBeforePublication(StoreVerification.Result check,String rawArtifacts,StoreOperationState receipt){
         if(!check.baselineIntact()||!check.recoveryClear())return false;
-        String exact="NBTPM-STORE-ARTIFACTS-1\noperation="+receipt.operation+"\nkit="+receipt.kit+"\ntx=absent\nhistory=absent\nEND-NBTPM-STORE-ARTIFACTS\n";
-        if(!rawArtifacts.replace("\r\n","\n").equals(exact))return false;
+        String prefix="NBTPM-STORE-ARTIFACTS-1\noperation="+receipt.operation+"\nkit="+receipt.kit+"\ntx=absent\nhistory=";
+        String normalized=rawArtifacts.replace("\r\n","\n"),suffix="\nEND-NBTPM-STORE-ARTIFACTS\n";
+        if(!normalized.startsWith(prefix)||!normalized.endsWith(suffix))return false;
+        String artifactState=normalized.substring(prefix.length(),normalized.length()-suffix.length());
+        if(!artifactState.equals("absent")&&!(artifactState.matches("complete_other_[0-9a-f]{32}")&&!artifactState.substring(15).equals(receipt.operation)))return false;
         Map<String,String> h=check.history();String fp="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2";
         for(String name:QnxReadCommands.HISTORY_NAMES)if(!h.getOrDefault(name,"unavailable").matches("present|absent"))return false;
         if(!("NBTPM-DEVICE-1 "+fp+" deny-local-packages\n").equals(h.get("device.conf.content")))return false;
@@ -30,7 +33,10 @@ final class StoreHistory {
         if(!(fp+"\n").equals(h.get("hmi-attempt.content")))return false;
         if(!h.getOrDefault("boot-attempt.content","").matches("NBTPM-BOOT-ATTEMPT-1 "+fp+" [1-9][0-9]{0,9}\n"))return false;
         String unload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n"+StoreBaseline.HASHES.get("bootstrap.npm")+"\n"+StoreBaseline.HASHES.get("libNpmManager.so")+"\n";
-        if(!h.getOrDefault("store-unload-attempt.content","").matches(unload+"[1-9][0-9]{0,9}\n[1-9][0-9]{0,19}\n"))return false;
+        // Retained pre-upgrade trial from the supplied HU journal. This only resolves
+        // the phone receipt; native review still requires a later, unmapped HMI.
+        String earlierUnload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9\n404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd\n";
+        if(!h.getOrDefault("store-unload-attempt.content","").matches("(?:"+unload+"|"+earlierUnload+")[1-9][0-9]{0,9}\n[1-9][0-9]{0,19}\n"))return false;
         if("present".equals(h.get("store-unload-ack"))&&!"NBTPM-STORE-UNLOAD-ACK-1\n".equals(h.get("store-unload-ack.content")))return false;
         if("present".equals(h.get("store-unload-result"))){
             if(!"present".equals(h.get("store-unload-ack")))return false;
@@ -39,5 +45,11 @@ final class StoreHistory {
         }
         if("present".equals(h.get("store-install-attempt"))){String old=h.getOrDefault("store-install-attempt.content","");if(!old.matches("NBTPM-STORE-INSTALL-1\n"+StoreBaseline.HASHES.get("bootstrap.npm")+"\n[0-9a-f]{32}\n")||old.contains(receipt.operation))return false;}
         return true;
+    }
+    static StoreOperationState.Phase reviewedPhase(StoreVerification.Result check,String artifacts,boolean artifactsConfirmed,
+            StoreOperationState receipt,String selectedKit,String currentTarget,boolean sameVehicleConfirmed){
+        if(!StoreReviewTarget.canAssociate(receipt,currentTarget,sameVehicleConfirmed))return null;
+        if(artifactsConfirmed&&baselineBeforePublication(check,artifacts,receipt))return StoreOperationState.Phase.BASELINE_INTACT;
+        return receipt.kit.equals(selectedKit)&&check.filesConfirmed()?StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN:null;
     }
 }

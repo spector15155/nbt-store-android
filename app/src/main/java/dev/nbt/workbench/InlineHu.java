@@ -48,7 +48,7 @@ final class InlineHu {
     void install(ManagerBundle.ImportedBundle bundle){
         if(bundle==null){show("The bundled store kit is not ready.");return;}
         session.managerBundle=bundle;
-        if(!allowed(false))return;
+        if(journal.read().blocksInstall()){review(bundle,false,()->{if(!journal.read().blocksInstall())confirmProjection(this::installConfirmed);});return;}
         confirmProjection(this::installConfirmed);
     }
 
@@ -56,6 +56,34 @@ final class InlineHu {
         if(bundle!=null)session.managerBundle=bundle;
         if(!allowed(true))return;
         confirmProjection(this::startInstalledConfirmed);
+    }
+    void storeAutostart(){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;String target=target();
+        new AlertDialog.Builder(activity).setTitle("Store autostart")
+            .setMessage("Enable automatic store startup when the HU starts. Install / update the store from this APK first. The setting applies at the next HU boot. If HMI crashes, automatic startup is not repeated in that same boot.")
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Disable autostart",(d,w)->lifecycle("disable",generation,target,expires))
+            .setPositiveButton("Enable autostart",(d,w)->lifecycle("enable",generation,target,expires)).show();
+    }
+    void removeStoreFiles(){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;String target=target();
+        new AlertDialog.Builder(activity).setTitle("Delete store files?")
+            .setMessage("Deletes the five NpmManager UI files and four paired helper files (nbtpm, nbtpm-inspect, nbtpm-boot-guard, bootstrap.npm). Android Auto and other plugin files stay installed. Operation history and other metadata are archived.\n\nDisable store autostart first, restart the HU normally, and leave the store closed before deletion. The app verifies that the store library is not loaded.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires)).show();
+    }
+    private void lifecycle(String action,long generation,String target,long expires){
+        if(session.busy||!ssh.isEthernetConnection()||generation!=ssh.generation()||!target.equals(target())||SystemClock.elapsedRealtime()>expires){show("Confirmation expired or ENET changed. Start the store action again.");return;}
+        StoreOperationState original=journal.read();
+        run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+            String kit;try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            String operation=ManagerSetup.newOperation();
+            StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,this::show,report->session.sessionLog.record("STORE LIFECYCLE",action,report));
+            if(action.equals("remove")){journal.confirmedRemoval(original,operation,result.kit(),target);session.installedResult=false;session.alreadyInstalledResult=false;}
+            session.connectionRevision++;return result.summary();
+        },null);
     }
 
     void startAgent(Consumer<BluetoothCompanion.Lease> ready){
@@ -104,22 +132,42 @@ final class InlineHu {
     }
 
     void review(ManagerBundle.ImportedBundle bundle){
+        review(bundle,false,null);
+    }
+    private void review(ManagerBundle.ImportedBundle bundle,boolean sameVehicleConfirmed,Runnable afterBaseline){
         if(bundle==null){show("The bundled store kit is not ready.");return;}
         session.managerBundle=bundle;
         StoreOperationState receipt=journal.read();
         if(session.busy||!ssh.isEthernetConnection()){show("Connect the HU before checking the previous operation.");return;}
         if(!receipt.blocksInstall()&&receipt.phase!=StoreOperationState.Phase.REJECTED_BEFORE_PUBLICATION&&receipt.phase!=StoreOperationState.Phase.BASELINE_INTACT){checkStore();return;}
         String current=target();long generation=ssh.generation();
+        session.sessionLog.record("REVIEW","Phone operation identity","phase="+receipt.phase+" operation="+receipt.operation+" kit_match="+receipt.kit.equals(bundle.digest())+" target_match="+receipt.target.equals(current)+" key_match="+StoreReviewTarget.sameKey(receipt.target,current)+" same_vehicle_confirmed="+sameVehicleConfirmed);
+        if(StoreReviewTarget.identified(receipt)&&!receipt.target.startsWith("BT:")&&!StoreReviewTarget.canAssociate(receipt,current,sameVehicleConfirmed)){
+            new AlertDialog.Builder(activity).setTitle("Review on the same vehicle?")
+                .setMessage("The previous operation was saved without this SSH identity. Continue only if this ENET cable is connected to the same vehicle. Installed files and the original operation's transaction records will be checked before installation can be unlocked.")
+                .setNegativeButton("Read report only",(d,w)->collectUnassociatedReview(receipt,bundle))
+                .setPositiveButton("Same vehicle - check",(d,w)->{if(generation==ssh.generation()&&current.equals(target()))review(bundle,true,afterBaseline);else show("SSH changed. Start the review again.");}).show();return;
+        }
+        if(!StoreReviewTarget.identified(receipt)||receipt.target.startsWith("BT:")){collectUnassociatedReview(receipt,bundle);return;}
+        boolean[] baselineReady={false};
         run("Review previous operation",()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,bundle,session.appVersion,this::show);
-            String report=retain(check);
-            show(check.summary()+"\nPrevious operation phase: "+receipt.phase+". Installation stays blocked until this check is accepted by the existing rules.");
+            TransportProbeBinary.Verified checker=TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+            SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
+            String report=retain(new StoreVerification.Result(check.summary(),check.report()+"\n--- ORIGINAL OPERATION ARTIFACTS ---\n"+artifacts.output()+"\n"+artifacts.stderr(),check.filesConfirmed(),check.kitState(),check.recoveryClear(),check.history()));
             if(generation!=ssh.generation()||!current.equals(target()))throw new IOException("SSH changed; review cannot update the receipt");
-            if(StoreReviewTarget.identified(receipt)&&receipt.kit.equals(bundle.digest())&&!receipt.target.startsWith("BT:")&&StoreReviewTarget.canAssociate(receipt,current,true)&&check.filesConfirmed()){
-                journal.saveReview(receipt,new StoreOperationState(StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN,receipt.operation,receipt.kit,current));
-                return report+"\nCurrent files are confirmed. Startup remains unknown. No launch was repeated.";
-            }
-            return report+"\nReview did not clear the previous operation. Installation stays blocked.";
+            StoreOperationState.Phase reviewed=StoreHistory.reviewedPhase(check,artifacts.output(),artifacts.exitCode()==0,receipt,bundle.digest(),current,sameVehicleConfirmed);
+            if(reviewed!=null)journal.saveReview(receipt,new StoreOperationState(reviewed,receipt.operation,receipt.kit,current));
+            baselineReady[0]=reviewed==StoreOperationState.Phase.BASELINE_INTACT;
+            String outcome=reviewed==StoreOperationState.Phase.BASELINE_INTACT?"The exact predecessor and prior trial/unload identity are intact; this operation has no publication artifacts. Install / update is available for a new explicit native precheck. Historical records remain.":reviewed==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN?"Current files are confirmed. Startup remains unknown. No launch was repeated.":"Review could not resolve the previous operation. Save this report; installation stays blocked.";
+            show(outcome);return report+"\n\n"+outcome;
+        },()->{if(baselineReady[0]&&afterBaseline!=null&&generation==ssh.generation()&&current.equals(target()))afterBaseline.run();});
+    }
+    private void collectUnassociatedReview(StoreOperationState receipt,ManagerBundle.ImportedBundle bundle){
+        run("Read previous operation report",()->{
+            String report=retain(StoreVerification.collect(ssh,bundle,session.appVersion,this::show));
+            String reason=!StoreReviewTarget.identified(receipt)?"The old receipt has no recoverable operation ID.":"Review this Bluetooth operation through its original session.";
+            return report+"\n"+reason+" No operation was cleared.";
         },null);
     }
 

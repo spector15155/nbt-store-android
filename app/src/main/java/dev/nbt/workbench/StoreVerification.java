@@ -62,19 +62,23 @@ final class StoreVerification {
             try(InputStream input=Files.newInputStream(local.toPath())){expected=hash(input);}
             progress.accept("Verifying installed file "+(i+1)+" / "+QnxReadCommands.INSTALLED_NAMES.length+": "+name);
             MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            boolean manifestFile=i==1;
+            java.io.ByteArrayOutputStream manifestBytes=new java.io.ByteArrayOutputStream();
             long[] received={0};
             String state;
             try{
                 SshClient.Result read=ssh.streamRead(QnxReadCommands.command(remote,QnxReadCommands.Kind.INSTALLED_FILE,i),new OutputStream(){
-                    @Override public void write(int value){digest.update((byte)value);received[0]++;}
-                    @Override public void write(byte[] bytes,int offset,int count){digest.update(bytes,offset,count);received[0]+=count;}
+                    @Override public void write(int value)throws IOException{if(manifestFile){if(manifestBytes.size()>=4096)throw new IOException("Store manifest exceeds limit");manifestBytes.write(value);}else digest.update((byte)value);received[0]++;}
+                    @Override public void write(byte[] bytes,int offset,int count)throws IOException{if(manifestFile){if(manifestBytes.size()+count>4096)throw new IOException("Store manifest exceeds limit");manifestBytes.write(bytes,offset,count);}else digest.update(bytes,offset,count);received[0]+=count;}
                 },2L*1024*1024+1,timeout(deadline));
+                long comparedSize=received[0];
+                if(manifestFile){byte[] canonical=StoreManifest.canonical(manifestBytes.toByteArray());digest.update(canonical);comparedSize=canonical.length;}
                 String actual=hex(digest.digest());
                 boolean old=read.exitCode()==0&&actual.equals(StoreBaseline.HASHES.get(name));
                 if(read.exitCode()==0)readFiles++;
                 if(old)baselineMatches++;
                 state=read.exitCode()!=0?"unavailable (exit "+read.exitCode()+")":
-                        received[0]==expectedSize && actual.equals(expected)?"match":old?"approved baseline":"different";
+                        comparedSize==expectedSize && actual.equals(expected)?"match":old?"approved baseline":"different";
                 detail.append('\n').append(QnxReadCommands.installedPath(i)).append('\n')
                         .append("Expected SHA-256: ").append(expected).append('\n')
                         .append("Observed SHA-256: ").append(read.exitCode()==0?actual:"unavailable").append('\n')

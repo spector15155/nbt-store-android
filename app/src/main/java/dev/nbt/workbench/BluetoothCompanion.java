@@ -30,42 +30,52 @@ final class BluetoothCompanion implements AutoCloseable {
     private ScheduledFuture<?> watcher;
     private BluetoothCompanion(BluetoothSocket socket){this.socket=socket;}
     static boolean permitted(Context context){return Build.VERSION.SDK_INT<31 || context.checkSelfPermission("android.permission.BLUETOOTH_CONNECT")==PackageManager.PERMISSION_GRANTED;}
-    static void stopListening(){BluetoothServerSocket server=LISTENING.getAndSet(null);if(server!=null)try{server.close();}catch(IOException ignored){}}
+    static synchronized void stopListening(){BluetoothServerSocket server=LISTENING.getAndSet(null);if(server!=null)try{server.close();}catch(IOException ignored){}}
+    /** Publish SDP before starting the HU agent, and keep it published between connections. */
+    @android.annotation.SuppressLint("MissingPermission")
+    static synchronized BluetoothServerSocket prepareListening(Context context)throws IOException{
+        BluetoothAdapter radio=adapter(context);
+        BluetoothServerSocket server=LISTENING.get();
+        if(server==null){server=radio.listenUsingRfcommWithServiceRecord(SERVICE_NAME,SERVICE);LISTENING.set(server);}
+        return server;
+    }
     private static BluetoothAdapter adapter(Context context)throws IOException{
         if(!permitted(context))throw new IOException("Allow Nearby devices before Bluetooth connection");
         BluetoothManager manager=(BluetoothManager)context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter=manager==null?null:manager.getAdapter();if(adapter==null || !adapter.isEnabled())throw new IOException("Turn on Bluetooth and pair the HU in Android settings");return adapter;
     }
-    /** Wait until the car dials this phone, then finish mutual TLS. One wait, then the caller listens again. */
+    /** Wait on the continuously advertised service until the car dials or the enrollment expires. */
     @android.annotation.SuppressLint("MissingPermission") // adapter() rejects absent CONNECT; no fallback path.
     static BluetoothCompanion acceptFromCar(Context context,Lease lease,Consumer<String> note)throws Exception{
         if(lease==null || lease.expired())throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
-        BluetoothAdapter radio=adapter(context);
-        BluetoothServerSocket server=radio.listenUsingRfcommWithServiceRecord(SERVICE_NAME,SERVICE);
-        BluetoothServerSocket previous=LISTENING.getAndSet(server);
-        if(previous!=null)try{previous.close();}catch(IOException ignored){}
+        BluetoothServerSocket server=prepareListening(context);
         if(note!=null)note.accept("listening for the car on "+SERVICE_NAME);
-        long waitMs=Math.min(20000L,lease.expiresUtcMillis()-System.currentTimeMillis());
+        long waitMs=lease.expiresUtcMillis()-System.currentTimeMillis();
         if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");}
         ScheduledExecutorService clock=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"companion-listen-deadline");t.setDaemon(true);return t;});
-        clock.schedule(()->{try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
+        clock.schedule(()->{if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
         BluetoothSocket accepted;
         try{accepted=server.accept();}
-        catch(IOException failure){throw new IOException("The car has not opened the link yet",failure);}
-        finally{clock.shutdownNow();if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}}
+        catch(IOException failure){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}throw new IOException("The car has not opened the link yet",failure);}
+        finally{clock.shutdown();}
         if(note!=null)note.accept("car opened the serial link");
         BluetoothCompanion connection=new BluetoothCompanion(accepted);
-        connection.watcher=connection.timer.scheduleWithFixedDelay(()->{if(lease.expired())connection.close();},100,100,TimeUnit.MILLISECONDS);
+        connection.watcher=connection.timer.scheduleWithFixedDelay(()->{
+            long until=connection.deadline;
+            if(lease.expired()||until!=0&&System.nanoTime()>=until)connection.close();
+        },100,100,TimeUnit.MILLISECONDS);
         try{return handshake(connection,identity,lease);}
         catch(Exception failure){connection.close();throw failure;}
     }
     private static BluetoothCompanion handshake(BluetoothCompanion connection,CompanionCredentials.Identity identity,Lease lease)throws Exception{
-        connection.deadline=0;
+        connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+        try{
         SSLContext tlsContext=BluetoothTlsStream.pinnedClientContext(new javax.net.ssl.KeyManager[]{CompanionCredentials.keyManagers(identity)},hex(lease.serverCertificateSha256()));
         BluetoothTlsStream tls=new BluetoothTlsStream(tlsContext,connection.socket.getInputStream(),connection.socket.getOutputStream(),20000);tls.startHandshake();
         connection.client=new CompanionClient(tls.getInputStream(),tls.getOutputStream(),connection,lease.session());
         connection.client.status();return connection;
+        }finally{connection.deadline=0;}
     }
     @android.annotation.SuppressLint("MissingPermission")
     String peerAddress(){

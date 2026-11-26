@@ -18,11 +18,13 @@ import org.json.JSONObject;
 
 /** Android-only export check using synthetic data and a document owned by this test. No SSH. */
 public final class ReportExportInstrumentation extends Instrumentation {
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    private boolean uiCheck;
+    @Override public void onCreate(Bundle args){super.onCreate(args);uiCheck=args!=null&&args.getBoolean("ui",false);if(args!=null&&"true".equals(args.getString("ui")))uiCheck=true;start();}
     private static void require(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     private static Object field(Object instance,String name)throws Exception{try{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(instance);}catch(NoSuchFieldException moved){Object session=field(instance,"session");return field(session,name);}}
     private static void field(Object instance,String name,Object value)throws Exception{try{Field field=instance.getClass().getDeclaredField(name);field.setAccessible(true);field.set(instance,value);}catch(NoSuchFieldException moved){field(field(instance,"session"),name,value);}}
     @Override public void onStart(){
+        if(uiCheck){CompanionUiCheck.run(this);return;}
         Bundle result=new Bundle();int resultCode=Activity.RESULT_CANCELED;MainActivity activity=null;Uri document=null;ActivityMonitor monitor=null;
         try{
             if(android.os.Build.VERSION.SDK_INT<29)throw new IllegalStateException("This test requires API 29+ MediaStore Downloads; production export uses SAF on API 26+");

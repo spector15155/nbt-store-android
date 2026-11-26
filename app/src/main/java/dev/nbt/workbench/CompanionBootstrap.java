@@ -14,6 +14,13 @@ final class CompanionBootstrap {
     static final int LEASE_SECONDS=1200;
     private CompanionBootstrap(){}
     static BluetoothCompanion.Lease start(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
+        BluetoothCompanion.prepareListening(context);
+        boolean ready=false;
+        try{
+            BluetoothCompanion.Lease lease=enroll(context,ssh,progress);ready=true;return lease;
+        }finally{if(!ready)BluetoothCompanion.stopListening();}
+    }
+    private static BluetoothCompanion.Lease enroll(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
         CompanionCredentials.Identity identity=CompanionCredentials.create(context);
         CompanionAgentAsset.Verified agent=CompanionAgentAsset.load(context.getAssets().open("companion/agent.bin"),context.getAssets().open("companion/metadata.properties"));

@@ -2,12 +2,12 @@ package dev.nbt.workbench;
 
 /** Durable phone-side state. Unknown completion cannot become a new install. */
 final class StoreOperationState {
-    enum Phase { NONE, PREPARING, MAY_HAVE_RUN, FAILED_BEFORE_EXECUTION, REJECTED_BEFORE_PUBLICATION, BASELINE_INTACT, COMPLETE, ALREADY_INSTALLED, FILES_CHECKED_START_UNKNOWN }
+    enum Phase { NONE, PREPARING, MAY_HAVE_RUN, FAILED_BEFORE_EXECUTION, REJECTED_BEFORE_PUBLICATION, BASELINE_INTACT, COMPLETE, ALREADY_INSTALLED, FILES_CHECKED_START_UNKNOWN, REMOVED }
     final Phase phase;final String operation,kit,target;
     StoreOperationState(Phase phase,String operation,String kit,String target){this.phase=phase;this.operation=operation;this.kit=kit;this.target=target;}
     static StoreOperationState none(){return new StoreOperationState(Phase.NONE,"","","");}
     boolean blocksInstall(){return phase==Phase.PREPARING||phase==Phase.MAY_HAVE_RUN||phase==Phase.FILES_CHECKED_START_UNKNOWN;}
-    boolean allowsManualStart(){return phase!=Phase.BASELINE_INTACT&&(!blocksInstall()||phase==Phase.FILES_CHECKED_START_UNKNOWN);}
+    boolean allowsManualStart(){return phase!=Phase.BASELINE_INTACT&&phase!=Phase.REMOVED&&(!blocksInstall()||phase==Phase.FILES_CHECKED_START_UNKNOWN);}
     boolean canReplaceWith(StoreOperationState next){return !blocksInstall()||operation.equals(next.operation)
             ||phase==Phase.FILES_CHECKED_START_UNKNOWN&&next.phase==Phase.MAY_HAVE_RUN&&kit.equals(next.kit)&&target.equals(next.target);}
     StoreOperationState with(Phase next){return new StoreOperationState(next,operation,kit,target);}

@@ -620,24 +620,22 @@ public final class MainActivity extends Activity {
         if(!receipt.blocksInstall()&&receipt.phase!=StoreOperationState.Phase.REJECTED_BEFORE_PUBLICATION&&receipt.phase!=StoreOperationState.Phase.BASELINE_INTACT){checkStore();return;}
         ManagerBundle.ImportedBundle kit=session.managerBundle;String currentTarget=targetKey();long generation=ssh.generation();
         session.sessionLog.record("REVIEW","Phone operation identity","phase="+receipt.phase+" operation="+receipt.operation+" kit_match="+receipt.kit.equals(kit.digest())+" target_match="+receipt.target.equals(currentTarget)+" key_match="+StoreReviewTarget.sameKey(receipt.target,currentTarget)+" same_vehicle_confirmed="+sameVehicleConfirmed);
-        if(StoreReviewTarget.identified(receipt)&&receipt.kit.equals(kit.digest())&&!receipt.target.startsWith("BT:")&&!StoreReviewTarget.canAssociate(receipt,currentTarget,sameVehicleConfirmed)){
+        if(StoreReviewTarget.identified(receipt)&&!receipt.target.startsWith("BT:")&&!StoreReviewTarget.canAssociate(receipt,currentTarget,sameVehicleConfirmed)){
             new AlertDialog.Builder(this).setTitle("Review on the same vehicle?")
                 .setMessage((receipt.target.equals("LEGACY-UNBOUND")?"An older app version saved the operation ID and package but omitted the SSH identity. ":"The SSH entry differs from the one saved for the previous operation. ")+"NBT Evo can expose hu-jacinto and hu-omap through different addresses and keys.\n\nContinue only if this ENET cable is connected to the same vehicle. The app will read all installed files and transaction records. A matching kit reference alone will not unlock installation. Original phone and HU records are retained.")
                 .setNegativeButton("Read report only",(d,w)->collectUnassociatedReview(receipt,kit))
                 .setPositiveButton("Same vehicle - check",(d,w)->{if(generation==ssh.generation()&&currentTarget.equals(targetKey()))reconcileOperation(true);else show("SSH changed. Start the review again.");}).show();return;
         }
-        if(!StoreReviewTarget.identified(receipt)||!receipt.kit.equals(kit.digest())||receipt.target.startsWith("BT:")){collectUnassociatedReview(receipt,kit);return;}
+        if(!StoreReviewTarget.identified(receipt)||receipt.target.startsWith("BT:")){collectUnassociatedReview(receipt,kit);return;}
         run(()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,kit,session.appVersion,this::show);
-            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);if(node.exitCode()!=0)throw new IOException("Cannot identify reconciliation node");
-            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
-            SshClient.Result artifacts=ssh.execute(QnxReadCommands.operationArtifacts(remote,receipt.operation,receipt.kit),null,15000);
+            TransportProbeBinary.Verified checker=TransportProbeBinary.load(getAssets().open("store-lifecycle/lifecycle.bin"),getAssets().open("store-lifecycle/metadata.properties"));
+            SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
             String report=retainStoreCheck(new StoreVerification.Result(check.summary(),check.report()+"\n--- ORIGINAL OPERATION ARTIFACTS ---\n"+artifacts.output()+"\n"+artifacts.stderr(),check.filesConfirmed(),check.kitState(),check.recoveryClear(),check.history()));
             if(generation!=ssh.generation()||!currentTarget.equals(targetKey()))throw new IOException("SSH changed; review cannot update the receipt");
-            boolean association=StoreReviewTarget.canAssociate(receipt,currentTarget,sameVehicleConfirmed);
-            boolean baseline=association&&artifacts.exitCode()==0&&StoreHistory.baselineBeforePublication(check,artifacts.output(),receipt);
-            boolean current=association&&check.filesConfirmed();
-            if(baseline||current)operationJournal.saveReview(receipt,new StoreOperationState(baseline?StoreOperationState.Phase.BASELINE_INTACT:StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN,receipt.operation,receipt.kit,currentTarget));
+            StoreOperationState.Phase reviewed=StoreHistory.reviewedPhase(check,artifacts.output(),artifacts.exitCode()==0,receipt,kit.digest(),currentTarget,sameVehicleConfirmed);
+            boolean baseline=reviewed==StoreOperationState.Phase.BASELINE_INTACT,current=reviewed==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN;
+            if(reviewed!=null)operationJournal.saveReview(receipt,new StoreOperationState(reviewed,receipt.operation,receipt.kit,currentTarget));
             String outcome=baseline?"The exact predecessor and prior trial/unload identity are intact; this operation has no publication artifacts. Install / update is available for a new explicit native precheck. Historical records remain.":current?"Current files are confirmed. Startup remains unknown. Open More store actions for the separate guarded start; no launch was repeated.":"Review could not resolve the previous operation. Diagnostics and the Bluetooth agent remain available. Save this report; installation stays blocked.";
             installationMessage(outcome);return report+"\n\n"+outcome;
         });

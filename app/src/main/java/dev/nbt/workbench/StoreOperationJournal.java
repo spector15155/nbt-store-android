@@ -35,4 +35,11 @@ final class StoreOperationJournal {
         if(!prefs.edit().putString("state",state.encode()).commit()){persistenceFailure=state.with(StoreOperationState.Phase.MAY_HAVE_RUN);throw new IOException("Cannot save operation state. No new mutation is allowed.");}
         persistenceFailure=null;
     }}
+    void confirmedRemoval(StoreOperationState original,String operation,String kit,String target)throws IOException{synchronized(LOCK){
+        if(!read().encode().equals(original.encode()))throw new IOException("Operation changed while removing the store");
+        StoreOperationState removed=new StoreOperationState(StoreOperationState.Phase.REMOVED,operation,kit,target);
+        if(!StoreOperationState.decode(removed.encode()).encode().equals(removed.encode()))throw new IOException("Invalid removal identity");
+        if(!prefs.edit().putString("removal_previous_state",original.encode()).putString("removed_at",java.time.Instant.now().toString()).putString("state",removed.encode()).commit())throw new IOException("Store removed, but the phone could not save the result; inspect the session log");
+        persistenceFailure=null;
+    }}
 }
