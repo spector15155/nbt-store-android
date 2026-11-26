@@ -57,6 +57,16 @@ public class ReconciliationDriver {
   ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==StoreOperationState.Phase.BASELINE_INTACT);h=history();
   h.put("store-install-attempt.content",h.get("store-install-attempt.content").replace("3".repeat(32),OP));
   ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==null);
+  h=history();String trial=h.get("boot-trial.content");
+  h.put("boot-trial.content",trial.replace(StoreBaseline.HASHES.get("libNpmManager.so"),StoreBaseline.RECENT.get("libNpmManager.so")));
+  h.put("store-install-attempt.content",h.get("store-install-attempt.content").replace(StoreBaseline.HASHES.get("bootstrap.npm"),StoreBaseline.RECENT.get("bootstrap.npm")));
+  ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==StoreOperationState.Phase.BASELINE_INTACT);
+  h.put("store-unload-attempt.content",h.get("store-unload-attempt.content").replace("40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9",StoreBaseline.RECENT.get("bootstrap.npm")).replace("404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd",StoreBaseline.RECENT.get("libNpmManager.so")));
+  ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==StoreOperationState.Phase.BASELINE_INTACT);
+  h.put("store-install-attempt.content",h.get("store-install-attempt.content").replace(StoreBaseline.RECENT.get("bootstrap.npm"),StoreBaseline.HASHES.get("bootstrap.npm")));
+  ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==null);
+  h.put("boot-trial.content",trial.replace(StoreBaseline.HASHES.get("libNpmManager.so"),"9".repeat(64)));
+  ok(review(check(h,true,"BASELINE"),artifacts(),true,TARGET,false)==null);
   StoreVerification.Result current=new StoreVerification.Result(true,"CURRENT",true,Map.of());
   ok(StoreHistory.reviewedPhase(current,artifacts(),true,receipt,"5".repeat(64),TARGET,false)==null);
   phase=review(current,"unavailable",false,TARGET,false);

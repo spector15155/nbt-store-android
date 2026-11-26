@@ -50,7 +50,7 @@ final class CompanionUiCheck {
             CompanionScreen screen=screens[0];save(test,screen,directory,"store-empty");
             CatalogRelease app=new CatalogRelease("fixture/catalog","aa","Android Auto","1.2.0","aa/v1.2.0","aa.nbtpkg",10,String.join("",Collections.nCopies(64,"a")),"https://example.invalid/fixture");
             test.runOnMainSync(()->{
-                screen.setStoreKit("Bundled store 0.1.7-dev",true);screen.setEnetStatus(true,"ENET connected · fixture");
+                screen.setStoreKit("Bundled store 0.1.8-dev",true);screen.setEnetStatus(true,"ENET connected · fixture");
                 screen.setAppSupport("aa",false,false,"Installing this app on the head unit is not available yet.");screen.showCatalog(Collections.singletonList(app),null,false);
                 require(button(field(screen,"catalogRows"),"Install")==null,"ENET alone must not offer app installation");
                 screen.setConnection("Fixture Bluetooth",true,false);screen.showInventory(Collections.singletonMap("NbtAad","1.1.0"),true);
@@ -70,13 +70,18 @@ final class CompanionUiCheck {
             test.runOnMainSync(()->{screen.setEnetStatus(true,"ENET connected · fixture");require(button(screen.getView(),"Install / update store").isEnabled(),"Install must stay accessible with ENET");require(button(screen.getView(),"Enable store autostart")!=null&&button(screen.getView(),"Delete store files")!=null,"Lifecycle controls missing");});
             save(test,screen,directory,"install");
             test.runOnMainSync(()->{ScrollView scroll=(ScrollView)field(screen,"installScroll");scroll.scrollTo(0,scroll.getChildAt(0).getHeight());});save(test,screen,directory,"install-remove");
-            test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");});
+            test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");
+                Button ssh=button(screen.getView(),"Start stock SSH");require(!ssh.isEnabled(),"SSH start requires Bluetooth");screen.setConnection("Fixture Bluetooth",true,false);require(ssh.isEnabled(),"SSH start unavailable over Bluetooth");ssh.performClick();require(calls.getOrDefault("onStartSsh",0)==1,"SSH callback is not wired");
+                for(String label:new String[]{"Install / connect agent","Agent autostart","Remove Bluetooth agent"}){Button action=button(screen.getView(),label);require(action!=null&&action.isEnabled(),"Agent action missing: "+label);action.performClick();}
+                screen.setAgentState(true,"");screen.setInstalledAgent(true,new CompanionClient.AgentState(true,true,"Agent autostart enabled with the store. Store autostart must stay enabled."));
+            });
             save(test,screen,directory,"bluetooth");
+            test.runOnMainSync(()->{View action=button(screen.getView(),"Install / connect agent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
             test.runOnMainSync(screen::showDebug);save(test,screen,directory,"tools");
             test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto · 42%");require(!button(field(screen,"catalogRows"),"Download").isEnabled(),"Busy downloads must not run twice");});
             save(test,screen,directory,"store-busy");
-            require(calls.size()==1,"A fixture invoked a vehicle operation");
-            result.putString("result","PASS: native layouts, ENET/unsupported/stale app gating, install/autostart/removal controls, Bluetooth callback, busy state; previews: "+directory);
+            require(calls.size()==5,"Unexpected fixture callback");
+            result.putString("result","PASS: native layouts, ENET/unsupported/stale app gating, install/autostart/removal controls, Bluetooth/stock-SSH/agent-lifecycle callbacks, busy state; previews: "+directory);
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("result","FAIL: "+e.toString());}
         finally{Activity closing=host;if(closing!=null)test.runOnMainSync(closing::finish);}

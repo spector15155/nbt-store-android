@@ -20,7 +20,8 @@ final class BluetoothCompanion implements AutoCloseable {
     private static final AtomicReference<BluetoothServerSocket> LISTENING=new AtomicReference<>();
     record Lease(String session,String serverCertificateSha256,long expiresUtcMillis){
         Lease{if(!session.matches("[0-9a-f]{32}") || !serverCertificateSha256.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid enrollment");}
-        boolean expired(){return System.currentTimeMillis()>=expiresUtcMillis;}
+        boolean persistent(){return expiresUtcMillis==0;}
+        boolean expired(){return !persistent()&&System.currentTimeMillis()>=expiresUtcMillis;}
     }
     private final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"companion-deadline");t.setDaemon(true);return t;});
     private final AtomicBoolean closed=new AtomicBoolean();
@@ -51,10 +52,10 @@ final class BluetoothCompanion implements AutoCloseable {
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
         BluetoothServerSocket server=prepareListening(context);
         if(note!=null)note.accept("listening for the car on "+SERVICE_NAME);
-        long waitMs=lease.expiresUtcMillis()-System.currentTimeMillis();
+        long waitMs=lease.persistent()?Long.MAX_VALUE:lease.expiresUtcMillis()-System.currentTimeMillis();
         if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");}
         ScheduledExecutorService clock=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"companion-listen-deadline");t.setDaemon(true);return t;});
-        clock.schedule(()->{if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
+        if(!lease.persistent())clock.schedule(()->{if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
         BluetoothSocket accepted;
         try{accepted=server.accept();}
         catch(IOException failure){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}throw new IOException("The car has not opened the link yet",failure);}

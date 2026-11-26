@@ -26,7 +26,7 @@ import javax.net.ssl.SSLEngine;
 import javax.net.ssl.X509ExtendedKeyManager;
 import javax.security.auth.x500.X500Principal;
 
-/** Temporary AndroidKeyStore client identity for the enrolled companion TLS channel. */
+/** AndroidKeyStore client identity for the enrolled companion TLS channel. */
 public final class CompanionCredentials {
     private static final String PREFS="nbt_companion_credentials";
     private static final String ALIAS_KEY="temporary_client_alias";
@@ -60,7 +60,7 @@ public final class CompanionCredentials {
         if(obsolete!=null && obsolete.startsWith(ALIAS_PREFIX)) removeKey(obsolete);
         String alias=ALIAS_PREFIX+UUID.randomUUID().toString();
         Calendar start=Calendar.getInstance(); start.add(Calendar.DAY_OF_YEAR,-1);
-        Calendar end=Calendar.getInstance(); end.add(Calendar.DAY_OF_YEAR,30);
+        Calendar end=Calendar.getInstance(); end.add(Calendar.DAY_OF_YEAR,3650);
         BigInteger serial=new BigInteger(159,new SecureRandom()).add(BigInteger.ONE);
         KeyGenParameterSpec spec=new KeyGenParameterSpec.Builder(alias,
                     android.security.keystore.KeyProperties.PURPOSE_SIGN | android.security.keystore.KeyProperties.PURPOSE_VERIFY)
@@ -86,6 +86,14 @@ public final class CompanionCredentials {
             throw new GeneralSecurityException("AndroidKeyStore did not return the generated certificate");
         }
         return identity;
+    }
+
+    /** Explicit installed-agent enrollment replaces a short-lived debug certificate. */
+    public static synchronized Identity createPersistent(Context context)throws GeneralSecurityException{
+        Identity identity=get(context);
+        if(identity!=null&&identity.certificate.getNotAfter().getTime()>System.currentTimeMillis()+365L*86400000)return identity;
+        if(identity!=null)forget(context);
+        return create(context);
     }
 
     /** Returns null when no usable temporary identity is stored. */

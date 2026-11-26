@@ -29,6 +29,7 @@ final class CompanionSession {
     final AtomicBoolean listening=new AtomicBoolean();
     boolean askBluetooth=true;
     volatile CompanionClient.Status status;
+    volatile CompanionClient.AgentState agentState;
     String selectedAddress;
     List<CatalogRelease> releases=new ArrayList<>();
     Map<String,String> inventory=Map.of();

@@ -99,6 +99,21 @@ final class InlineHu {
             }).show();
     }
 
+    void installAgent(Consumer<BluetoothCompanion.Lease> ready){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        new AlertDialog.Builder(activity).setTitle("Install Bluetooth agent?")
+            .setMessage("Installs the agent on the HU and remembers this phone. It can then start stock SSH over Bluetooth without the external activation service. Autostart is a separate setting and requires the store bundled with this APK.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Install / connect",(d,w)->{
+                BluetoothCompanion.Lease[] lease={null};
+                run("Install Bluetooth agent",()->{lease[0]=CompanionBootstrap.install(activity,ssh,this::show);return "Bluetooth agent installed and this phone enrolled. Enable agent autostart to keep it available after HU restart.";},()->{if(lease[0]!=null)ready.accept(lease[0]);});
+            }).show();
+    }
+    void agentControl(String action,Consumer<CompanionClient.AgentState> ready){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect over Bluetooth or ENET first.");return;}
+        CompanionClient.AgentState[] result={null};
+        run("Bluetooth agent: "+action,()->{result[0]=InstalledAgentControl.execute(ssh,action);return result[0].message();},()->{if(result[0]!=null)ready.accept(result[0]);});
+    }
+
     void checkStore(){
         if(session.busy||!ssh.isConnected()||session.managerBundle==null){show("Connect SSH and keep the bundled store kit selected.");return;}
         ManagerBundle.ImportedBundle selected=session.managerBundle;

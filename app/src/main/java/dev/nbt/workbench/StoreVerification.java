@@ -47,7 +47,7 @@ final class StoreVerification {
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
         detail.append("Route: ").append(remote?"hu-omap via hu-jacinto":"hu-omap").append('\n');
         List<String> issues=new ArrayList<>();
-        int pluginMatches=0,helperMatches=0,baselineMatches=0,readFiles=0;
+        int pluginMatches=0,helperMatches=0,oldMatches=0,recentMatches=0,release018Matches=0,readFiles=0;
         SshClient.Result installation=read(ssh,remote,QnxReadCommands.Kind.INSTALLATION,generation,deadline,detail,issues);
         String pluginLock=installationLock(installation);
         for(int i=0;i<QnxReadCommands.INSTALLED_NAMES.length;i++){
@@ -76,9 +76,11 @@ final class StoreVerification {
                 String actual=hex(digest.digest());
                 boolean old=read.exitCode()==0&&actual.equals(StoreBaseline.HASHES.get(name));
                 if(read.exitCode()==0)readFiles++;
-                if(old)baselineMatches++;
+                boolean recent=read.exitCode()==0&&actual.equals(StoreBaseline.RECENT.get(name));
+                boolean release018=read.exitCode()==0&&actual.equals(StoreBaseline.RELEASE_018.get(name));
+                if(old)oldMatches++;if(recent)recentMatches++;if(release018)release018Matches++;
                 state=read.exitCode()!=0?"unavailable (exit "+read.exitCode()+")":
-                        comparedSize==expectedSize && actual.equals(expected)?"match":old?"approved baseline":"different";
+                        comparedSize==expectedSize && actual.equals(expected)?"match":old||recent||release018?"approved baseline":"different";
                 detail.append('\n').append(QnxReadCommands.installedPath(i)).append('\n')
                         .append("Expected SHA-256: ").append(expected).append('\n')
                         .append("Observed SHA-256: ").append(read.exitCode()==0?actual:"unavailable").append('\n')
@@ -92,6 +94,7 @@ final class StoreVerification {
                 detail.append('\n').append(name).append(": check failed: ").append(failure.getClass().getSimpleName()).append('\n');
             }
         }
+        int baselineMatches=Math.max(Math.max(oldMatches,recentMatches),release018Matches);
         progress.accept("Checking HMI, startup markers and manager logs (read-only)...");
         read(ssh,remote,QnxReadCommands.Kind.PATH_LAYOUT,generation,deadline,detail,issues);
         SshClient.Result before=read(ssh,remote,QnxReadCommands.Kind.HMI_PROCESS,generation,deadline,detail,issues);

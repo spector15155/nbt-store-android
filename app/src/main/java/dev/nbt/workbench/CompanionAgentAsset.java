@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Properties;
 
-/** Only the APK-pinned temporary agent can be launched by ENET enrollment. */
+/** The APK-pinned agent used by temporary and installed ENET enrollment. */
 final class CompanionAgentAsset {
     static final int MAX_SIZE=8*1024*1024;
     record Verified(byte[] bytes,String sha256){}

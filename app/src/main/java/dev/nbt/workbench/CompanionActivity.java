@@ -44,6 +44,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private final Runnable freshnessTick=this::checkConnectionFreshness;
     private CompanionScreen screen;
     private boolean startAgentAfterPermission;
+    private boolean installAgentAfterPermission;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         session=(CompanionSession)getLastNonConfigurationInstance();boolean reattached=session!=null;
@@ -61,7 +62,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         screen.setProxy(getPreferences(MODE_PRIVATE).getString("relay_proxy_host",""),getPreferences(MODE_PRIVATE).getString("relay_proxy_port",""));
         if(state!=null){int tab=state.getInt("store_tab",0);if(tab==1)screen.showInstall();else if(tab==2)screen.showLab();else if(tab==3)screen.showDebug();}
         prepareEnet();
-        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
+        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
         session.sessionLog.record("LIFECYCLE","Companion attached","controller="+session.id+" retained="+reattached+" busy="+session.task.snapshot().busy()+". No implicit agent startup or connection.");
         String savedArchive=state==null?null:state.getString("store_archive_path");
         session.task.attach(this,this::renderTask);
@@ -76,6 +77,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private SharedPreferences prefs() { return getSharedPreferences(PREFS,MODE_PRIVATE); }
+    private static String leaseExpiry(BluetoothCompanion.Lease lease){return lease.persistent()?"":formatUtc(lease.expiresUtcMillis());}
 
     private void loadLease() {
         SharedPreferences p=prefs(); String leaseId=p.getString("lease_session",null),pin=p.getString("lease_pin",null); long expiry=p.getLong("lease_expiry",0);
@@ -89,8 +91,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.lease=value;
         boolean saved=prefs().edit().putString("lease_session",value.session()).putString("lease_pin",value.serverCertificateSha256())
                 .putLong("lease_expiry",value.expiresUtcMillis()).commit();
-        screen.setAgentState(saved&&!value.expired(),formatUtc(value.expiresUtcMillis()));
-        session.sessionLog.record("COMPANION","Temporary enrollment",saved?"Session expires UTC "+formatUtc(value.expiresUtcMillis()):"Phone could not save enrollment receipt");
+        screen.setAgentState(saved&&!value.expired(),leaseExpiry(value));
+        session.sessionLog.record("COMPANION","Bluetooth enrollment",saved?(value.persistent()?"Installed agent enrollment retained across HU boots":"Session expires UTC "+leaseExpiry(value)):"Phone could not save enrollment receipt");
         return saved;
     }
 
@@ -149,7 +151,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         hu().startAgent(value->{
             try{if(value.expired()||!saveLease(value))throw new IOException("The Bluetooth agent enrollment is expired or could not be saved");
                 screen.showMessage("Bluetooth agent is running. Stay connected to the head unit; the car opens the link.");
-                screen.setAgentState(true,formatUtc(value.expiresUtcMillis()));
+                screen.setAgentState(true,leaseExpiry(value));
                 ensureListening();
             }catch(Exception e){screen.showMessage("The Bluetooth agent did not start: "+safeMessage(e));}
         });
@@ -157,7 +159,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onCheckBluetooth(){
         if(session.taskBusy)return;
         if(session.lease==null||session.lease.expired()){
-            screen.showMessage("No active Bluetooth session. Connect over ENET and start the Bluetooth agent in Lab first.");
+            screen.showMessage("No active Bluetooth session. Connect over ENET and start the Bluetooth agent in Bluetooth first.");
             return;
         }
         BluetoothCompanion connection=session.bluetooth;
@@ -171,6 +173,43 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.status=connection.call(()->connection.client().status(),15000);
             return "Bluetooth connection verified. The head unit replied over the authenticated Bluetooth link.";
         },()->markBluetoothFailure("Bluetooth connection check failed."));
+    }
+    @Override public void onInstallAgent(){
+        if(session.taskBusy)return;
+        if(!BluetoothCompanion.permitted(this)){installAgentAfterPermission=true;requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},BLUETOOTH_PERMISSION);return;}
+        if(session.lease!=null&&!session.lease.persistent()&&!session.lease.expired()){screen.showMessage("Stop the temporary Bluetooth agent before installing the persistent agent.");return;}
+        hu().installAgent(value->{if(saveLease(value)){session.agentState=null;renderSession();ensureListening();}});
+    }
+    @Override public void onStartSsh(){
+        if(session.taskBusy)return;BluetoothCompanion connection=session.bluetooth;
+        if(connection==null||!connection.isConnected()){screen.showMessage("Connect to the Bluetooth agent first.");return;}
+        runWorker("Starting stock SSH over Bluetooth",()->connection.call(()->connection.client().startSsh(),30000),()->markBluetoothFailure("SSH start reply was not confirmed. Check the connection before another request."));
+    }
+    @Override public void onAgentAutostart(){
+        if(session.taskBusy)return;
+        new AlertDialog.Builder(this).setTitle("Bluetooth agent autostart")
+            .setMessage("Enable starts the installed agent with the store after HU boot. It also enables store autostart; install the store bundled with this APK first. Disabling only stops future automatic agent starts. The current agent keeps running.")
+            .setNegativeButton("Cancel",null).setNeutralButton("Disable",(d,w)->manageAgent("disable")).setPositiveButton("Enable with store",(d,w)->manageAgent("enable")).show();
+    }
+    @Override public void onRemoveAgent(){
+        if(session.taskBusy)return;
+        new AlertDialog.Builder(this).setTitle("Remove Bluetooth agent?")
+            .setMessage("Removes the installed agent and its phone enrollment, and disconnects Bluetooth. The store and stock SSH stay installed. Installing the agent again requires ENET SSH access.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Remove agent",(d,w)->manageAgent("remove")).show();
+    }
+    private void manageAgent(String action){
+        if(session.taskBusy)return;BluetoothCompanion connection=session.bluetooth;
+        if(connection!=null&&connection.isConnected()){
+            runWorker("Bluetooth agent: "+action,()->{
+                CompanionClient.AgentState result=connection.call(()->connection.client().manageAgent(action),30000);session.agentState=result;
+                if(!result.installed())clearAgentEnrollment();return result.message();
+            },()->markBluetoothFailure("Agent action reply was not confirmed. No automatic retry was sent."));
+        }else hu().agentControl(action,result->{session.agentState=result;if(!result.installed())clearAgentEnrollment();renderSession();});
+    }
+    private void clearAgentEnrollment(){
+        BluetoothCompanion.stopListening();closeBluetooth();session.lease=null;session.inventoryConfirmed=false;session.inventory=Map.of();
+        prefs().edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").apply();
+        try{CompanionCredentials.forget(this);}catch(Exception error){session.sessionLog.record("ERROR","Clear removed agent identity",safeMessage(error));}
     }
     @Override public void onReviewOperation(){
         StoreOperationState previous=new StoreOperationJournal(getApplicationContext()).read();
@@ -246,8 +285,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults);
         if(requestCode==BLUETOOTH_PERMISSION) {
-            boolean start=startAgentAfterPermission;startAgentAfterPermission=false;
-            if(grantResults.length>0&&grantResults[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) {if(start)onStartTemporaryAgent();else ensureListening();}
+            boolean start=startAgentAfterPermission,install=installAgentAfterPermission;startAgentAfterPermission=false;installAgentAfterPermission=false;
+            if(grantResults.length>0&&grantResults[0]==android.content.pm.PackageManager.PERMISSION_GRANTED) {if(install)onInstallAgent();else if(start)onStartTemporaryAgent();else ensureListening();}
             else screen.showMessage("Nearby devices permission is required. The car connects to this phone once it is allowed.");
         }
     }
@@ -291,6 +330,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.inventory=fresh.omitted()==0?Map.copyOf(versions):Map.of();
             session.inventoryConfirmed=fresh.omitted()==0;
             session.status=connectedStatus;
+            if(session.lease!=null&&session.lease.persistent())session.agentState=connection.call(()->connection.client().manageAgent("status"),15000);
             String summary="Connected. Confirmed inventory has "+fresh.plugins().size()+" managed entries"+(fresh.omitted()>0?" and "+fresh.omitted()+" omitted entries; install state is incomplete.":".");
             if(!operationReport.isEmpty())summary+="\nPrevious Bluetooth operation query: "+operationReport;
             if(connectedStatus.storeMapping()==1){summary+="\nThe store library is loaded. Store update is unavailable until the HMI is restarted normally and the store is left unopened.";}
@@ -301,7 +341,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             postCurrent(current->{
                 current.screen.setConnection("Connected",true,false);
                 current.screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed);
-                current.screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
+                current.screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
                 current.screen.showMessage(shown);
                 for(CatalogRelease release:session.releases) current.screen.setAppSupport(release.id,false,false,"You can download this app to your phone. Installing or removing it on the head unit is not available yet.");
             });
@@ -591,10 +631,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 .setNegativeButton("Cancel",null).setPositiveButton("Stop once",(d,w)->runWorker("Stopping Bluetooth agent once",()->{
                     connection.call(()->{connection.client().stopAgent();return null;},30000);
                     session.bluetooth=null;session.status=null;session.inventoryConfirmed=false;session.inventory=Map.of();
-                    session.lease=null;prefs().edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").putString("agent_stop_result","STOP_ACKNOWLEDGED\n"+Instant.now()).commit();
-                    session.sessionLog.record("BLUETOOTH","Temporary agent stopped","HU acknowledged stop request. No retry.");
-                    main.post(()->{screen.setAgentState(false,"");screen.setConnection("Bluetooth disconnected",false,true);screen.showInventory(null,false);});
-                    return "The HU acknowledged the stop request. Bluetooth is disconnected; confirm the agent state over ENET before starting another session.";
+                    boolean installed=session.lease!=null&&session.lease.persistent();
+                    if(!installed){session.lease=null;prefs().edit().remove("lease_session").remove("lease_pin").remove("lease_expiry").apply();}
+                    prefs().edit().putString("agent_stop_result","STOP_ACKNOWLEDGED\n"+Instant.now()).commit();
+                    session.sessionLog.record("BLUETOOTH","Bluetooth agent stopped","HU acknowledged stop request. No retry.");
+                    postCurrent(current->{current.renderSession();current.screen.setConnection("Bluetooth disconnected",false,true);current.screen.showInventory(null,false);});
+                    return installed?"Installed agent stopped for this HU session. Enrollment is retained. With autostart enabled it returns after the next HU boot; ENET can start it sooner.":"The HU acknowledged the stop request. Bluetooth is disconnected; confirm the agent state over ENET before starting another session.";
                 },()->markBluetoothFailure("Stop response was not confirmed. The agent may have stopped; no retry was sent."))).show();
     }
 
@@ -628,8 +670,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         screen.setManualStartAllowed(operation.allowsManualStart());
         boolean connected=session.bluetooth!=null&&session.bluetooth.isConnected();
         screen.setConnection(connected?"Bluetooth connected":"Bluetooth disconnected",connected,!session.inventoryConfirmed);
-        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":formatUtc(session.lease.expiresUtcMillis()));
+        screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
         screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
+        screen.setInstalledAgent(session.lease!=null&&session.lease.persistent(),session.agentState);
         if(session.catalogBusy)screen.setCatalogLoading();
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
         if(session.catalogFailed)screen.showCatalogError();

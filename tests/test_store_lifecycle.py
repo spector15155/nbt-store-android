@@ -23,6 +23,8 @@ public class LifecycleDriver {
   String valid=frame("remove","complete",KIT);
   for(String bad:new String[]{valid.replace(OP,"3".repeat(32)),valid.replace(KIT,"4".repeat(64)),valid.replace("files_removed=9","files_removed=8"),valid.replace("autostart=off","autostart=on"),valid.replace("status=complete","status=already_enabled"),valid.replace("remove-store","enable-store-autostart"),valid+"trailing\n"})rejected(bad,"remove");
   rejected(frame("enable","complete",StoreBaseline.HASHES.get("bootstrap.npm")),"enable");
+  for(String action:new String[]{"remove","disable"})ok(StoreLifecycle.parse(frame(action,"complete",StoreBaseline.RECENT.get("bootstrap.npm")),action,OP,KIT).status().equals("complete"));
+  rejected(frame("enable","complete",StoreBaseline.RECENT.get("bootstrap.npm")),"enable");
   byte[] off="<plugin><autoStart>no</autoStart></plugin>".getBytes(StandardCharsets.UTF_8);
   byte[] on="<plugin><autoStart>yes</autoStart></plugin>".getBytes(StandardCharsets.UTF_8);
   ok(java.util.Arrays.equals(StoreManifest.canonical(on),off));ok(java.util.Arrays.equals(StoreManifest.canonical(off),off));

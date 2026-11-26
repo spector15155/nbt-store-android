@@ -9,6 +9,7 @@ final class CompanionClient implements AutoCloseable {
     record Status(String session,String firmware,long secondsRemaining,String storeDigest,long hmiPid,int storeMapping,boolean mutationsAvailable){}
     record Plugin(String id,String version,int enabled,int autostart,int kind,int source){}
     record Inventory(List<Plugin> plugins,int omitted){}
+    record AgentState(boolean installed,boolean autostart,String message){}
     record Offer(String operation,String digest,int size,String kind,String app,String version){
         Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
     }
@@ -56,5 +57,11 @@ final class CompanionClient implements AutoCloseable {
     String commit(Offer o)throws IOException{var r=request(CompanionProtocol.COMMIT,identity(o));String state=r.message(8192);r.end();return state;}
     String operation(Offer o)throws IOException{var r=request(CompanionProtocol.OPERATION,identity(o));String state=r.message(8192);r.end();return state;}
     void stopAgent()throws IOException{var r=request(CompanionProtocol.STOP,new CompanionProtocol.Fields());r.end();close();}
+    String startSsh()throws IOException{var r=request(CompanionProtocol.SSH_START,new CompanionProtocol.Fields());String message=r.message(8192);r.end();return message;}
+    AgentState manageAgent(String action)throws IOException{
+        if(!action.matches("status|enable|disable|remove"))throw new IllegalArgumentException("Unknown agent action");
+        var r=request(CompanionProtocol.AGENT_MANAGE,new CompanionProtocol.Fields().text(action));boolean installed=r.count(1)==1,autostart=r.count(1)==1;String message=r.message(8192);r.end();
+        if(autostart&&!installed)throw new IOException("Invalid agent state");return new AgentState(installed,autostart,message);
+    }
     @Override public synchronized void close(){if(closed)return;closed=true;try{transport.close();}catch(Exception ignored){}}
 }

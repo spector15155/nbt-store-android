@@ -25,6 +25,18 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
         return command(owned()+metadata(path(),size,false)+"chmod 700 "+quote(path())+"\n"+metadata(path(),size,true)+"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(path())+" start "+session+" "+clientPin+" "+seconds+"\n");
     }
     String readLease(){return read("status",2048);}
+    String cleanup(){return command(owned()+metadata(path(),size,name.equals("agent"))+"rm "+quote(path())+" "+quote(claim())+"\n");}
+    String install(String clientPin){
+        if(!name.equals("agent")||!clientPin.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Agent enrollment");
+        return command(owned()+metadata(path(),size,false)+"chmod 700 "+quote(path())+"\n"+metadata(path(),size,true)+"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(path())+" install "+session+" "+clientPin+" 0\n");
+    }
+    static String installedControl(boolean remote,String action){
+        if(!action.matches("status|enable|disable|remove|start-installed"))throw new IllegalArgumentException("Agent action");
+        String executable="/fs/sda1/opt/nbtpm-bt/agent";
+        CompanionRamTarget dummy=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
+        String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then printf 'NBTPM-BT-MANAGE-1\\ninstalled=0\\nautostart=0\\nEND-NBTPM-BT-MANAGE\\n'; exit 0; fi\n":"";
+        return dummy.command(absent+"[ -x "+quote(executable)+" ] && [ ! -L "+quote(executable)+" ] || { echo 'Install the Bluetooth agent first'; exit 52; }\nLD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(executable)+(action.equals("start-installed")?" start-installed":" control "+action)+"\n");
+    }
     String readCertificate(){return read("server.pem",32768);}
     String readLog(){String file="/dev/shmem/nbtpm-bt-"+session+"-log";return command("if [ ! -e "+quote(file)+" ]; then exit 0; fi\n[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+"); set -- $m\ncase \"$1\" in -rw-------|nrw-------) ;; *) exit 46;; esac\n[ \"$3\" = 0 ] || exit 47\ncase \"$5\" in ''|*[!0-9]*) exit 47;; esac\n[ \"$5\" -le 65536 ] || exit 47\nexec tail -n 60 "+quote(file)+"\n");}
     /** Read an existing lease log. This target is not an upload. */

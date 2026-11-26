@@ -125,6 +125,13 @@ public class ListenerDriver {
    waiting(expiring);
    try{expires.get(3,TimeUnit.SECONDS);throw new AssertionError("expired enrollment accepted");}catch(ExecutionException expected){}
    ok(expiring.closed,"lease expiry left the service registered");
+   BluetoothCompanion.Lease installed=new BluetoothCompanion.Lease("5".repeat(32),"6".repeat(64),0);
+   ok(installed.persistent()&&!installed.expired(),"installed enrollment expired at epoch zero");
+   BluetoothServerSocket persistent=BluetoothCompanion.prepareListening(context);
+   Future<BluetoothCompanion> durable=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,null));waiting(persistent);
+   ok(!durable.isDone()&&!persistent.closed,"installed listener was closed by a lease deadline");
+   persistent.offer(new BluetoothSocket());durable.get(2,TimeUnit.SECONDS).close();
+   ok(!persistent.closed,"installed SDP service disappeared after connection");
    System.out.println("Bluetooth publication, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
  }

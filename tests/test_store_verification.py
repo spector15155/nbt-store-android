@@ -69,7 +69,7 @@ final class SshClient {
             if(mode.equals("lost-session")&&i==2)generation++;
             if(mode.equals("missing")&&i==0)return new Result(71,"","");
             if(mode.equals("oversized")&&i==4)throw new IOException("read limit");
-            byte[] bytes=mode.equals("baseline")?Files.readAllBytes(baseline.resolve(QnxReadCommands.INSTALLED_NAMES[i])):QnxReadCommands.INSTALLED_NAMES[i].getBytes("UTF-8");
+            byte[] bytes=mode.equals("baseline")?Files.readAllBytes(baseline.resolve(QnxReadCommands.INSTALLED_NAMES[i])):(i==1?"<plugin><autoStart>no</autoStart></plugin>":QnxReadCommands.INSTALLED_NAMES[i]).getBytes("UTF-8");
             if(mode.equals("different")&&i==2)bytes[0]^=1;
             if(bytes.length>limit)throw new IOException("read limit");
             out.write(bytes);return new Result(0,"","");
@@ -80,11 +80,11 @@ final class SshClient {
 public final class VerificationDriver {
     public static void main(String[] args)throws Exception {
         Path root=Paths.get(args[1]); List<File> files=new ArrayList<>();
-        for(String name:QnxReadCommands.INSTALLED_NAMES){Path file=root.resolve(name);Files.writeString(file,name);files.add(file.toFile());}
+        for(String name:QnxReadCommands.INSTALLED_NAMES){Path file=root.resolve(name);Files.writeString(file,name.equals("NpmManager.manifest")?"<plugin><autoStart>no</autoStart></plugin>":name);files.add(file.toFile());}
         SshClient ssh=new SshClient(args[0]);if(args.length>2)ssh.baseline=Paths.get(args[2]);
         try {
             StoreVerification.Result result=StoreVerification.collect(ssh,new ManagerBundle.ImportedBundle("a".repeat(64),files),"test",ignored->{},args[0].equals("firmware"));
-            System.out.print("FILES_CONFIRMED="+result.filesConfirmed()+"\n"+result.report());
+            System.out.print("FILES_CONFIRMED="+result.filesConfirmed()+"\nKIT_STATE="+result.kitState()+"\n"+result.report());
         }catch(java.io.InterruptedIOException expected){System.out.print("DISCARDED: "+expected.getMessage());}
     }
 }
@@ -100,7 +100,7 @@ class StoreVerificationTests(unittest.TestCase):
         driver = cls.root / "VerificationDriver.java"
         driver.write_text(STUBS, encoding="utf-8")
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(cls.root), str(driver),
-                        *[str(JAVA/(name+".java")) for name in ["QnxReadCommands","StoreVerification","StoreHistory","StoreBaseline","StoreOperationState","MemorySummary"]]], check=True, capture_output=True)
+                        *[str(JAVA/(name+".java")) for name in ["QnxReadCommands","StoreVerification","StoreHistory","StoreBaseline","StoreOperationState","MemorySummary","StoreManifest","StoreReviewTarget"]]], check=True, capture_output=True)
 
     def collect(self, mode):
         with tempfile.TemporaryDirectory() as payload:
@@ -164,12 +164,24 @@ class StoreVerificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as selected:
             with zipfile.ZipFile(ROOT.parent/'nbt-plugin-manager/build/ui-preview/previous-manager.zip') as archive:
                 archive.extractall(old)
-            self.assertEqual((Path(old)/'NpmManager.xml').stat().st_size,45600)
+            xml_size=(Path(old)/'NpmManager.xml').stat().st_size
+            self.assertGreater(xml_size,4096)
             result=subprocess.run(['java','-cp',str(self.root),'dev.nbt.workbench.VerificationDriver','baseline',selected,old],check=True,capture_output=True,text=True)
             self.assertIn('Approved predecessor: 9 / 9 match',result.stdout)
-            self.assertIn('Bytes read: 45600; result: approved baseline',result.stdout)
+            self.assertIn(f'Bytes read: {xml_size}; result: approved baseline',result.stdout)
             self.assertIn('The exact approved predecessor is intact',result.stdout)
             self.assertNotIn('check failed',result.stdout)
+
+    def test_recent_predecessor_and_mixed_versions_are_distinguished(self):
+        manager=ROOT.parent/'nbt-plugin-manager/build/ui-preview'
+        with tempfile.TemporaryDirectory() as installed, tempfile.TemporaryDirectory() as selected:
+            with zipfile.ZipFile(manager/'recent-manager.zip') as archive:archive.extractall(installed)
+            def collect():return subprocess.run(['java','-cp',str(self.root),'dev.nbt.workbench.VerificationDriver','baseline',selected,installed],check=True,capture_output=True,text=True).stdout
+            self.assertIn('KIT_STATE=BASELINE',collect())
+            with zipfile.ZipFile(manager/'previous-manager.zip') as archive:(Path(installed)/'nbtpm').write_bytes(archive.read('nbtpm'))
+            result=collect()
+            self.assertIn('KIT_STATE=MIXED_OR_DIFFERENT',result)
+            self.assertNotIn('The exact approved predecessor is intact',result)
 
     def test_full_check_includes_firmware_comparison(self):
         text = self.collect("firmware")

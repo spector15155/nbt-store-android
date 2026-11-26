@@ -62,7 +62,7 @@ final class StoreLifecycle {
         for(int i=0;i<keys.length;i++){String prefix=keys[i]+"=";if(!lines[i+1].startsWith(prefix))throw new IOException("Invalid lifecycle field");fields.put(keys[i],lines[i+1].substring(prefix.length()));}
         String kit=fields.get("kit"),status=fields.get("status");
         if(!fields.get("operation").equals(operation)||!fields.get("action").equals(command(action))||
-           !(kit.equals(currentKit)||!action.equals("enable")&&kit.equals(StoreBaseline.HASHES.get("bootstrap.npm")))||
+           !(kit.equals(currentKit)||!action.equals("enable")&&StoreBaseline.containsKit(kit))||
            !fields.get("files_removed").equals(action.equals("remove")?"9":"0")||!fields.get("autostart").equals(action.equals("enable")?"on":"off")||
            !(status.equals("complete")||action.equals("enable")&&status.equals("already_enabled")||action.equals("disable")&&status.equals("already_disabled")))throw new IOException("Uncorrelated lifecycle result");
         String summary=action.equals("remove")?"Store UI and its four helper files were removed. Operation history and other metadata were retained in the removal archive.":action.equals("enable")?"Store autostart enabled for the next HU boot. Automatic startup is attempted once per HU boot.":"Store autostart disabled. The setting applies after the next HU restart.";

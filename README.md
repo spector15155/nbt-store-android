@@ -1,5 +1,7 @@
 # NBT Store for Android
 
+APK **0.17.0-dev** adds an installed Bluetooth agent, agent installation/removal and an autostart switch. **Bluetooth > Start stock SSH** starts the HU's existing SSH server through the authenticated agent, without contacting the external activation service. First-time enrollment still uses ENET SSH. Agent autostart uses store startup and also enables store autostart. See [setup, controls and current limits](docs/BLUETOOTH_AGENT.md).
+
 Phone catalog and experimental Bluetooth companion for NBT Plugin Manager. Dark theme only. ENET remains initial setup and diagnostics. Independent project; the build does not commit files.
 
 The bottom tabs are **Store**, **Install**, **Bluetooth**, and **Tools**. **Store** lists apps with Details and Download. Install and Update appear only for an explicitly supported app with a fresh, complete Bluetooth inventory; ENET alone does not enable them. **Install** groups the ENET connection, store installation, startup and file removal. **Bluetooth** starts and stops the agent, checks the connection, updates the store over Bluetooth, and installs a local `.nbtpkg`. **Tools** shows the session log, the installed-store check, one trial unload, and the last operation status. Changing tabs does not open another screen, disconnect Bluetooth, or start a vehicle operation. The ENET workspace stays shared while the app owns it.
@@ -19,7 +21,7 @@ Open **Install**. Everything needed for ENET store installation is one step away
 
 The displayed HU kit reference comes from a bounded read of `bootstrap.npm`. It does not verify the other installed files or approve startup. Full file checks and native installation guards remain authoritative.
 
-The current APK is **0.16.5-dev**, with store **0.1.7-dev**. The Android UI uses grouped actions, 48 dp buttons, separate removal styling and a compact layout for short screens or large fonts. Inventory freshness is reported separately from available updates. The in-car store keeps a pending plugin request bound to its original row, locks settings while it runs and displays failures on the detail page. Long status messages use both existing text lines; pagination shows the current and total pages. The two-page resource layout is unchanged. Installation still checks the exact predecessor, current HMI mappings and retained history. Android catalog settings for other plugins remain read-only. Native host tests, Android lint and emulator checks cover these changes; vehicle behavior still needs verification.
+The current APK is **0.17.0-dev**, with store **0.1.8-dev**. The Android UI uses grouped actions, 48 dp buttons, separate removal styling and a compact layout for short screens or large fonts. Inventory freshness is reported separately from available updates. The in-car store keeps a pending plugin request bound to its original row, locks settings while it runs and displays failures on the detail page. Long status messages use both existing text lines; pagination shows the current and total pages. The two-page resource layout is unchanged. Installation still checks the exact predecessor, current HMI mappings and retained history. Android catalog settings for other plugins remain read-only. Native host tests, Android lint and emulator checks cover these changes; vehicle behavior still needs verification.
 
 ## Enable or disable store autostart
 
@@ -39,7 +41,7 @@ The phone checks a ZIP against the APK's supported manifest before enabling inst
 
 If the store was opened since the last HU restart, restart the HU normally and leave the store unopened before updating. The app checks this automatically; no separate diagnostic/report step is required.
 
-The installer supports the reviewed firmware and either a fresh installation or the exact installed 0.1.4 baseline. Local ZIP selection remains available, but installation currently accepts only the same qualified 0.1.7 kit bundled with this APK. A changed ZIP needs a matching installer build. The new transaction and UI still need HU verification. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
+The installer supports the reviewed firmware and either a fresh installation or the exact installed 0.1.4 baseline. Local ZIP selection remains available, but installation currently accepts only the same qualified 0.1.8 kit bundled with this APK. A changed ZIP needs a matching installer build. The new transaction and UI still need HU verification. See [installation details](../nbt-plugin-manager/docs/UI_UPGRADE.md).
 
 ## Upgrade from a blocked older attempt
 
@@ -88,7 +90,7 @@ The phone publishes `NbtStoreDebug` before starting the HU agent and retains tha
 3. Leave the phone connected to the head unit in Android Bluetooth settings. After the agent starts, the car dials this phone. The phone listens as NbtStoreDebug and does not choose a device. The agent opens `/dev/nbtstore`. Read status in Store; save the session log from **Tools**.
 4. **Install / update store** stays on **Install**. **Bluetooth > Update store over Bluetooth** retains verified transfer, explicit commit and operation-result query. **Bluetooth** also chooses and installs a local `.nbtpkg` after the session is up. Only the exact APK-pinned store build is installable over Bluetooth store update; unknown completion is never replayed.
 
-The private phone key stays in AndroidKeyStore. HU identity is enrolled over authenticated ENET. The Bluetooth service uses mutual TLS; pairing alone does not authorize installation. HU restart loses the debug agent and requires another ENET start. No automatic HU restart or boot hook is installed.
+The private phone key stays in AndroidKeyStore. HU identity is enrolled over authenticated ENET. The Bluetooth service uses mutual TLS; pairing alone does not authorize installation. HU restart loses the temporary debug agent and requires another ENET start. The installed-agent mode is described above; no automatic HU restart is sent.
 
 Physical Bluetooth behavior is unverified. The first car test is registration, status/inventory and stopping the agent, with Android Auto left connected. Stock Bluetooth readers on the shared phone-opened node remain unqualified. See [Bluetooth limits and test](../nbt-plugin-manager/docs/BLUETOOTH_UPDATES.md).
 
