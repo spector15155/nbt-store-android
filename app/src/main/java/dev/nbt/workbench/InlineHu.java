@@ -25,12 +25,14 @@ final class InlineHu {
     private final WorkbenchSession session;
     private final SshClient ssh;
     private final StoreOperationJournal journal;
+    private final StoreLifecycleJournal lifecycleJournal;
     private boolean projectionVisible;
     private String hostAddress="";
 
     InlineHu(Activity activity,WorkbenchSession session){
         this.activity=activity;this.session=session;this.ssh=session.ssh;
         this.journal=new StoreOperationJournal(activity.getApplicationContext());
+        this.lifecycleJournal=new StoreLifecycleJournal(activity.getApplicationContext());
     }
 
     void connect(){
@@ -68,22 +70,86 @@ final class InlineHu {
     }
     void removeStoreFiles(){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;String target=target();
-        new AlertDialog.Builder(activity).setTitle("Delete store files?")
-            .setMessage("Deletes the five NpmManager UI files and four paired helper files (nbtpm, nbtpm-inspect, nbtpm-boot-guard, bootstrap.npm). Android Auto and other plugin files stay installed. Operation history and other metadata are archived.\n\nDisable store autostart first, restart the HU normally, and leave the store closed before deletion. The app verifies that the store library is not loaded.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires)).show();
+        lifecycleJournal.awaitRemoval(target(),true);
+        checkRemoval(true);
+    }
+    private void checkRemoval(boolean interactive){
+        long generation=ssh.generation();String target=target();
+        StoreLifecycle.RemovalCheck[] result={null};
+        session.removalReadiness="";
+        run("Checking store removal readiness",()->{
+            result[0]=StoreLifecycle.checkRemoval(ssh,lifecycleAsset(),ManagerSetup.newOperation(),this::recordLifecycle);
+            session.removalReadiness=result[0].detail();
+            return result[0].detail();
+        },()->{
+            if(!interactive || generation!=ssh.generation() || !target.equals(target()) || result[0]==null)return;
+            if(!result[0].ready()){
+                if(result[0].detail().contains("Disable store autostart"))new AlertDialog.Builder(activity)
+                    .setTitle("Turn off store autostart").setMessage(result[0].detail())
+                    .setNegativeButton("Close",null).setPositiveButton("Disable autostart",(d,w)->lifecycle("disable",generation,target,SystemClock.elapsedRealtime()+60_000)).show();
+                return;
+            }
+            long expires=SystemClock.elapsedRealtime()+60_000;
+            new AlertDialog.Builder(activity).setTitle("Delete store files?")
+                .setMessage("Deletes the five Manager UI files and four helper files. Other plugins stay installed. Operation history and other metadata are archived.")
+                .setNegativeButton("Cancel",(d,w)->lifecycleJournal.awaitRemoval(target,false))
+                .setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires,result[0].kit())).show();
+        });
+    }
+    boolean checkLifecycleOnReconnect(){
+        String target=target();
+        StoreLifecycleJournal.Pending pending=lifecycleJournal.pending(target);
+        if(pending==null){
+            if(!lifecycleJournal.awaitingRemoval(target))return false;
+            checkRemoval(false);
+            return true;
+        }
+        long generation=ssh.generation();
+        run("Checking previous store action",()->{
+            try{
+                StoreLifecycle.Result result=StoreLifecycle.checkReceipt(ssh,lifecycleAsset(),ManagerSetup.newOperation(),
+                        pending.action(),pending.operation(),pending.kit(),this::recordLifecycle);
+                if(generation!=ssh.generation()||!target.equals(target()))throw new IOException("ENET changed while checking the store action.");
+                finishLifecycle(target,pending,result);
+                return result.summary();
+            }catch(Exception e){
+                recordLifecycle("Operation "+pending.operation()+": "+e.getMessage());
+                throw new IOException("Previous store action is still unconfirmed. "+e.getMessage(),e);
+            }
+        },null);
+        return true;
+    }
+    private TransportProbeBinary.Verified lifecycleAsset()throws Exception{
+        return TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+    }
+    private void recordLifecycle(String detail){session.sessionLog.record("STORE LIFECYCLE","Store helper",detail);}
+    private void finishLifecycle(String target,StoreLifecycleJournal.Pending pending,StoreLifecycle.Result result)throws IOException{
+        if(pending.action().equals("remove")){
+            StoreOperationState original=journal.read();
+            if(original.phase!=StoreOperationState.Phase.REMOVED||!original.operation.equals(pending.operation()))
+                journal.confirmedRemoval(pending.previous(),pending.operation(),result.kit(),target);
+            session.installedResult=false;session.alreadyInstalledResult=false;session.removalReadiness="";
+        }
+        lifecycleJournal.confirmed(target,pending,result.summary());
+        session.connectionRevision++;
     }
     private void lifecycle(String action,long generation,String target,long expires){
+        lifecycle(action,generation,target,expires,"");
+    }
+    private void lifecycle(String action,long generation,String target,long expires,String removalKit){
         if(session.busy||!ssh.isEthernetConnection()||generation!=ssh.generation()||!target.equals(target())||SystemClock.elapsedRealtime()>expires){show("Confirmation expired or ENET changed. Start the store action again.");return;}
         StoreOperationState original=journal.read();
         run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+            TransportProbeBinary.Verified binary=lifecycleAsset();
             String kit;try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();
-            StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,this::show,report->session.sessionLog.record("STORE LIFECYCLE",action,report));
-            if(action.equals("remove")){journal.confirmedRemoval(original,operation,result.kit(),target);session.installedResult=false;session.alreadyInstalledResult=false;}
-            session.connectionRevision++;return result.summary();
-        },null);
+            StoreLifecycleJournal.Pending pending=new StoreLifecycleJournal.Pending(operation,action,kit,original);
+            lifecycleJournal.begin(target,pending);
+            recordLifecycle("Operation "+operation+" action="+action+" sent over ENET");
+            StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,removalKit,this::show,this::recordLifecycle);
+            finishLifecycle(target,pending,result);
+            return result.summary();
+        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);});
     }
 
     void startAgent(Consumer<BluetoothCompanion.Lease> ready){
@@ -145,6 +211,24 @@ final class InlineHu {
             if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading HU details");
             return null;
         },()->{if(result[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(result[0]);});
+    }
+
+    void readStartup(Consumer<ColdStartCheck.Observation> ready){
+        if(session.busy||!ssh.isEthernetConnection())return;
+        long generation=ssh.generation();
+        ColdStartCheck.Observation[] observation={null};
+        run("Reading HU startup over ENET",()->{
+            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+            if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+            SshClient.Result reply=ssh.execute(CompanionRamTarget.installedControl(remote,"startup"),null,30000);
+            if(reply.exitCode()==52||reply.stderr().contains("Unknown agent action"))
+                throw new IOException("Install / connect the bundled Bluetooth agent over ENET before checking startup.");
+            if(reply.exitCode()!=0)throw new IOException("The HU could not provide a startup report. Open diagnostics for details.");
+            observation[0]=ColdStartCheck.Observation.parse(reply.output());
+            if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading startup.");
+            return null;
+        },()->{if(observation[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(observation[0]);});
     }
 
     boolean reviewOnReconnect(ManagerBundle.ImportedBundle bundle){
@@ -271,7 +355,7 @@ final class InlineHu {
             try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}kit=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();String receipt="operation="+operation+"\nkit="+kit+"\n"+java.time.Instant.now();
             if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot persist manual start intent");
-            journal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,target()));
+            journal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,target()),"Start installed store");
             String result=StoreSessionStart.start(ssh,binary,kit,operation,this::show,report->session.sessionLog.record("MANUAL START","Store session trial",report));
             journal.save(new StoreOperationState(StoreOperationState.Phase.COMPLETE,operation,kit,target()));
             activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","ACKNOWLEDGED\n"+receipt).commit();

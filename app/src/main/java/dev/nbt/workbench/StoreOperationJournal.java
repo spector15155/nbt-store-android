@@ -25,14 +25,27 @@ final class StoreOperationJournal {
         }
     }
     StoreOperationState read(){StoreOperationState failed=persistenceFailure;return failed!=null?failed:StoreOperationState.decode(prefs.getString("state",""));}
+    StoreActionSummary summary(StoreOperationState state){
+        if(state.phase==StoreOperationState.Phase.NONE)return null;
+        boolean current=state.operation.equals(prefs.getString("operation",""));
+        String title=state.phase==StoreOperationState.Phase.REMOVED?"Delete store files":
+                current?prefs.getString("action","Install / update store"):"Install / update store";
+        String result=title.equals("Start installed store")&&state.phase==StoreOperationState.Phase.COMPLETE?
+                "Startup confirmed by the HU.":state.display();
+        return new StoreActionSummary(title,state.target,result,state.operation,current?prefs.getLong("started_at",0):0);
+    }
     void saveReview(StoreOperationState original,StoreOperationState reviewed)throws IOException{synchronized(LOCK){
         if(!read().encode().equals(original.encode())||!original.operation.equals(reviewed.operation)||!original.kit.equals(reviewed.kit)||!(reviewed.phase==StoreOperationState.Phase.BASELINE_INTACT||reviewed.phase==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN))throw new IOException("Operation changed while reviewing. Original state retained.");
         if(!prefs.edit().putString("review_previous_state",original.encode()).putString("reviewed_at",java.time.Instant.now().toString()).putString("state",reviewed.encode()).commit()){persistenceFailure=original;throw new IOException("Cannot save review; operation remains blocked");}
         persistenceFailure=null;
     }}
-    void save(StoreOperationState state)throws IOException{synchronized(LOCK){
+    void save(StoreOperationState state)throws IOException{save(state,"Install / update store");}
+    void save(StoreOperationState state,String action)throws IOException{synchronized(LOCK){
         if(!read().canReplaceWith(state))throw new IOException("Another store operation is unresolved. No new mutation is allowed.");
-        if(!prefs.edit().putString("state",state.encode()).commit()){persistenceFailure=state.with(StoreOperationState.Phase.MAY_HAVE_RUN);throw new IOException("Cannot save operation state. No new mutation is allowed.");}
+        SharedPreferences.Editor edit=prefs.edit().putString("state",state.encode());
+        if(!state.operation.equals(prefs.getString("operation","")))
+            edit.putString("operation",state.operation).putString("action",action).putLong("started_at",System.currentTimeMillis());
+        if(!edit.commit()){persistenceFailure=state.with(StoreOperationState.Phase.MAY_HAVE_RUN);throw new IOException("Cannot save operation state. No new mutation is allowed.");}
         persistenceFailure=null;
     }}
     void confirmedRemoval(StoreOperationState original,String operation,String kit,String target)throws IOException{synchronized(LOCK){

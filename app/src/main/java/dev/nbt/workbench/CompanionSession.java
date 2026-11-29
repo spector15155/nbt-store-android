@@ -16,9 +16,17 @@ final class CompanionSession {
     final Object enetOwner=new Object();
     long enetRevision=-1;
     long checkedSshGeneration=-1;
+    long checkedLifecycleGeneration=-1;
     long overviewRevision=-1;
     volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
     volatile String bluetoothStage="";
+    volatile BluetoothCompanion.Stage bluetoothPhase;
+    volatile BluetoothCompanion.Stage lastBluetoothProgress;
+    volatile boolean bluetoothNeedsAttention;
+    volatile boolean bluetoothPairingProblem;
+    boolean bluetoothPermissionDenied;
+    volatile HuOverview lastObservedOverview=HuOverview.empty();
+    String lastFailure="";
     String bundledVersion="Unverified",bundledDigest="";
     volatile boolean catalogLoaded,catalogFailed;
     volatile boolean downloading;
@@ -32,7 +40,6 @@ final class CompanionSession {
     volatile BluetoothCompanion.Lease lease;
     volatile BluetoothCompanion bluetooth;
     final AtomicBoolean listening=new AtomicBoolean();
-    boolean askBluetooth=true;
     volatile CompanionClient.Status status;
     volatile CompanionClient.AgentState agentState;
     String selectedAddress;
@@ -43,6 +50,8 @@ final class CompanionSession {
     File storeArchive;
     String storeVersion;
     NbtpkgArchive.Verified nbtpkg;
+    volatile boolean openVerifiedPackage;
+    boolean checkStartupOnBluetooth;
     byte[] pendingLog;
 
 }

@@ -22,6 +22,9 @@ public final class CompanionScreen {
         void onCancelDownload();
         default void onChooseBluetoothHeadUnit(){}
         default void onReadHuOverview(){}
+        default void onSaveDiagnostics(){onOpenLog();}
+        default void onRememberBoot(){}
+        default void onCheckBoot(){}
         void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
         void onInstall(String id);void onUpdate(String id);void onRemove(String id);
     }
@@ -37,13 +40,15 @@ public final class CompanionScreen {
     private final Button installAgent,agentAutostart,removeAgent,startSsh;
     private final TextView installedAgentState;
     private final TextView sshLine,bluetoothLine,bluetoothStage,managerInstalled,agentVersion,autostartState,operationState;
-    private final Button readOverview,chooseHeadUnit;
+    private final Button readOverview,chooseHeadUnit,saveDiagnostics,addPackage,rememberBoot,checkBoot;
+    private final TextView removalReadiness,coldStartState;
     private boolean reviewRequired;
     private String enetLabel="ENET not connected";
-    private final Button storeTab,installTab,labTab,debugTab,refreshButton,inventoryButton,tetherSettings,connectHu,installStore,startStore,advancedToggle,btInstall,pickNbtpkg,installNbtpkg,startButton,checkBluetooth,stopButton,logButton,checkStore,unloadStore,operationStatus;
+    private final Button storeTab,installTab,labTab,debugTab,refreshButton,inventoryButton,tetherSettings,connectHu,installStore,startStore,advancedToggle,btInstall,startButton,checkBluetooth,stopButton,logButton,checkStore,unloadStore,operationStatus;
     private final EditText proxyHost,proxyPort;
     private boolean manualStartAllowed=true;
-    private TextView nbtpkgState;
+    private String localPackageSummary="";
+    private boolean localPackageSupported,bootSaved;
     private final List<Button> filters=new ArrayList<>();
     private final Map<String,String> installed=new HashMap<>(),downloads=new HashMap<>();
     private final Map<String,AppSupport> support=new HashMap<>();
@@ -56,13 +61,20 @@ public final class CompanionScreen {
         activity=a;this.listener=listener;compact=a.getResources().getConfiguration().screenHeightDp<500||a.getResources().getConfiguration().fontScale>=1.5f;root=column();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);root.requestFocus();
         LinearLayout header=column();header.setPadding(dp(20),dp(compact?4:20),dp(20),dp(compact?4:12));
         TextView brand=text("NBT / COMPANION",11,MUTED);brand.setLetterSpacing(.12f);header.addView(brand);if(compact)brand.setVisibility(View.GONE);
-        title=text("Store",compact?20:32,INK);title.setTypeface(null,Typeface.BOLD);space(header,title,compact?0:8);
+        LinearLayout titleRow=row();titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        title=text("Store",compact?20:32,INK);title.setTypeface(null,Typeface.BOLD);
+        titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        addPackage=iconButton(StoreIcon.PLUS,"Add local package");
+        addPackage.setOnClickListener(v->openLocalPackage());titleRow.addView(addPackage,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        space(header,titleRow,compact?0:8);
         subtitle=text("Apps for your iDrive",14,MUTED);space(header,subtitle,4);if(compact)subtitle.setVisibility(View.GONE);root.addView(header);
         LinearLayout operation=column();operation.setPadding(dp(20),0,dp(20),0);
         progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);progress.setVisibility(View.GONE);operation.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
         busyText=text("",13,ACCENT);busyText.setMaxLines(2);busyText.setPadding(0,dp(8),0,dp(8));busyText.setVisibility(View.GONE);operation.addView(busyText);busyText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         cancelDownload=button("Cancel download",false);cancelDownload.setOnClickListener(v->listener.onCancelDownload());cancelDownload.setVisibility(View.GONE);operation.addView(cancelDownload);
         messageText=text("",13,MUTED);messageText.setMaxLines(compact?1:2);messageText.setEllipsize(TextUtils.TruncateAt.END);messageText.setPadding(dp(12),dp(12),dp(12),dp(12));messageText.setMinHeight(dp(48));messageText.setBackground(interactive(FIELD,8));messageText.setVisibility(View.GONE);messageText.setOnClickListener(v->messageDetails());messageText.setFocusable(true);messageText.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);space(operation,messageText,4);root.addView(operation);
+        saveDiagnostics=button("Save diagnostics",false);saveDiagnostics.setVisibility(View.GONE);
+        saveDiagnostics.setOnClickListener(v->listener.onSaveDiagnostics());space(operation,saveDiagnostics,4);
 
         FrameLayout body=new FrameLayout(a);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
 
@@ -92,17 +104,24 @@ public final class CompanionScreen {
         agentVersion=text("Bluetooth agent on HU: Unverified",14,MUTED);space(overview,agentVersion,6);
         autostartState=text("Autostart: Unverified",13,MUTED);space(overview,autostartState,6);
         readOverview=button("Refresh HU details",false);readOverview.setOnClickListener(v->listener.onReadHuOverview());space(overview,readOverview,12);
+        LinearLayout coldStart=section(installPage,"STARTUP CHECK","After a full HU shutdown");
+        coldStartState=text("Remember the current HU boot before switching off the car.",13,MUTED);
+        coldStartState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);space(coldStart,coldStartState,8);
+        rememberBoot=button("Remember current boot",false);rememberBoot.setOnClickListener(v->listener.onRememberBoot());space(coldStart,rememberBoot,12);
+        checkBoot=button("Check after restart",true);checkBoot.setOnClickListener(v->listener.onCheckBoot());
+        checkBoot.setVisibility(View.GONE);space(coldStart,checkBoot,8);
+        LinearLayout lastAction=section(installPage,"ACTIVITY","Last store action");
+        operationState=text("No store action recorded.",13,MUTED);space(lastAction,operationState,8);
         LinearLayout installation=section(installPage,"STORE","Install on the head unit");
         installKitState=text("Bundled version included",13,MUTED);space(installation,installKitState,8);
         installStore=button("Install / update store",true);installStore.setOnClickListener(v->listener.onInstallStore());space(installation,installStore,16);
         installHint=text("Connect over ENET to install or update the store.",13,MUTED);space(installation,installHint,8);
-        operationState=text("",13,MUTED);operationState.setVisibility(View.GONE);space(installation,operationState,8);
         LinearLayout startup=section(installPage,"STARTUP","Start the store");
         startStore=button("Start installed store once",false);startStore.setOnClickListener(v->listener.onStartInstalledStore());space(startup,startStore,16);
         storeAutostart=button("Enable store autostart",false);storeAutostart.setOnClickListener(v->listener.onStoreAutostart());space(startup,storeAutostart,8);
         LinearLayout removal=section(installPage,"REMOVE","Store files");
-        note(removal,"Disable autostart and restart the head unit before deleting the store.");
-        removeStoreFiles=button("Delete store files",false);danger(removeStoreFiles);removeStoreFiles.setOnClickListener(v->listener.onRemoveStoreFiles());space(removal,removeStoreFiles,16);
+        removalReadiness=text("",13,MUTED);removalReadiness.setVisibility(View.GONE);space(removal,removalReadiness,8);
+        removeStoreFiles=button("Check and delete store files",false);danger(removeStoreFiles);removeStoreFiles.setOnClickListener(v->listener.onRemoveStoreFiles());space(removal,removeStoreFiles,16);
         advancedToggle=button("Advanced settings",false);space(installPage,advancedToggle,16);
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);
         advancedToggle.setOnClickListener(v->{boolean open=advanced.getVisibility()!=View.VISIBLE;advanced.setVisibility(open?View.VISIBLE:View.GONE);advancedToggle.setText(open?"Hide advanced settings":"Advanced settings");});
@@ -132,10 +151,6 @@ public final class CompanionScreen {
         LinearLayout btStore=section(installPage,"STORE","Update over Bluetooth");
         kitState=text("Bundled store kit ready",13,MUTED);space(btStore,kitState,8);
         btInstall=button("Update store over Bluetooth",false);btInstall.setOnClickListener(v->listener.onUpdateStore());space(btStore,btInstall,16);
-        LinearLayout packages=section(installPage,"LOCAL PACKAGE","Install a .nbtpkg");
-        nbtpkgState=text("No .nbtpkg selected",13,MUTED);space(packages,nbtpkgState,8);
-        pickNbtpkg=button("Choose .nbtpkg",false);pickNbtpkg.setOnClickListener(v->listener.onPickNbtpkg());space(packages,pickNbtpkg,16);
-        installNbtpkg=button("Install .nbtpkg",false);installNbtpkg.setOnClickListener(v->listener.onInstallNbtpkg());space(packages,installNbtpkg,8);
 
         debugScroll=new ScrollView(a);debugScroll.setFillViewport(false);body.addView(debugScroll,new FrameLayout.LayoutParams(-1,-1));debugPage=column();debugPage.setPadding(dp(20),0,dp(20),dp(24));debugScroll.addView(debugPage);
         LinearLayout diagnostics=section(debugPage,"DIAGNOSTICS","Logs and checks");
@@ -198,6 +213,7 @@ public final class CompanionScreen {
         installScroll.setVisibility(at==1?View.VISIBLE:View.GONE);
         labScroll.setVisibility(at==2?View.VISIBLE:View.GONE);
         debugScroll.setVisibility(at==3?View.VISIBLE:View.GONE);
+        addPackage.setVisibility(at==0?View.VISIBLE:View.GONE);
         title.setText(at==0?"Store":at==1?"Manage HU":at==2?"Connect":"Tools");
         subtitle.setText(at==0?"Apps for your iDrive":at==1?"Versions, updates and autostart":at==2?"ENET, SSH and Bluetooth":"Logs and checks");
         tabAppearance(storeTab,at==0,StoreIcon.STORE);
@@ -214,16 +230,40 @@ public final class CompanionScreen {
         enetLine.setText(ethernet);sshLine.setText(ssh);bluetoothLine.setText(bluetooth);
     }
     public void setBluetoothProgress(String text){bluetoothStage.setText(text);}
+    public void setBluetoothAction(String action){checkBluetooth.setText(action);}
+    public void setRemovalReadiness(String readiness){
+        removalReadiness.setText(readiness);removalReadiness.setVisibility(readiness.isEmpty()?View.GONE:View.VISIBLE);
+    }
     public void setHuOverview(String installed,String bundled,HuOverview info){
         managerInstalled.setText("Manager on HU: "+installed+"\nManager in APK: "+bundled);
         agentVersion.setText("Bluetooth agent on HU: "+(info.agentVersion().isEmpty()?"Unverified":info.agentVersion()));
-        autostartState.setText("Manager autostart: "+info.storeAutostart()+"\nAgent autostart: "+info.agentAutostart()+
-                "\nCold start: "+(info.bootObserved()?"Manager and agent observed this boot":"Unconfirmed this boot"));
+        autostartState.setText("Manager autostart: "+info.storeAutostart()+"\nAgent autostart: "+info.agentAutostart());
     }
     public void setStoreOperation(String label){
-        operationState.setText(label);operationState.setVisibility(label.isEmpty()?View.GONE:View.VISIBLE);
+        operationState.setText(label.isEmpty()?"No store action recorded.":label);
     }
-    public void setNbtpkg(String summary){if(nbtpkgState!=null)nbtpkgState.setText(summary==null||summary.isEmpty()?"No .nbtpkg selected":summary);updateEnabled();}
+    public void setColdStartCheck(boolean saved,String detail){
+        bootSaved=saved;coldStartState.setText(detail);
+        rememberBoot.setText(saved?"Start a new check":"Remember current boot");
+        checkBoot.setVisibility(saved?View.VISIBLE:View.GONE);updateEnabled();
+    }
+    public void setNbtpkg(String summary,boolean supported){
+        localPackageSummary=summary==null?"":summary;localPackageSupported=supported;
+    }
+    AlertDialog openLocalPackage(){
+        if(busy||tab!=0)return null;
+        AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle("Install a .nbtpkg").setNegativeButton("Close",null);
+        if(localPackageSummary.isEmpty()){
+            return dialog.setMessage("Choose a package to verify before installing it on the HU.")
+                    .setPositiveButton("Choose .nbtpkg",(d,w)->listener.onPickNbtpkg()).show();
+        }
+        boolean canInstall=connected&&agentValid&&localPackageSupported;
+        String hint=!localPackageSupported?"\n\nThis package format cannot be installed.":
+                canInstall?"":"\n\nConnect to the HU over Bluetooth to install this package.";
+        dialog.setMessage(localPackageSummary+hint).setNeutralButton("Choose another",(d,w)->listener.onPickNbtpkg());
+        if(canInstall)dialog.setPositiveButton("Install .nbtpkg",(d,w)->listener.onInstallNbtpkg());
+        return dialog.show();
+    }
     public void setCatalogNote(String note){catalogNote=note==null?"":note;}
     public void setCatalogLoading(){catalogLoading=true;catalogError="";renderRows();updateEnabled();}
     public void showCatalogError(){catalogLoading=false;catalogError="Could not refresh apps. Check the phone's Internet connection and try again.";renderRows();updateEnabled();}
@@ -235,8 +275,13 @@ public final class CompanionScreen {
     public void setInstalledAgent(boolean remembered,CompanionClient.AgentState state){installedAgentState.setText(state!=null?state.message():remembered?"Installed agent enrolled. Connect over Bluetooth to check autostart.":"Install once over ENET. For autostart, install the bundled store first.");agentAutostart.setText(state==null?"Agent autostart":state.autostart()?"Agent autostart: on":"Agent autostart: off");}
     public void setBusy(String message){setBusy(message!=null&&!message.isEmpty(),message);}
     public void setBusy(boolean value,String message){boolean changed=busy!=value;busy=value;progress.setVisibility(value?View.VISIBLE:View.GONE);busyText.setText(message);busyText.setVisibility(value?View.VISIBLE:View.GONE);if(changed)renderRows();updateEnabled();}
-    public void showMessage(String message){fullMessage=message==null?"":message;messageText.setText(fullMessage);messageText.setVisibility(fullMessage.isEmpty()?View.GONE:View.VISIBLE);messageText.setContentDescription(fullMessage+". Tap for details.");}
-    private void messageDetails(){if(fullMessage.isEmpty())return;new AlertDialog.Builder(activity).setTitle("Activity details").setMessage(fullMessage).setPositiveButton("OK",null).setNeutralButton("Session log",(d,w)->listener.onOpenLog()).show();}
+    public void showMessage(String message){showMessage(message,false);}
+    public void showFailure(String message){showMessage(message,true);}
+    private void showMessage(String message,boolean failure){
+        fullMessage=message==null?"":message;messageText.setText(fullMessage);messageText.setVisibility(fullMessage.isEmpty()?View.GONE:View.VISIBLE);
+        messageText.setContentDescription(fullMessage+". Tap for details.");saveDiagnostics.setVisibility(failure?View.VISIBLE:View.GONE);
+    }
+    private void messageDetails(){if(fullMessage.isEmpty())return;new AlertDialog.Builder(activity).setTitle("Activity details").setMessage(fullMessage).setPositiveButton("OK",null).setNeutralButton("Save diagnostics",(d,w)->listener.onSaveDiagnostics()).show();}
     public void setDownloaded(String id,String version){downloads.put(id,version);renderRows();}
     public void setProgramSupport(String id,boolean supported,String reason){setAppSupport(id,supported,false,reason);}
     public void setAppSupport(String id,boolean install,boolean remove,String reason){if(id!=null)support.put(id,new AppSupport(install,remove,reason));renderRows();}
@@ -282,11 +327,13 @@ public final class CompanionScreen {
         tetherSettings.setEnabled(!busy);
         connectHu.setEnabled(!busy);connectHu.setText(enetConnected?"Disconnect ENET":"Connect to HU");
         installStore.setEnabled(!busy&&enetConnected);
-        installHint.setText(enetConnected?"The store will ask for confirmation before making changes.":"Connect over ENET to install or update the store.");
+        installHint.setText(!enetConnected?"Connect over ENET to install or update the store.":
+                reviewRequired?"Install / update checks the saved installation first.":"The store will ask for confirmation before making changes.");
         startStore.setEnabled(!busy&&enetConnected&&manualStartAllowed);
         storeAutostart.setEnabled(!busy&&enetConnected);removeStoreFiles.setEnabled(!busy&&enetConnected);
         proxyHost.setEnabled(!busy&&!enetConnected);proxyPort.setEnabled(!busy&&!enetConnected);
-        btInstall.setEnabled(!busy&&connected);pickNbtpkg.setEnabled(!busy);installNbtpkg.setEnabled(!busy&&connected&&agentValid);
+        btInstall.setEnabled(!busy&&connected);addPackage.setEnabled(!busy);
+        rememberBoot.setEnabled(!busy);checkBoot.setEnabled(!busy&&bootSaved);
         btInstall.setText(reviewRequired?"Check installation result":"Update store over Bluetooth");
         startButton.setEnabled(!busy&&enetConnected&&!connected&&!agentValid);stopButton.setEnabled(!busy&&connected);
         checkBluetooth.setEnabled(!busy);

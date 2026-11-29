@@ -7,6 +7,48 @@ import java.util.function.Consumer;
 /** Explicit ENET-only lifecycle commands, correlated with one private RAM operation. */
 final class StoreLifecycle {
     record Result(String kit,String status,String summary){}
+    record RemovalCheck(String kit,String detail){boolean ready(){return !kit.isEmpty();}}
+    static RemovalCheck checkRemoval(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,Consumer<String> record)throws Exception{
+        SshClient.Result reply=query(ssh,binary,nonce,true,"","",record);
+        if(reply.exitCode()!=0)return new RemovalCheck("",failure(reply.stderr(),"Could not verify removal readiness."));
+        String[] fields=reply.output().trim().split("\\r?\\n");
+        if(fields.length!=2||!fields[0].equals("NBTPM-STORE-REMOVAL-READY-1")||!fields[1].matches("[0-9a-f]{64}"))throw new IOException("Invalid removal check response");
+        return new RemovalCheck(fields[1],"Store is ready to remove. Autostart is off and the library is unloaded.");
+    }
+    static Result checkReceipt(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,String action,String operation,String kit,Consumer<String> record)throws Exception{
+        SshClient.Result reply=query(ssh,binary,nonce,false,operation,action,record);
+        if(reply.exitCode()!=0)throw new IOException(failure(reply.stderr(),"The HU could not confirm the lifecycle operation."));
+        return parse(reply.output(),action,operation,kit);
+    }
+    private static SshClient.Result query(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,boolean removal,String original,String action,Consumer<String> record)throws Exception{
+        ssh.requireWiredInstall();long generation=ssh.generation();
+        SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(node.exitCode()!=0)throw new IOException("Cannot identify QNX node");
+        boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+        TransportRamTarget ram=new TransportRamTarget(nonce,remote,binary.sha256(),binary.bytes().length);
+        String command;
+        if(removal){
+            SshClient.Result process=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0),null,15000);
+            if(process.exitCode()!=0)throw new IOException("Could not identify the HMI. Check again after the HU finishes starting.");
+            command=ram.runStoreRemovalCheck(StoreInstaller.pid(process.output()));
+        }else command=ram.runStoreLifecycleCheck(original,action);
+        check(ssh,generation);
+        try{
+            SshClient.Result claim=ssh.execute(ram.create(),null,15000);
+            if(claim.exitCode()!=0||!claim.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("Store check RAM claim failed");
+            ssh.uploadTransportProbe(binary.bytes(),ram);check(ssh,generation);
+            SshClient.Result reply=ssh.execute(command,null,30000);
+            record.accept("Read-only store check\nExit: "+reply.exitCode()+"\n"+reply.output()+"\n"+reply.stderr());
+            check(ssh,generation);return reply;
+        }finally{
+            if(generation==ssh.generation()&&ssh.isEthernetConnection())try{ssh.execute(ram.cleanup(),null,15000);}catch(Exception ignored){}
+        }
+    }
+    private static String failure(String stderr,String fallback){
+        for(String line:stderr.split("\\r?\\n"))
+            if(line.matches("PM[0-9]{3}: .{1,550}"))return line;
+        return StoreInstaller.nativeFailure(stderr,fallback);
+    }
     static SshClient.Result reviewArtifacts(SshClient ssh,TransportProbeBinary.Verified binary,StoreOperationState receipt,Consumer<String> record)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);if(node.exitCode()!=0)throw new IOException("Cannot identify QNX node");
@@ -29,6 +71,10 @@ final class StoreLifecycle {
     }
     static Result execute(SshClient ssh,TransportProbeBinary.Verified binary,String action,String operation,
                           String currentKit,Consumer<String> progress,Consumer<String> record)throws Exception{
+        return execute(ssh,binary,action,operation,currentKit,"",progress,record);
+    }
+    static Result execute(SshClient ssh,TransportProbeBinary.Verified binary,String action,String operation,
+                          String currentKit,String confirmedRemovalKit,Consumer<String> progress,Consumer<String> record)throws Exception{
         command(action);ssh.requireWiredInstall();long generation=ssh.generation();
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(node.exitCode()!=0)throw new IOException("Cannot identify QNX node");
@@ -43,9 +89,10 @@ final class StoreLifecycle {
             if(claim.exitCode()!=0||!claim.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("Lifecycle RAM claim failed");
             ssh.uploadTransportProbe(binary.bytes(),ram);check(ssh,generation);
             progress.accept(action.equals("remove")?"Verifying the store files and inactive HMI, then removing the store...":"Verifying installed store files and saving autostart...");
-            sent=true;reply=ssh.execute(ram.runStoreLifecycle(command(action),pid),null,120000);
+            String command=confirmedRemovalKit.isEmpty()?ram.runStoreLifecycle(command(action),pid):ram.runStoreRemoval(pid,confirmedRemovalKit);
+            sent=true;reply=ssh.execute(command,null,120000);
             record.accept("Store lifecycle: "+action+"\nExit: "+reply.exitCode()+"\n"+reply.output()+"\n"+reply.stderr());check(ssh,generation);
-            if(reply.exitCode()!=0)throw new IOException("Store action stopped: "+StoreInstaller.nativeFailure(reply.stderr(),"completion unknown"));
+            if(reply.exitCode()!=0)throw new IOException("Store action stopped: "+failure(reply.stderr(),"completion unknown"));
             return parse(reply.output(),action,operation,currentKit);
         }finally{
             if(claimed&&generation==ssh.generation()&&ssh.isEthernetConnection()&&(!sent||reply!=null)){

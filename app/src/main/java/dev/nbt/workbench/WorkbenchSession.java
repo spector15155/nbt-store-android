@@ -19,6 +19,8 @@ final class WorkbenchSession {
     long installedProbeGeneration=-1;
     long connectionRevision;
     String installationMessage;
+    volatile String removalReadiness="";
+    String lifecycleTarget="";
     long installationMessageGeneration=-1;
     String resultTarget="";
     long resultGeneration=-1;

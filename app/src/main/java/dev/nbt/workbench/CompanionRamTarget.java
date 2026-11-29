@@ -31,7 +31,7 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
         return command(owned()+metadata(path(),size,false)+"chmod 700 "+quote(path())+"\n"+metadata(path(),size,true)+"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(path())+" install "+session+" "+clientPin+" 0\n");
     }
     static String installedControl(boolean remote,String action){
-        if(!action.matches("status|enable|disable|remove|start-installed|details"))throw new IllegalArgumentException("Agent action");
+        if(!action.matches("status|enable|disable|remove|start-installed|details|startup"))throw new IllegalArgumentException("Agent action");
         String executable="/fs/sda1/opt/nbtpm-bt/agent";
         CompanionRamTarget dummy=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
         String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then printf 'NBTPM-BT-MANAGE-1\\ninstalled=0\\nautostart=0\\nEND-NBTPM-BT-MANAGE\\n'; exit 0; fi\n":"";

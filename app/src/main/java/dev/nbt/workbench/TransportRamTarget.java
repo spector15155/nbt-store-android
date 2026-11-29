@@ -43,9 +43,21 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
         if(pid<1||!(action.equals("enable-store-autostart")||action.equals("disable-store-autostart")||action.equals("remove-store")))throw new IllegalArgumentException("Invalid store lifecycle command");
         return run(action+" "+operation+" "+pid);
     }
+    String runStoreRemoval(int pid,String kit){
+        if(pid<1||!kit.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid store removal identity");
+        return run("remove-store "+operation+" "+pid+" "+kit);
+    }
     String runStoreReceiptReview(String original,int pid,String kit){
         if(pid<1||!original.matches("[0-9a-f]{32}")||!kit.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid original receipt");
         return run("review-store-receipt "+original+" "+pid+" "+kit);
+    }
+    String runStoreRemovalCheck(int pid){
+        if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");
+        return run("check-store-removal "+operation+" "+pid);
+    }
+    String runStoreLifecycleCheck(String original,String action){
+        if(!original.matches("[0-9a-f]{32}")||!action.matches("enable|disable|remove"))throw new IllegalArgumentException("Invalid lifecycle receipt");
+        return run("check-store-lifecycle "+original+" "+action);
     }
     private String run(String operation){return run(operation,false);}
     private String run(String operation,boolean reviewed){return command("execute",owned()+metadata(path(),reviewed?"-rwx------|nrwx------":"-rw-------|nrw-------",Integer.toString(size))+"chmod 700 '"+path()+"'\n"+metadata(path(),"-rwx------|nrwx------",Integer.toString(size))+
