@@ -17,6 +17,9 @@ import javax.net.ssl.SSLContext;
 final class BluetoothCompanion implements AutoCloseable {
     static final UUID SERVICE=UUID.fromString("f861b20a-c7b1-4cf3-8908-59b049a1b8d0");
     static final String SERVICE_NAME="NbtStoreDebug";
+    private static final UUID DIAL_UP=UUID.fromString("00001103-0000-1000-8000-00805f9b34fb");
+    private static final byte[] KNOCK="NBTS-KNOCK-1\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    record HeadUnit(String name,String address){}
     private static final AtomicReference<BluetoothServerSocket> LISTENING=new AtomicReference<>();
     record Lease(String session,String serverCertificateSha256,long expiresUtcMillis){
         Lease{if(!session.matches("[0-9a-f]{32}") || !serverCertificateSha256.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid enrollment");}
@@ -45,21 +48,58 @@ final class BluetoothCompanion implements AutoCloseable {
         BluetoothManager manager=(BluetoothManager)context.getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter=manager==null?null:manager.getAdapter();if(adapter==null || !adapter.isEnabled())throw new IOException("Turn on Bluetooth and pair the HU in Android settings");return adapter;
     }
+    @android.annotation.SuppressLint("MissingPermission")
+    static java.util.List<HeadUnit> pairedHeadUnits(Context context)throws IOException{
+        java.util.List<HeadUnit> devices=new java.util.ArrayList<>();
+        for(BluetoothDevice device:adapter(context).getBondedDevices()){
+            String name=device.getName();
+            devices.add(new HeadUnit(name==null||name.isBlank()?"Bluetooth device":name,device.getAddress()));
+        }
+        devices.sort(java.util.Comparator.comparing(HeadUnit::name).thenComparing(HeadUnit::address));
+        return devices;
+    }
     /** Wait on the continuously advertised service until the car dials or the enrollment expires. */
     @android.annotation.SuppressLint("MissingPermission") // adapter() rejects absent CONNECT; no fallback path.
     static BluetoothCompanion acceptFromCar(Context context,Lease lease,Consumer<String> note)throws Exception{
+        return acceptFromCar(context,lease,"",note);
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    static BluetoothCompanion acceptFromCar(Context context,Lease lease,String target,Consumer<String> note)throws Exception{
         if(lease==null || lease.expired())throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");
+        BluetoothDevice remote=null;
+        if(!target.isEmpty()){
+            remote=adapter(context).getRemoteDevice(target);
+            if(remote.getBondState()!=BluetoothDevice.BOND_BONDED)throw new IOException("Pair the selected HU in Android Bluetooth settings");
+        }
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
         BluetoothServerSocket server=prepareListening(context);
         if(note!=null)note.accept("listening for the car on "+SERVICE_NAME);
         long waitMs=lease.persistent()?Long.MAX_VALUE:lease.expiresUtcMillis()-System.currentTimeMillis();
         if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");}
-        ScheduledExecutorService clock=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"companion-listen-deadline");t.setDaemon(true);return t;});
+        ScheduledExecutorService clock=Executors.newScheduledThreadPool(2,r->{Thread t=new Thread(r,"companion-listen");t.setDaemon(true);return t;});
         if(!lease.persistent())clock.schedule(()->{if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}},waitMs,TimeUnit.MILLISECONDS);
+        AtomicBoolean accepting=new AtomicBoolean(true);
+        AtomicReference<BluetoothSocket> outgoing=new AtomicReference<>();
+        BluetoothDevice paired=remote;
+        Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note));
         BluetoothSocket accepted;
-        try{accepted=server.accept();}
-        catch(IOException failure){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}throw new IOException("The car has not opened the link yet",failure);}
-        finally{clock.shutdown();}
+        try{
+            for(;;){
+                accepted=server.accept();
+                BluetoothDevice peer=accepted.getRemoteDevice();
+                if(paired==null || peer!=null && target.equalsIgnoreCase(peer.getAddress()))break;
+                closeSocket(accepted);
+                if(note!=null)note.accept("ignored a link from a different paired device");
+            }
+        }catch(IOException failure){
+            if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}
+            throw new IOException("The car has not opened the link yet",failure);
+        }finally{
+            accepting.set(false);
+            if(signals!=null)signals.cancel(true);
+            closeSocket(outgoing.getAndSet(null));
+            clock.shutdownNow();
+        }
         if(note!=null)note.accept("car opened the serial link");
         BluetoothCompanion connection=new BluetoothCompanion(accepted);
         connection.watcher=connection.timer.scheduleWithFixedDelay(()->{
@@ -68,6 +108,43 @@ final class BluetoothCompanion implements AutoCloseable {
         },100,100,TimeUnit.MILLISECONDS);
         try{return handshake(connection,identity,lease);}
         catch(Exception failure){connection.close();throw failure;}
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    private static void signalReady(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
+                                    AtomicReference<BluetoothSocket> outgoing,Consumer<String> note){
+        for(int attempt=0;attempt<4 && accepting.get();attempt++){
+            // The dial-up probe writes nothing. A refusal from the stock stack
+            // can notify the agent when the serial channel is busy.
+            boolean serial=attempt%2==0;
+            BluetoothSocket candidate=null;
+            ScheduledFuture<?> timeout=null;
+            try{
+                candidate=car.createRfcommSocketToServiceRecord(serial?SERVICE:DIAL_UP);
+                outgoing.set(candidate);
+                if(!accepting.get())return;
+                BluetoothSocket pending=candidate;
+                timeout=clock.schedule(()->closeSocket(pending),4,TimeUnit.SECONDS);
+                candidate.connect();
+                if(serial && accepting.get()){
+                    candidate.getOutputStream().write(KNOCK);
+                    candidate.getOutputStream().flush();
+                    if(note!=null)note.accept("sent readiness signal over RFCOMM");
+                    Thread.sleep(1300);
+                }
+            }catch(InterruptedException ended){
+                Thread.currentThread().interrupt();return;
+            }catch(IOException|RuntimeException unavailable){
+                if(accepting.get() && note!=null)note.accept(serial?"readiness RFCOMM unavailable: "+unavailable.getMessage():"DUN readiness probe ended");
+            }finally{
+                if(timeout!=null)timeout.cancel(false);
+                if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
+            }
+            if(attempt<3)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
+        }
+        if(accepting.get() && note!=null)note.accept("no return link after readiness signals; use Check Bluetooth to try again");
+    }
+    private static void closeSocket(BluetoothSocket socket){
+        if(socket!=null)try{socket.close();}catch(IOException ignored){}
     }
     private static BluetoothCompanion handshake(BluetoothCompanion connection,CompanionCredentials.Identity identity,Lease lease)throws Exception{
         connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);

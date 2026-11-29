@@ -102,7 +102,7 @@ final class InlineHu {
     void installAgent(Consumer<BluetoothCompanion.Lease> ready){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         new AlertDialog.Builder(activity).setTitle("Install Bluetooth agent?")
-            .setMessage("Installs the agent on the HU and remembers this phone. It can then start stock SSH over Bluetooth without the external activation service. Autostart is a separate setting and requires the store bundled with this APK.")
+            .setMessage("Installs the Bluetooth agent or replaces an older agent enrolled to this phone. Keep ENET connected while it restarts. The app will then ask you to select the paired head unit.")
             .setNegativeButton("Cancel",null).setPositiveButton("Install / connect",(d,w)->{
                 BluetoothCompanion.Lease[] lease={null};
                 run("Install Bluetooth agent",()->{lease[0]=CompanionBootstrap.install(activity,ssh,this::show);return "Bluetooth agent installed and this phone enrolled. Enable agent autostart to keep it available after HU restart.";},()->{if(lease[0]!=null)ready.accept(lease[0]);});

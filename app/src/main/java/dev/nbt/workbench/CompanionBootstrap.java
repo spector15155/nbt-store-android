@@ -17,8 +17,25 @@ final class CompanionBootstrap {
         return start(context,ssh,progress,false);
     }
     static BluetoothCompanion.Lease install(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
-        return start(context,ssh,progress,true);
+        long generation=ssh.generation();
+        try{return start(context,ssh,progress,true);}
+        catch(AgentUpdateRequired old){
+            check(ssh,generation);
+            CompanionClient.AgentState previous=InstalledAgentControl.execute(ssh,"status");
+            if(!previous.installed())throw new IOException("The installed agent changed. Check its status before trying again.");
+            progress.accept("Updating the older Bluetooth agent enrolled to this phone...");
+            check(ssh,generation);
+            InstalledAgentControl.execute(ssh,"remove");
+            check(ssh,generation);
+            BluetoothCompanion.Lease lease=start(context,ssh,progress,true);
+            if(previous.autostart()){
+                try{check(ssh,generation);InstalledAgentControl.execute(ssh,"enable");}
+                catch(Exception failure){progress.accept("Agent updated. Enable Agent autostart again: "+failure.getMessage());}
+            }
+            return lease;
+        }
     }
+    private static final class AgentUpdateRequired extends IOException{}
     private static BluetoothCompanion.Lease start(Context context,SshClient ssh,Consumer<String> progress,boolean installed)throws Exception{
         BluetoothCompanion.prepareListening(context);
         boolean ready=false;
@@ -46,14 +63,22 @@ final class CompanionBootstrap {
         }
         check(ssh,generation);long started=System.currentTimeMillis();
         progress.accept(installed?"Installing the Bluetooth agent and remembering this phone. Autostart is a separate setting.":"Starting the 20-minute agent. Android Auto may stay connected. Pair the phone with the HU in Android Bluetooth settings.");
-        boolean installedStartConfirmed=false;
+        boolean installedUploadCanBeCleaned=false;
         try{
         int seconds=installed?0:LEASE_SECONDS;
         SshClient.Result start=ssh.execute(installed?binary.install(identity.certificateSha256):binary.start(identity.certificateSha256,LEASE_SECONDS),null,30000);
         String sessionPattern=installed?"[0-9a-f]{32}":session;
+        if(installed && start.exitCode()==1 && start.stderr().trim().equals("Temporary companion failed: BT012: The enrolled phone matches and the installed agent needs an update")){
+            installedUploadCanBeCleaned=true;
+            throw new AgentUpdateRequired();
+        }
+        if(start.exitCode()!=0 && start.stderr().contains("BT011: An agent enrolled to a different phone")){
+            installedUploadCanBeCleaned=true;
+            throw new IOException("The agent is enrolled to a different phone. Use Remove Bluetooth agent to replace that enrollment.");
+        }
         if(start.exitCode()!=0 || !start.output().matches("NBTPM-BT-START-1\\r?\\n"+sessionPattern+"\\r?\\n[1-9][0-9]*\\r?\\n"+seconds+"\\r?\\nEND-NBTPM-BT-START\\r?\\n?"))
             throw new IOException("Agent start was not confirmed. It was not retried; inspect the ENET session log.");
-        installedStartConfirmed=installed;
+        installedUploadCanBeCleaned=installed;
         String actualSession=start.output().replace("\r\n","\n").split("\n")[1];
         CompanionRamTarget reader=actualSession.equals(session)?binary:new CompanionRamTarget(actualSession,remote,"agent",agent.sha256(),agent.bytes().length);
         long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(installed?45:20);
@@ -86,7 +111,7 @@ final class CompanionBootstrap {
                 try{ssh.execute(binary.readLog(),null,5000);}catch(Exception diagnostic){failure.addSuppressed(diagnostic);}
             throw failure;
         }finally{
-            if(installedStartConfirmed && !Thread.currentThread().isInterrupted()
+            if(installedUploadCanBeCleaned && !Thread.currentThread().isInterrupted()
                     && ssh.generation()==generation && ssh.isEthernetConnection()){
                 boolean incomplete=false;
                 for(CompanionRamTarget upload:new CompanionRamTarget[]{enrollment,binary}){

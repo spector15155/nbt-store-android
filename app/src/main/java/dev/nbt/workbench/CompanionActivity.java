@@ -90,7 +90,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(value==null) return false;
         session.lease=value;
         boolean saved=prefs().edit().putString("lease_session",value.session()).putString("lease_pin",value.serverCertificateSha256())
-                .putLong("lease_expiry",value.expiresUtcMillis()).commit();
+                .putLong("lease_expiry",value.expiresUtcMillis()).putBoolean("lease_readiness",true).commit();
         screen.setAgentState(saved&&!value.expired(),leaseExpiry(value));
         session.sessionLog.record("COMPANION","Bluetooth enrollment",saved?(value.persistent()?"Installed agent enrollment retained across HU boots":"Session expires UTC "+leaseExpiry(value)):"Phone could not save enrollment receipt");
         return saved;
@@ -164,9 +164,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         BluetoothCompanion connection=session.bluetooth;
         if(connection==null||!connection.isConnected()){
-            screen.showMessage("Bluetooth is not connected. Turn on Bluetooth, keep this phone paired with the head unit and allow Nearby devices. Waiting for the car to open the link.");
             session.askBluetooth=true;
-            ensureListening();
+            if(!BluetoothCompanion.permitted(this)){ensureListening();return;}
+            if(prefs().getBoolean("lease_readiness",false))chooseBluetoothHeadUnit();
+            else{
+                screen.showMessage("Connect over ENET and select Install / connect agent to update Bluetooth on the HU.");
+                ensureListening();
+            }
             return;
         }
         runWorker("Checking Bluetooth connection",()->{
@@ -178,7 +182,29 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.taskBusy)return;
         if(!BluetoothCompanion.permitted(this)){installAgentAfterPermission=true;requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},BLUETOOTH_PERMISSION);return;}
         if(session.lease!=null&&!session.lease.persistent()&&!session.lease.expired()){screen.showMessage("Stop the temporary Bluetooth agent before installing the persistent agent.");return;}
-        hu().installAgent(value->{if(saveLease(value)){session.agentState=null;renderSession();ensureListening();}});
+        hu().installAgent(value->{if(saveLease(value)){
+            session.agentState=null;renderSession();
+            closeBluetooth();restartBluetoothListener();
+            if(session.selectedAddress==null)chooseBluetoothHeadUnit();
+        }});
+    }
+    private void restartBluetoothListener(){
+        BluetoothCompanion.stopListening();
+        ensureListening();
+    }
+    private void chooseBluetoothHeadUnit(){
+        try{
+            java.util.List<BluetoothCompanion.HeadUnit> devices=BluetoothCompanion.pairedHeadUnits(this);
+            if(devices.isEmpty()){screen.showMessage("Pair the head unit in Android Bluetooth settings first.");return;}
+            String[] labels=new String[devices.size()];
+            for(int i=0;i<labels.length;i++)labels[i]=devices.get(i).name()+"  ("+devices.get(i).address()+")";
+            new AlertDialog.Builder(this).setTitle("Select your paired head unit")
+                .setItems(labels,(d,index)->{
+                    session.selectedAddress=devices.get(index).address();
+                    getPreferences(MODE_PRIVATE).edit().putString("selected_hu_address",session.selectedAddress).apply();
+                    restartBluetoothListener();
+                }).setNegativeButton("Cancel",null).show();
+        }catch(Exception failure){screen.showMessage("Bluetooth device list: "+safeMessage(failure));}
     }
     @Override public void onStartSsh(){
         if(session.taskBusy)return;BluetoothCompanion connection=session.bluetooth;
@@ -300,11 +326,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         if(!session.listening.compareAndSet(false,true))return;
         BluetoothCompanion.Lease lease=session.lease;
-        session.sessionLog.record("BLUETOOTH","Waiting for the car","Listening for NbtStoreDebug");
+        String target=prefs().getBoolean("lease_readiness",false) && session.selectedAddress!=null?session.selectedAddress:"";
+        session.sessionLog.record("BLUETOOTH","Waiting for the car",target.isEmpty()?"Listening for NbtStoreDebug":"Publishing NbtStoreDebug and signaling the paired HU");
         new Thread(()->{
             boolean listenAgain=false;
             try{
-                BluetoothCompanion connection=BluetoothCompanion.acceptFromCar(getApplicationContext(),lease,line->session.sessionLog.record("BLUETOOTH","RFCOMM",line));
+                BluetoothCompanion connection=BluetoothCompanion.acceptFromCar(getApplicationContext(),lease,target,line->session.sessionLog.record("BLUETOOTH","RFCOMM",line));
                 if(session.lease!=lease||lease.expired()){connection.close();return;}
                 finishLink(connection);
             }catch(Exception failure){

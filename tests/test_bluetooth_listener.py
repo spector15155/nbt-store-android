@@ -26,6 +26,8 @@ public class BluetoothAdapter {
  public static final BluetoothAdapter radio=new BluetoothAdapter();
  public boolean enabled=true; public int registrations; public BluetoothServerSocket server;
  public boolean isEnabled(){return enabled;}
+ public BluetoothDevice getRemoteDevice(String address){return new BluetoothDevice(address);}
+ public java.util.Set<BluetoothDevice> getBondedDevices(){return java.util.Set.of(new BluetoothDevice());}
  public BluetoothServerSocket listenUsingRfcommWithServiceRecord(String name,java.util.UUID uuid){
   registrations++;server=new BluetoothServerSocket();return server;
  }
@@ -43,10 +45,28 @@ public class BluetoothServerSocket {
  public synchronized void close()throws java.io.IOException{closed=true;notifyAll();}
 }''',
     "android/bluetooth/BluetoothDevice.java": '''package android.bluetooth;
-public class BluetoothDevice { public String getAddress(){return "00:11:22:33:44:55";} }''',
+public class BluetoothDevice {
+ public static final int BOND_BONDED=12;
+ public static final java.util.concurrent.BlockingQueue<String> written=new java.util.concurrent.LinkedBlockingQueue<>();
+ private final String address;
+ public BluetoothDevice(){this("00:11:22:33:44:55");}
+ public BluetoothDevice(String address){this.address=address;}
+ public String getAddress(){return address;}
+ public String getName(){return "BMW";}
+ public int getBondState(){return BOND_BONDED;}
+ public BluetoothSocket createRfcommSocketToServiceRecord(java.util.UUID uuid){
+  if(BluetoothAdapter.radio.server==null||BluetoothAdapter.radio.server.closed)throw new AssertionError("signal before SDP publication");
+  return new BluetoothSocket(address,uuid);
+ }
+}''',
     "android/bluetooth/BluetoothSocket.java": '''package android.bluetooth;
 public class BluetoothSocket {
  private boolean closed;
+ private final String address;
+ private final java.util.UUID outgoing;
+ public BluetoothSocket(){this("00:11:22:33:44:55",null);}
+ public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
+ public void connect(){}
  private final java.io.InputStream input=new java.io.InputStream(){
   public int read()throws java.io.IOException{
    synchronized(BluetoothSocket.this){try{while(!closed)BluetoothSocket.this.wait();}
@@ -55,8 +75,16 @@ public class BluetoothSocket {
   }
  };
  public java.io.InputStream getInputStream(){return input;}
- public java.io.OutputStream getOutputStream(){return new java.io.ByteArrayOutputStream();}
- public BluetoothDevice getRemoteDevice(){return new BluetoothDevice();}
+ public java.io.OutputStream getOutputStream(){
+  if(outgoing==null)return new java.io.ByteArrayOutputStream();
+  return new java.io.OutputStream(){
+   public void write(int b){throw new AssertionError("expected complete knock");}
+   public void write(byte[] data,int offset,int length){
+    BluetoothDevice.written.add(outgoing+" "+new String(data,offset,length,java.nio.charset.StandardCharsets.US_ASCII));
+   }
+  };
+ }
+ public BluetoothDevice getRemoteDevice(){return new BluetoothDevice(address);}
  public synchronized boolean isConnected(){return !closed;}
  public synchronized void close()throws java.io.IOException{closed=true;notifyAll();}
 }''',
@@ -132,7 +160,16 @@ public class ListenerDriver {
    ok(!durable.isDone()&&!persistent.closed,"installed listener was closed by a lease deadline");
    persistent.offer(new BluetoothSocket());durable.get(2,TimeUnit.SECONDS).close();
    ok(!persistent.closed,"installed SDP service disappeared after connection");
-   System.out.println("Bluetooth publication, reconnect, blocked-read deadline and expiry passed");
+   Future<BluetoothCompanion> returning=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
+   String knock=BluetoothDevice.written.poll(2,TimeUnit.SECONDS);
+   ok((BluetoothCompanion.SERVICE+" NBTS-KNOCK-1\n").equals(knock),"readiness signal missing or sent to wrong service");
+   BluetoothSocket wrong=new BluetoothSocket("10:11:22:33:44:55",null);
+   persistent.offer(wrong);
+   long ignoredBy=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+   while(wrong.isConnected() && System.nanoTime()<ignoredBy)Thread.sleep(5);
+   ok(!wrong.isConnected()&&!returning.isDone(),"unselected peer was accepted");
+   persistent.offer(new BluetoothSocket());returning.get(2,TimeUnit.SECONDS).close();
+   System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
  }
 }
