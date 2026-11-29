@@ -17,13 +17,8 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
     private String metadata(String file,int expected,boolean executable){return "[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+") || exit 45\nset -- $m\ncase \"$1\" in "+(executable?"-rwx------|nrwx------":"-rw-------|nrw-------")+") ;; *) exit 46;; esac\n[ \"$3\" = 0 ] && [ \"$5\" = "+expected+" ] || exit 47\n";}
     private String owned(){return metadata(claim(),identity().length()+1,false)+"[ \"$(cat "+quote(claim())+")\" = "+quote(identity())+" ] || exit 48\n";}
     String create(){return command("[ ! -e "+quote(path())+" ] && [ ! -L "+quote(path())+" ] && [ ! -e "+quote(claim())+" ] && [ ! -L "+quote(claim())+" ] || exit 49\nset -C\necho "+quote(identity())+" > "+quote(claim())+"\n"+owned()+"echo NBTPM-BT-FILE-READY\n");}
-    String preflight(){return command("for old in /dev/shmem/nbtpm-bt-*-agent; do\nif [ -e \"$old\" ] || [ -L \"$old\" ]; then echo NBTPM-BT-PREVIOUS-RAM-RETAINED; exit 51; fi\ndone\necho NBTPM-BT-RAM-AVAILABLE\n");}
     public String upload(){return command(owned()+"[ ! -e "+quote(path())+" ] && [ ! -L "+quote(path())+" ] || exit 49\nset -C\nexec cat > "+quote(path())+"\n");}
     public String readback(){return command(owned()+metadata(path(),size,false)+"exec cat "+quote(path())+"\n");}
-    String start(String clientPin,int seconds){
-        if(!name.equals("agent") || !clientPin.matches("[0-9a-f]{64}") || seconds<30 || seconds>1800)throw new IllegalArgumentException("Agent lease");
-        return command(owned()+metadata(path(),size,false)+"chmod 700 "+quote(path())+"\n"+metadata(path(),size,true)+"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(path())+" start "+session+" "+clientPin+" "+seconds+"\n");
-    }
     String readLease(){return read("status",2048);}
     String cleanup(){return command(owned()+metadata(path(),size,name.equals("agent"))+"rm "+quote(path())+" "+quote(claim())+"\n");}
     String install(String clientPin){

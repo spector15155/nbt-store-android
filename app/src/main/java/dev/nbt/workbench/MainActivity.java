@@ -61,7 +61,6 @@ public final class MainActivity extends Activity {
         WorkbenchSession observedSession=session;
         ssh.observeCommands((label,result)->observedSession.sessionLog.record("SSH",label,"Exit: "+result.exitCode()+"\nSTDOUT:\n"+result.output()+"\nSTDERR:\n"+result.stderr()));
         ui.saveSessionLog.setOnClickListener(v->saveSessionLog());
-        ui.startCompanion.setOnClickListener(v->startCompanion());
         ui.cleanupOldVersions.setOnClickListener(v->listOldVersions());
         ui.testLiveUnload.setOnClickListener(v->testLiveUnload());
         ui.collectHuNetwork.setOnClickListener(v->collectHuNetwork());
@@ -121,21 +120,7 @@ public final class MainActivity extends Activity {
         ui.entry(entryPage);
         if(reattached&&session.navigation!=null)ui.restoreNavigation(session.navigation);else if(state!=null)ui.restoreNavigation(state.getBundle("navigation"));
         else if(session.navigation!=null){ui.restoreNavigation(session.navigation);ui.entry(entryPage);}
-        if(getIntent().getBooleanExtra("companion_setup",false))ui.showBluetoothSetup();
 
-    }
-    private void startCompanion(){
-        if(session.busy || !ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        new AlertDialog.Builder(this).setTitle("Start Bluetooth agent?")
-            .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. If the phone's serial link is already held, the car dials the phone on a separate node.\n\nThe phone certificate and verified agent are copied to HU RAM. No private key is sent. Bluetooth service behavior still needs testing on this HU.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
-                final BluetoothCompanion.Lease[] lease={null};
-                run(()->{lease[0]=CompanionBootstrap.start(this,ssh,this::show);return "Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";},()->{
-                    BluetoothCompanion.Lease value=lease[0];Intent result=new Intent().putExtra("companion_session",value.session()).putExtra("companion_server_pin",value.serverCertificateSha256()).putExtra("companion_expires",value.expiresUtcMillis());
-                    setResult(RESULT_OK,result);
-                    if(getIntent().getBooleanExtra("companion_setup",false))finish();
-                });
-            }).show();
     }
     private void installStore(){
         if(!mutationAllowed(false))return;
@@ -311,7 +296,7 @@ public final class MainActivity extends Activity {
                         catch(Exception e){show(e.getMessage());return;}
                         connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
                     }).show();
-            }else if(ssh.isConnected()&&getIntent().getBooleanExtra("companion_setup",false))ui.showBluetoothSetup();
+            }
         });
     }
     // NBT-UNUSED: hidden until this mark is removed and a Debug button is added.

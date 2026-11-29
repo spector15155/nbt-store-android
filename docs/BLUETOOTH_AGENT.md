@@ -1,6 +1,6 @@
 # Installed Bluetooth agent and stock SSH
 
-APK 0.17.4-dev bundles store 0.1.9-dev and agent 0.2.4-dev. Use **Connect** for ENET, SSH and Bluetooth. **Manage HU** shows the installed and bundled Manager versions, the installed agent version, autostart settings and the last installation result.
+APK 0.17.7-dev bundles store 0.1.9-dev and agent 0.2.5-dev. Use **Connect** for ENET, SSH and Bluetooth. In **Manage HU**, the **Store management** card contains install, start, autostart and removal.
 
 ## First setup
 

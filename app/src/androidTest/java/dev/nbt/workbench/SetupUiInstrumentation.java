@@ -6,6 +6,7 @@ import android.graphics.*;
 import android.os.Bundle;
 import android.view.*;
 import android.widget.Button;
+import android.widget.TextView;
 import java.io.*;
 import java.lang.reflect.Field;
 
@@ -38,20 +39,21 @@ public final class SetupUiInstrumentation extends Instrumentation {
             CompanionActivity catalog=parent;CompanionScreen screen=(CompanionScreen)field(catalog,"screen");
             capture(parent,"store");
             show(parent,"showInstall");capture(parent,"install");
-            require(((Button)field(screen,"connectHu")).getText().toString().equals("Connect to HU"),"Install is missing Connect to HU");
-            require(((Button)field(screen,"installStore")).getText().toString().equals("Install / update store"),"Install is missing the store action");
+            require(((Button)field(screen,"installAgent")).isShown(),"Manage HU is missing installed-agent setup");
+            require(((Button)field(screen,"installStore")).getText().toString().equals("Install / update store"),"Manage HU is missing the store action");
             show(parent,"showLab");capture(parent,"lab");
-            require(((Button)field(screen,"startButton")).getText().toString().equals("Start Bluetooth agent"),"Lab is missing the Bluetooth agent");
+            Button connect=(Button)field(screen,"connectHu");
+            require(connect.isShown()&&connect.getText().toString().equals("Connect to HU"),"Connect is missing Connect to HU");
             show(parent,"showDebug");capture(parent,"debug");
             require(((Button)field(screen,"logButton")).getText().toString().equals("Session log"),"Debug is missing the session log");
             require(((Button)field(screen,"checkStore")).getText().toString().equals("Check installed store"),"Debug is missing the store check");
             require(screen.selectedTab()==3,"Debug tab did not stay selected");
             require(waitForMonitorWithTimeout(workbench,300)==null,"A tab opened the old workbench screen");
-            runOnMainSync(()->screen.setOperationReviewRequired(true));
-            require(((Button)field(screen,"reviewOperation")).getVisibility()==View.VISIBLE,"A blocking operation hid Review previous operation");
-            runOnMainSync(()->screen.setOperationReviewRequired(false));
-            require(((Button)field(screen,"reviewOperation")).getVisibility()==View.GONE,"Review previous operation stayed visible with nothing to review");
-            result.putString("result","PASS: Store, Install, Lab and Debug stay on one activity. No second screen opened and no Connect or vehicle mutation was clicked.");code=Activity.RESULT_OK;
+            runOnMainSync(()->{screen.setOperationReviewRequired(true,true);screen.showInstall();});
+            require(((TextView)field(screen,"installHint")).getText().toString().contains("Reconnect over Bluetooth"),
+                "Pending installs should explain the required connection under Install / update");
+            runOnMainSync(()->screen.setOperationReviewRequired(false,false));
+            result.putString("result","PASS: all tabs stay on the Companion activity and Install / update shows the connection required for review.");code=Activity.RESULT_OK;
         }catch(Throwable error){result.putString("error",error.toString());}
         finally{removeMonitor(workbench);CompanionActivity p=parent;if(p!=null)runOnMainSync(p::finish);}
         finish(code,result);

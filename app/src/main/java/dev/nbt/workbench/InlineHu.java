@@ -152,19 +152,6 @@ final class InlineHu {
         },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);});
     }
 
-    void startAgent(Consumer<BluetoothCompanion.Lease> ready){
-        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        new AlertDialog.Builder(activity).setTitle("Start Bluetooth agent?")
-            .setMessage("Android Auto may stay connected. Keep the car parked. This debug service runs for 20 minutes and stops on HU restart. It has no autostart. The car dials this phone on its own node.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Start for 20 minutes",(d,w)->{
-                BluetoothCompanion.Lease[] lease={null};
-                run("Start Bluetooth agent",()->{
-                    lease[0]=CompanionBootstrap.start(activity,ssh,this::show);
-                    return "Bluetooth agent ready. Stay connected to the head unit; the car opens the link.";
-                },()->{if(lease[0]!=null)ready.accept(lease[0]);});
-            }).show();
-    }
-
     void installAgent(Consumer<BluetoothCompanion.Lease> ready){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         new AlertDialog.Builder(activity).setTitle("Install Bluetooth agent?")

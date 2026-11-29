@@ -81,22 +81,19 @@ To update native assets, build the manager UI pair, run its `tools/store_install
 
 The lifecycle helper is a separate bounded RAM asset. After generating the kit pins, build `build/lab/nbtpm-store-lifecycle` and run `python tools/build_store_lifecycle_asset.py` from this Android project. Rebuild the companion agent after updating the pinned installer.
 
-## Bluetooth debug session
+## Bluetooth connection
 
-The phone publishes `NbtStoreDebug` before starting the HU agent and retains that service until the lease expires or the app closes. Waiting runs separately from app operations. **Bluetooth > Check Bluetooth connection** requests a bounded authenticated status reply; Nearby devices permission is requested before agent startup.
+1. In **Connect**, connect to the HU over ENET.
+2. In **Manage HU**, choose **Install / connect agent** and select the paired HU. **Check Bluetooth connection** in **Connect** retries the saved HU.
+3. In **Manage HU → Store management**, use **Install / update store**, **Start installed store once**, **Store autostart**, or **Check and delete store files**. When ENET and Bluetooth are available, **Install / update store** offers both connections. Start, autostart and removal use ENET.
+4. Use **Store → +** to choose and verify a local `.nbtpkg`. Its installation uses the authenticated Bluetooth connection.
 
-1. Open **Install** and press **Connect to HU**. Android Auto may stay connected. Turn it off only for a store install if the HU has been low on memory.
-2. Open **Bluetooth** and press **Start Bluetooth agent**. The agent runs from RAM for 20 minutes without autostart. A serial link that is already held does not block startup.
-3. Leave the phone connected to the head unit in Android Bluetooth settings. After the agent starts, the car dials this phone. The phone listens as NbtStoreDebug and does not choose a device. The agent opens `/dev/nbtstore`. Read status in Store; save the session log from **Tools**.
-4. **Install / update store** stays on **Install**. **Bluetooth > Update store over Bluetooth** retains verified transfer, explicit commit and operation-result query. **Bluetooth** also chooses and installs a local `.nbtpkg` after the session is up. Only the exact APK-pinned store build is installable over Bluetooth store update; unknown completion is never replayed.
+The phone publishes its Bluetooth service before the HU agent starts. The HU opens the link and authenticates the phone with mutual TLS. The private phone key stays in AndroidKeyStore. See [Bluetooth agent setup and limits](docs/BLUETOOTH_AGENT.md).
 
-The private phone key stays in AndroidKeyStore. HU identity is enrolled over authenticated ENET. The Bluetooth service uses mutual TLS; pairing alone does not authorize installation. HU restart loses the temporary debug agent and requires another ENET start. The installed-agent mode is described above; no automatic HU restart is sent.
+The catalog reads stable releases from [spector15155/nbt-store-plugins](https://github.com/spector15155/nbt-store-plugins). Downloads use phone Internet and verify the original archive. The catalog reports total release records and format/asset rejection counts, distinguishing unpublished entries from rejected releases. The device profile still denies local unsigned packages. CarPlay Wi-Fi updating is not supported.
 
-Physical Bluetooth behavior is unverified. The first car test is registration, status/inventory and stopping the agent, with Android Auto left connected. Stock Bluetooth readers on the shared phone-opened node remain unqualified. See [Bluetooth limits and test](../nbt-plugin-manager/docs/BLUETOOTH_UPDATES.md).
+To rebuild the agent, run `python tools/build_companion_tls.py` and `python tools/build_companion.py` from the manager project after building its pinned store installer. The APK includes the Mbed TLS license. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).
 
-The catalog reads stable releases from [spector15155/nbt-store-plugins](https://github.com/spector15155/nbt-store-plugins). Downloads use phone Internet and verify the original archive. The catalog reports total release records and format/asset rejection counts, distinguishing unpublished entries from rejected releases. App installation/update/removal and editable HU settings remain disabled pending supported transaction adapters. The device profile still denies local unsigned packages. CarPlay Wi-Fi updating is not supported.
-
-To rebuild the temporary agent, run `python tools/build_companion_tls.py` and `python tools/build_companion.py` from the manager project after building its pinned store installer. That rebuild is what puts the `/dev/btspp0` gate and the car dial onto `/dev/nbtstore` into the HU binary. The gate refuses `NBTMediaMainApp` before `NbtStoreDebug` is registered. Android Auto may keep the phone-opened node. The APK asset includes the Mbed TLS license. See [the shared plan](../nbt-plugin-manager/docs/PLAN.md) and [limitations](docs/LIMITATIONS.md).
 
 ## Low-memory incident and manual start
 

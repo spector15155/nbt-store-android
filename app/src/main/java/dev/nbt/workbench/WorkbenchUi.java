@@ -23,14 +23,14 @@ final class WorkbenchUi {
     final CheckBox legacy,customCredentials,manualGateway;
     final TextView output,detected,managerStatus;
     final Button connect,disconnect,enable,cancel,inventory,logs,status,detect,pickManager,useBundled,installStore,compareHmi,findLauncher,collectReport,exportReport,collectStorePlan,exportStorePlan,tetherSettings,forgetHost,findExistingSsh;
-    private final TextView routeHelp,companionGate;
+    private final TextView routeHelp;
     private final TextView connection,operation,installState,reportStatus,storeStatus,installConnection,installedVersion;
     private final Button back;
     private int entry=CONNECT;
     private String installedKit="UNKNOWN";
     private boolean reportReady,storeReady;
     private java.util.function.Consumer<String> audit=label->{};
-    final Button saveSessionLog,cleanupOldVersions,testLiveUnload,startCompanion,startInstalledStore,installSelected;
+    final Button saveSessionLog,cleanupOldVersions,testLiveUnload,startInstalledStore,installSelected;
     final Button checkStore,saveStoreCheck,exportFirmware,exportPlugins;
     final Button checkRecovery,saveRecoveryReport,exportStartup;
     private final TextView recoveryStatus;
@@ -47,7 +47,6 @@ final class WorkbenchUi {
     private final Button done;
     private boolean blocked,manualAllowed=true,completed,alreadyInstalled,enetReady;
     private final Button connectionToolsToggle;
-    private boolean companionSetup;
     private boolean connectedNow,kitReady,busyNow;
     private String installationMessage;
     private int current;
@@ -85,10 +84,6 @@ final class WorkbenchUi {
         findExistingSsh=button(card,"Use already enabled SSH",false);actions.add(findExistingSsh);
         enable=button(card,"Identify car & enable SSH",false);actions.add(enable);
         disconnect=button(card,"Disconnect ENET",false);
-        card=card(page,"Bluetooth debug session","Optional. Start over authenticated ENET, then return to Settings on the phone to connect Bluetooth. No boot autostart.");
-        startCompanion=button(card,"Start Bluetooth agent",true);actions.add(startCompanion);diagnostics.add(startCompanion);
-        companionGate=text("Connect to the HU over ENET first.",13,MUTED);card.addView(companionGate);
-        hint(card,"Stop Android Auto first. The debug session expires after 20 minutes and stops on HU restart.");
         card=card(connectionTools,"Manual SSH settings","Leave these unchanged for automatic connection.");
         host=field(card,"Head unit IPv4 address","Automatic if empty",false);host.setInputType(InputType.TYPE_CLASS_PHONE);
         port=field(card,"SSH port","22",false);port.setText("22");port.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -204,7 +199,6 @@ final class WorkbenchUi {
     boolean handleBack(){if(current!=entry){select(entry);return true;}return false;}
     void installedKit(String state,String label){installedKit=state;installedVersion.setText(label);refreshSteps();}
     StoreSetupState.Action primaryAction(){return StoreSetupState.primary(busyNow,connectedNow,enetReady,kitReady,blocked,completed||alreadyInstalled,installedKit).action();}
-    void showBluetoothSetup(){companionSetup=true;select(CONNECT);if(connectedNow)screens.get(0).post(()->screens.get(0).smoothScrollTo(0,startCompanion.getTop()+((View)startCompanion.getParent()).getTop()));}
     void report(boolean ready,String summary){reportReady=ready;reportStatus.setText(summary);exportReport.setEnabled(ready&&!busyNow);}
     void storePlan(boolean ready,String summary){storeReady=ready;storeStatus.setText(summary);exportStorePlan.setEnabled(ready&&!busyNow);}
     void storeCheck(boolean ready,String summary){storeCheckReady=ready;storeCheckStatus.setText(summary);saveStoreCheck.setEnabled(ready&&!busyNow);}
@@ -219,9 +213,8 @@ final class WorkbenchUi {
     void ethernetReady(boolean ready){enetReady=ready;connect.setEnabled(!busyNow&&(connectedNow||ready));refreshSteps();}
     void managerKit(boolean ready,String summary){kitReady=ready;managerStatus.setText(summary);refreshSteps();}
     private void refreshSteps(){
-        companionGate.setText(!connectedNow?"Connect to the HU over ENET first.":busyNow?"Wait for the current operation to finish.":blocked?"Temporary diagnostics can start. Store updates remain blocked until the previous operation is reviewed.":"Ready for a temporary debug session. Bluetooth compatibility still needs a car test.");
         if(installationConnect==null)return;
-        connect.setText(connectedNow?"Done":"Connect to HU");connect.setVisibility(companionSetup&&connectedNow?View.GONE:View.VISIBLE);
+        connect.setText(connectedNow?"Done":"Connect to HU");
         disconnect.setVisibility(connectedNow?View.VISIBLE:View.GONE);
         diagnosticConnect.setVisibility(connectedNow?View.GONE:View.VISIBLE);diagnosticConnect.setEnabled(!busyNow&&enetReady);
         installConnection.setText(connectedNow?"Connected ? ENET / SSH":enetReady?"Ethernet ready ? SSH not connected":"Waiting for Ethernet / IPv4");installConnection.setTextColor(connectedNow?TEAL:MUTED);
@@ -236,7 +229,7 @@ final class WorkbenchUi {
         startInstalledStore.setEnabled(!busyNow&&connectedNow&&manualAllowed);checkStore.setEnabled(!busyNow&&connectedNow&&kitReady);
         installState.setText(installationMessage!=null?installationMessage+"\n\n"+state.detail():state.detail());
     }
-    void operationState(StoreOperationState state){blocked=state.blocksInstall();manualAllowed=state.allowsManualStart();startCompanion.setEnabled(!busyNow&&connectedNow);cleanupOldVersions.setEnabled(!busyNow&&connectedNow&&!blocked);testLiveUnload.setEnabled(!busyNow&&connectedNow&&!blocked);refreshSteps();}
+    void operationState(StoreOperationState state){blocked=state.blocksInstall();manualAllowed=state.allowsManualStart();cleanupOldVersions.setEnabled(!busyNow&&connectedNow&&!blocked);testLiveUnload.setEnabled(!busyNow&&connectedNow&&!blocked);refreshSteps();}
     void completed(boolean installed,boolean existing){completed=installed;alreadyInstalled=existing;if(existing)startOptions.setVisibility(View.VISIBLE);refreshSteps();}
     void resetResult(){completed=false;alreadyInstalled=false;installationMessage=null;refreshSteps();}
     int selectedPage(){return current;}
