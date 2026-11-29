@@ -19,7 +19,10 @@ import java.util.regex.Pattern;
 
 /** A bounded, read-only snapshot. Never executes an installed manager binary or approves startup. */
 final class StoreVerification {
-    record Result(String summary,String report,boolean filesConfirmed,String kitState,boolean recoveryClear,Map<String,String> history) {
+    record Result(String summary,String report,boolean filesConfirmed,String kitState,boolean recoveryClear,Map<String,String> history,String kitDigest) {
+        Result(String summary,String report,boolean filesConfirmed,String kitState,boolean recoveryClear,Map<String,String> history){
+            this(summary,report,filesConfirmed,kitState,recoveryClear,history,"");
+        }
         Result(String summary,String report){this(summary,report,false);}
         Result(String summary,String report,boolean confirmed){this(summary,report,confirmed,confirmed?"CURRENT":"UNAVAILABLE",false,Map.of());}
         boolean baselineIntact(){return kitState.equals("BASELINE");}
@@ -157,7 +160,12 @@ final class StoreVerification {
                 &&"absent".equals(states.get("pending_transaction"))&&"absent".equals(states.get("volume_uncertain"))&&"absent".equals(states.get("bootstrap_lock"));
         String identity=pluginMatches==5&&helperMatches==4?"CURRENT":baselineMatches==9?"BASELINE":readFiles==9?"MIXED_OR_DIFFERENT":"UNAVAILABLE";
         boolean clear=stable&&"absent".equals(pluginLock)&&!states.isEmpty()&&unknownMarkers.isEmpty()&&"absent".equals(states.get("pending_transaction"))&&"absent".equals(states.get("volume_uncertain"))&&"absent".equals(states.get("bootstrap_lock"));
-        return new Result(summary,detail.toString(),confirmed,identity,clear,history);
+        String digest=switch(identity){
+            case "CURRENT"->kit.digest();
+            case "BASELINE"->(release018Matches==9?StoreBaseline.RELEASE_018:recentMatches==9?StoreBaseline.RECENT:StoreBaseline.HASHES).get("bootstrap.npm");
+            default->"";
+        };
+        return new Result(summary,detail.toString(),confirmed,identity,clear,history,digest);
     }
 
     private static SshClient.Result read(SshClient ssh,boolean remote,QnxReadCommands.Kind kind,long generation,

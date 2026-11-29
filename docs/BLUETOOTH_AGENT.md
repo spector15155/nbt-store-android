@@ -1,12 +1,12 @@
 # Installed Bluetooth agent and stock SSH
 
-APK 0.17.3-dev bundles store 0.1.9-dev and agent 0.2.3-dev. **Install / connect agent** over ENET replaces an older agent enrolled to the same phone and restores its autostart setting if it was enabled. The existing 20-minute RAM agent is still available separately.
+APK 0.17.4-dev bundles store 0.1.9-dev and agent 0.2.4-dev. Use **Connect** for ENET, SSH and Bluetooth. **Manage HU** shows the installed and bundled Manager versions, the installed agent version, autostart settings and the last installation result.
 
 ## First setup
 
 1. Connect over ENET and enable SSH through the existing service if access is not already available.
 2. Install the store bundled with this APK.
-3. Open **Bluetooth > Install / connect agent**. The app installs the agent and enrolls this phone over the authenticated ENET SSH connection. Select your paired head unit when prompted. You can choose it again from **Check Bluetooth**.
+3. Open **Manage HU > Install / connect agent**. The app installs the agent and enrolls this phone over the authenticated ENET SSH connection. Select your paired head unit when prompted. **Check Bluetooth connection** retries the saved head unit. **Choose paired HU** changes it.
 4. Open **Agent autostart > Enable with store**. This also enables store autostart. The store must keep autostart enabled for the agent to start after HU boot.
 
 The store installer supports a fresh installation and upgrades from the exact bundled 0.1.4, 0.1.7 and 0.1.8 kits. It checks all nine files as one version and retains the previous installation history and backups. The new store starts with autostart off; the previous version?s grant and attempt are archived together. **Enable with store** creates a grant for the new version. The displayed APK bundle version is separate from the version installed on the HU. Agent installation itself does not update the store.
@@ -14,6 +14,10 @@ The store installer supports a fresh installation and upgrades from the exact bu
 The installed agent is under `/fs/sda1/opt/nbtpm-bt`. Its binary, enrolled phone certificate, HU certificate/private key and configuration are kept across HU shutdown. The phone's private key stays in AndroidKeyStore. Installed enrollment has no 20-minute lease; its certificates last ten years. Existing short-lived phone certificates are replaced during explicit installed-agent enrollment.
 
 The store starts the agent in its own process with a 15-second delay. An explicit stop is retained until the next HU boot or an explicit ENET start. Open the app and allow Nearby devices. The phone publishes its service, then sends a readiness signal to the selected paired HU. The agent verifies that the phone is connected and paired, dials it back and starts mutual TLS. The phone can also make a dial-up probe that sends no data if the serial channel is busy. Android background listening is not guaranteed.
+
+When upgrading for the same phone, the installer prepares the new agent alongside the current one and preserves the TLS enrollment and autostart grant. It retains the previous version until the new process registers its Bluetooth service. If that check fails, it restores and starts the previous version. If power or ENET is lost during the switch, reconnect over ENET and select **Install / connect agent** to recover and check the result.
+
+The cold-start status is based on a volatile confirmation written after the store boot hook starts the agent and Bluetooth registers successfully. It describes the current HU boot. A manual agent launch or a saved autostart setting alone leaves that status unconfirmed.
 
 ## Start SSH without the external service
 

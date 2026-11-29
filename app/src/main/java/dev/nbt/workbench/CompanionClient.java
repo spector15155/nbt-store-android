@@ -59,7 +59,7 @@ final class CompanionClient implements AutoCloseable {
     void stopAgent()throws IOException{var r=request(CompanionProtocol.STOP,new CompanionProtocol.Fields());r.end();close();}
     String startSsh()throws IOException{var r=request(CompanionProtocol.SSH_START,new CompanionProtocol.Fields());String message=r.message(8192);r.end();return message;}
     AgentState manageAgent(String action)throws IOException{
-        if(!action.matches("status|enable|disable|remove"))throw new IllegalArgumentException("Unknown agent action");
+        if(!action.matches("status|enable|disable|remove|details"))throw new IllegalArgumentException("Unknown agent action");
         var r=request(CompanionProtocol.AGENT_MANAGE,new CompanionProtocol.Fields().text(action));boolean installed=r.count(1)==1,autostart=r.count(1)==1;String message=r.message(8192);r.end();
         if(autostart&&!installed)throw new IOException("Invalid agent state");return new AgentState(installed,autostart,message);
     }

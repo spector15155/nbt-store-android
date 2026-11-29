@@ -15,6 +15,11 @@ final class CompanionSession {
     Bundle navigation;
     final Object enetOwner=new Object();
     long enetRevision=-1;
+    long checkedSshGeneration=-1;
+    long overviewRevision=-1;
+    volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
+    volatile String bluetoothStage="";
+    String bundledVersion="Unverified",bundledDigest="";
     volatile boolean catalogLoaded,catalogFailed;
     volatile boolean downloading;
     final java.util.concurrent.atomic.AtomicBoolean cancelDownload=new java.util.concurrent.atomic.AtomicBoolean();

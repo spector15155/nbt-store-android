@@ -20,6 +20,15 @@ final class BluetoothCompanion implements AutoCloseable {
     private static final UUID DIAL_UP=UUID.fromString("00001103-0000-1000-8000-00805f9b34fb");
     private static final byte[] KNOCK="NBTS-KNOCK-1\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
     record HeadUnit(String name,String address){}
+    enum Stage {
+        LISTENING("Listening for the paired HU"), SIGNALING("Signaling the paired HU"),
+        WAITING("Readiness sent. Waiting for the HU to connect"),
+        CERTIFICATE("HU connected. Checking its certificate"),
+        NO_REPLY("No reply from the HU. Check that it is awake, then retry"),
+        CONNECTED("Authenticated Bluetooth connection");
+        final String label;
+        Stage(String label){this.label=label;}
+    }
     private static final AtomicReference<BluetoothServerSocket> LISTENING=new AtomicReference<>();
     record Lease(String session,String serverCertificateSha256,long expiresUtcMillis){
         Lease{if(!session.matches("[0-9a-f]{32}") || !serverCertificateSha256.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid enrollment");}
@@ -65,6 +74,10 @@ final class BluetoothCompanion implements AutoCloseable {
     }
     @android.annotation.SuppressLint("MissingPermission")
     static BluetoothCompanion acceptFromCar(Context context,Lease lease,String target,Consumer<String> note)throws Exception{
+        return acceptFromCar(context,lease,target,note,stage->{});
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    static BluetoothCompanion acceptFromCar(Context context,Lease lease,String target,Consumer<String> note,Consumer<Stage> progress)throws Exception{
         if(lease==null || lease.expired())throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");
         BluetoothDevice remote=null;
         if(!target.isEmpty()){
@@ -73,6 +86,7 @@ final class BluetoothCompanion implements AutoCloseable {
         }
         CompanionCredentials.Identity identity=CompanionCredentials.get(context);if(identity==null)throw new IOException("Enroll this phone over ENET first");
         BluetoothServerSocket server=prepareListening(context);
+        progress.accept(Stage.LISTENING);
         if(note!=null)note.accept("listening for the car on "+SERVICE_NAME);
         long waitMs=lease.persistent()?Long.MAX_VALUE:lease.expiresUtcMillis()-System.currentTimeMillis();
         if(waitMs<1000){if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){} throw new IOException("Bluetooth agent enrollment expired; start it over ENET again");}
@@ -81,7 +95,7 @@ final class BluetoothCompanion implements AutoCloseable {
         AtomicBoolean accepting=new AtomicBoolean(true);
         AtomicReference<BluetoothSocket> outgoing=new AtomicReference<>();
         BluetoothDevice paired=remote;
-        Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note));
+        Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note,progress));
         BluetoothSocket accepted;
         try{
             for(;;){
@@ -101,17 +115,22 @@ final class BluetoothCompanion implements AutoCloseable {
             clock.shutdownNow();
         }
         if(note!=null)note.accept("car opened the serial link");
+        progress.accept(Stage.CERTIFICATE);
         BluetoothCompanion connection=new BluetoothCompanion(accepted);
         connection.watcher=connection.timer.scheduleWithFixedDelay(()->{
             long until=connection.deadline;
             if(lease.expired()||until!=0&&System.nanoTime()>=until)connection.close();
         },100,100,TimeUnit.MILLISECONDS);
-        try{return handshake(connection,identity,lease);}
+        try{
+            BluetoothCompanion authenticated=handshake(connection,identity,lease);
+            progress.accept(Stage.CONNECTED);return authenticated;
+        }
         catch(Exception failure){connection.close();throw failure;}
     }
     @android.annotation.SuppressLint("MissingPermission")
     private static void signalReady(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
-                                    AtomicReference<BluetoothSocket> outgoing,Consumer<String> note){
+                                    AtomicReference<BluetoothSocket> outgoing,Consumer<String> note,Consumer<Stage> progress){
+        progress.accept(Stage.SIGNALING);
         for(int attempt=0;attempt<4 && accepting.get();attempt++){
             // The dial-up probe writes nothing. A refusal from the stock stack
             // can notify the agent when the serial channel is busy.
@@ -129,6 +148,7 @@ final class BluetoothCompanion implements AutoCloseable {
                     candidate.getOutputStream().write(KNOCK);
                     candidate.getOutputStream().flush();
                     if(note!=null)note.accept("sent readiness signal over RFCOMM");
+                    if(accepting.get())progress.accept(Stage.WAITING);
                     Thread.sleep(1300);
                 }
             }catch(InterruptedException ended){
@@ -141,7 +161,10 @@ final class BluetoothCompanion implements AutoCloseable {
             }
             if(attempt<3)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
         }
-        if(accepting.get() && note!=null)note.accept("no return link after readiness signals; use Check Bluetooth to try again");
+        if(accepting.get()){
+            progress.accept(Stage.NO_REPLY);
+            if(note!=null)note.accept("no return link after readiness signals; use Check Bluetooth to try again");
+        }
     }
     private static void closeSocket(BluetoothSocket socket){
         if(socket!=null)try{socket.close();}catch(IOException ignored){}

@@ -17,25 +17,8 @@ final class CompanionBootstrap {
         return start(context,ssh,progress,false);
     }
     static BluetoothCompanion.Lease install(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
-        long generation=ssh.generation();
-        try{return start(context,ssh,progress,true);}
-        catch(AgentUpdateRequired old){
-            check(ssh,generation);
-            CompanionClient.AgentState previous=InstalledAgentControl.execute(ssh,"status");
-            if(!previous.installed())throw new IOException("The installed agent changed. Check its status before trying again.");
-            progress.accept("Updating the older Bluetooth agent enrolled to this phone...");
-            check(ssh,generation);
-            InstalledAgentControl.execute(ssh,"remove");
-            check(ssh,generation);
-            BluetoothCompanion.Lease lease=start(context,ssh,progress,true);
-            if(previous.autostart()){
-                try{check(ssh,generation);InstalledAgentControl.execute(ssh,"enable");}
-                catch(Exception failure){progress.accept("Agent updated. Enable Agent autostart again: "+failure.getMessage());}
-            }
-            return lease;
-        }
+        return start(context,ssh,progress,true);
     }
-    private static final class AgentUpdateRequired extends IOException{}
     private static BluetoothCompanion.Lease start(Context context,SshClient ssh,Consumer<String> progress,boolean installed)throws Exception{
         BluetoothCompanion.prepareListening(context);
         boolean ready=false;
@@ -62,19 +45,19 @@ final class CompanionBootstrap {
             ssh.uploadCompanionPayload(target==binary?agent.bytes():certificate,target);
         }
         check(ssh,generation);long started=System.currentTimeMillis();
-        progress.accept(installed?"Installing the Bluetooth agent and remembering this phone. Autostart is a separate setting.":"Starting the 20-minute agent. Android Auto may stay connected. Pair the phone with the HU in Android Bluetooth settings.");
+        progress.accept(installed?"Preparing the Bluetooth agent and verifying its startup. Keep ENET connected.":"Starting the 20-minute agent. Pair the phone with the HU in Android Bluetooth settings.");
         boolean installedUploadCanBeCleaned=false;
         try{
         int seconds=installed?0:LEASE_SECONDS;
-        SshClient.Result start=ssh.execute(installed?binary.install(identity.certificateSha256):binary.start(identity.certificateSha256,LEASE_SECONDS),null,30000);
+        SshClient.Result start=ssh.execute(installed?binary.install(identity.certificateSha256):binary.start(identity.certificateSha256,LEASE_SECONDS),null,installed?65000:30000);
         String sessionPattern=installed?"[0-9a-f]{32}":session;
-        if(installed && start.exitCode()==1 && start.stderr().trim().equals("Temporary companion failed: BT012: The enrolled phone matches and the installed agent needs an update")){
-            installedUploadCanBeCleaned=true;
-            throw new AgentUpdateRequired();
-        }
-        if(start.exitCode()!=0 && start.stderr().contains("BT011: An agent enrolled to a different phone")){
-            installedUploadCanBeCleaned=true;
-            throw new IOException("The agent is enrolled to a different phone. Use Remove Bluetooth agent to replace that enrollment.");
+        if(installed && start.exitCode()==1){
+            for(String reason:start.stderr().split("\\r?\\n")){
+                if(reason.startsWith("Temporary companion failed: BT011: ")){
+                    installedUploadCanBeCleaned=true;
+                    throw new IOException(reason.substring("Temporary companion failed: ".length()));
+                }
+            }
         }
         if(start.exitCode()!=0 || !start.output().matches("NBTPM-BT-START-1\\r?\\n"+sessionPattern+"\\r?\\n[1-9][0-9]*\\r?\\n"+seconds+"\\r?\\nEND-NBTPM-BT-START\\r?\\n?"))
             throw new IOException("Agent start was not confirmed. It was not retried; inspect the ENET session log.");

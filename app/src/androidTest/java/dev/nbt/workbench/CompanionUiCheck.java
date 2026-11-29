@@ -72,15 +72,20 @@ final class CompanionUiCheck {
             test.runOnMainSync(()->{ScrollView scroll=(ScrollView)field(screen,"installScroll");scroll.scrollTo(0,scroll.getChildAt(0).getHeight());});save(test,screen,directory,"install-remove");
             test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");
                 Button ssh=button(screen.getView(),"Start stock SSH");require(!ssh.isEnabled(),"SSH start requires Bluetooth");screen.setConnection("Fixture Bluetooth",true,false);require(ssh.isEnabled(),"SSH start unavailable over Bluetooth");ssh.performClick();require(calls.getOrDefault("onStartSsh",0)==1,"SSH callback is not wired");
-                for(String label:new String[]{"Install / connect agent","Agent autostart","Remove Bluetooth agent"}){Button action=button(screen.getView(),label);require(action!=null&&action.isEnabled(),"Agent action missing: "+label);action.performClick();}
+                Button choose=button(screen.getView(),"Choose paired HU");require(choose.isShown(),"Paired HU selection is hidden");choose.performClick();
+                Button overview=button(screen.getView(),"Refresh HU details");
+                screen.showInstall();
+                require(overview.isShown()&&overview.isEnabled(),"HU overview action is unavailable");overview.performClick();
+                screen.setHuOverview("0.1.9-dev","0.1.9-dev",new HuOverview("","on","0.2.4-dev","on",true));
+                for(String label:new String[]{"Install / connect agent","Agent autostart","Remove Bluetooth agent"}){Button action=button(screen.getView(),label);require(action!=null&&action.isShown()&&action.isEnabled(),"Agent action missing: "+label);action.performClick();}
                 screen.setAgentState(true,"");screen.setInstalledAgent(true,new CompanionClient.AgentState(true,true,"Agent autostart enabled with the store. Store autostart must stay enabled."));
             });
-            save(test,screen,directory,"bluetooth");
-            test.runOnMainSync(()->{View action=button(screen.getView(),"Install / connect agent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
+            test.runOnMainSync(screen::showLab);save(test,screen,directory,"bluetooth");
+            test.runOnMainSync(()->{screen.showInstall();View action=button(screen.getView(),"Install / connect agent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
             test.runOnMainSync(screen::showDebug);save(test,screen,directory,"tools");
             test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto · 42%");require(!button(field(screen,"catalogRows"),"Download").isEnabled(),"Busy downloads must not run twice");});
             save(test,screen,directory,"store-busy");
-            require(calls.size()==5,"Unexpected fixture callback");
+            require(calls.size()==7,"Unexpected fixture callback");
             result.putString("result","PASS: native layouts, ENET/unsupported/stale app gating, install/autostart/removal controls, Bluetooth/stock-SSH/agent-lifecycle callbacks, busy state; previews: "+directory);
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("result","FAIL: "+e.toString());}

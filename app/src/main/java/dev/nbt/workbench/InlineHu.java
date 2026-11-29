@@ -123,6 +123,39 @@ final class InlineHu {
         },null);
     }
 
+    void readOverview(ManagerBundle.ImportedBundle kit,Consumer<HuOverview> ready){
+        if(session.busy||!ssh.isEthernetConnection())return;
+        long generation=ssh.generation();
+        HuOverview[] result={null};
+        run("Reading head unit details",()->{
+            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+            if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+            SshClient.Result details=ssh.execute(CompanionRamTarget.installedControl(remote,"details"),null,30000);
+            if(details.exitCode()==0)result[0]=HuOverview.parse(details.output());
+            else {
+                String digest=kit==null?"":StoreVerification.collect(ssh,kit,session.appVersion,this::show).kitDigest();
+                String autostart="unknown";
+                if(details.exitCode()!=52){
+                    try{autostart=InstalledAgentControl.execute(ssh,"status").autostart()?"on":"off";}
+                    catch(Exception unavailable){}
+                }
+                result[0]=new HuOverview(digest,"unknown",details.exitCode()==52?"Absent":"Unreported",autostart,false);
+            }
+            if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading HU details");
+            return null;
+        },()->{if(result[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(result[0]);});
+    }
+
+    boolean reviewOnReconnect(ManagerBundle.ImportedBundle bundle){
+        StoreOperationState receipt=journal.read();
+        if(bundle==null || !receipt.blocksInstall() || !ssh.isEthernetConnection() ||
+           !StoreReviewTarget.identified(receipt) || receipt.target.startsWith("BT:") ||
+           !StoreReviewTarget.canAssociate(receipt,target(),false))return false;
+        review(bundle,false,null);
+        return true;
+    }
+
     void unload(){
         if(!allowed(false))return;
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET before the live unload test.");return;}
@@ -165,7 +198,7 @@ final class InlineHu {
         }
         if(!StoreReviewTarget.identified(receipt)||receipt.target.startsWith("BT:")){collectUnassociatedReview(receipt,bundle);return;}
         boolean[] baselineReady={false};
-        run("Review previous operation",()->{
+        run("Checking installation result",()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,bundle,session.appVersion,this::show);
             TransportProbeBinary.Verified checker=TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
             SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
@@ -174,7 +207,7 @@ final class InlineHu {
             StoreOperationState.Phase reviewed=StoreHistory.reviewedPhase(check,artifacts.output(),artifacts.exitCode()==0,receipt,bundle.digest(),current,sameVehicleConfirmed);
             if(reviewed!=null)journal.saveReview(receipt,new StoreOperationState(reviewed,receipt.operation,receipt.kit,current));
             baselineReady[0]=reviewed==StoreOperationState.Phase.BASELINE_INTACT;
-            String outcome=reviewed==StoreOperationState.Phase.BASELINE_INTACT?"The exact predecessor and prior trial/unload identity are intact; this operation has no publication artifacts. Install / update is available for a new explicit native precheck. Historical records remain.":reviewed==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN?"Current files are confirmed. Startup remains unknown. No launch was repeated.":"Review could not resolve the previous operation. Save this report; installation stays blocked.";
+            String outcome=reviewed==StoreOperationState.Phase.BASELINE_INTACT?"Ready to retry. The previous store is intact.":reviewed==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN?"Store files verified. Startup needs confirmation.":"Installation needs review. Save the session log for the details.";
             show(outcome);return report+"\n\n"+outcome;
         },()->{if(baselineReady[0]&&afterBaseline!=null&&generation==ssh.generation()&&current.equals(target()))afterBaseline.run();});
     }
