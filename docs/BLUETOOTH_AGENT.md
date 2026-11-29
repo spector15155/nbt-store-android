@@ -1,6 +1,6 @@
 # Installed Bluetooth agent and stock SSH
 
-APK 0.17.7-dev bundles store 0.1.9-dev and agent 0.2.5-dev. Use **Connect** for ENET, SSH and Bluetooth. In **Manage HU**, the **Store management** card contains install, start, autostart and removal.
+APK 0.17.8-dev bundles Manager 0.1.10-dev and agent 0.2.6-dev. Manager uses the iDrive language for Russian or English text. Use **Connect** for ENET, SSH and Bluetooth. In **Manage HU**, the **Store management** card contains install, start, autostart and removal.
 
 ## First setup
 
@@ -9,7 +9,7 @@ APK 0.17.7-dev bundles store 0.1.9-dev and agent 0.2.5-dev. Use **Connect** for 
 3. Open **Manage HU > Install / connect agent**. The app installs the agent and enrolls this phone over the authenticated ENET SSH connection. Select your paired head unit when prompted. **Check Bluetooth connection** retries the saved head unit. **Choose paired HU** changes it.
 4. Open **Agent autostart > Enable with store**. This also enables store autostart. The store must keep autostart enabled for the agent to start after HU boot.
 
-The store installer supports a fresh installation and upgrades from the exact bundled 0.1.4, 0.1.7 and 0.1.8 kits. It checks all nine files as one version and retains the previous installation history and backups. The new store starts with autostart off; the previous version?s grant and attempt are archived together. **Enable with store** creates a grant for the new version. The displayed APK bundle version is separate from the version installed on the HU. Agent installation itself does not update the store.
+The store installer supports a fresh installation and upgrades from the exact bundled 0.1.4, 0.1.7, 0.1.8 and 0.1.9 kits. It checks all nine files as one version and retains the previous installation history and backups. The new store starts with autostart off and archives the previous version's grant and attempt together. **Enable with store** creates a grant for the new version. **Manage HU** shows the bundled and installed versions.
 
 The installed agent is under `/fs/sda1/opt/nbtpm-bt`. Its binary, enrolled phone certificate, HU certificate/private key and configuration are kept across HU shutdown. The phone's private key stays in AndroidKeyStore. Installed enrollment has no 20-minute lease; its certificates last ten years. Existing short-lived phone certificates are replaced during explicit installed-agent enrollment.
 

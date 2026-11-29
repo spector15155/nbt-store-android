@@ -17,6 +17,9 @@ def build(manager):
     release018=re.findall(r'"([0-9a-f]{64})"',native.split('release018StoreHashes[]=')[1].split(';')[0])
     phone_release018=re.findall(r'p.put\("[^"]+","([0-9a-f]{64})"\)',java)
     if len(release018)!=9 or release018!=phone_release018:raise ValueError('Phone/native 0.1.8 predecessor pins differ')
+    release019=re.findall(r'"([0-9a-f]{64})"',native.split('release019StoreHashes[]=')[1].split(';')[0])
+    phone_release019=re.findall(r'q.put\("[^"]+","([0-9a-f]{64})"\)',java)
+    if len(release019)!=9 or release019!=phone_release019:raise ValueError('Phone/native 0.1.9 predecessor pins differ')
     archive=(manager/'build/ui-preview/manager.zip').read_bytes()
     with zipfile.ZipFile(manager/'build/ui-preview/manager.zip') as z:
         manifest=z.read('bootstrap.npm');digest=hashlib.sha256(manifest).hexdigest()
@@ -37,10 +40,10 @@ def build(manager):
         if marker not in binary:raise ValueError('Installer and store kit do not match: '+repr(marker))
     assets=ROOT/'app/src/main/assets';store=assets/'store';output=assets/'store-install';output.mkdir(exist_ok=True)
     (store/'manager.zip').write_bytes(archive)
-    (store/'metadata.properties').write_text(f'version=0.1.9-dev\narchive.sha256={hashlib.sha256(archive).hexdigest()}\nmanifest.sha256={digest}\n',newline='\n')
+    (store/'metadata.properties').write_text(f'version=0.1.10-dev\narchive.sha256={hashlib.sha256(archive).hexdigest()}\nmanifest.sha256={digest}\n',newline='\n')
     (output/'installer.bin').write_bytes(binary)
     (output/'metadata.properties').write_text(f'NBTPM-TRANSPORT-ASSET-1\nsha256={hashlib.sha256(binary).hexdigest()}\nsize={len(binary)}\n',newline='\n')
     (output/'kit.sha256').write_text(digest+'\n',newline='\n')
-    print('Bundled store 0.1.9-dev:',digest,'installer bytes:',len(binary))
+    print('Bundled store 0.1.10-dev:',digest,'installer bytes:',len(binary))
 
 if __name__=='__main__':build(ROOT.parent/'nbt-plugin-manager')

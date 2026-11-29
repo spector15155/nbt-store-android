@@ -32,13 +32,18 @@ final class StoreHistory {
         Map<String,String> baseline=StoreBaseline.forTrial(h.get("boot-trial.content"),fp);if(baseline.isEmpty())return false;
         if(!(fp+"\n").equals(h.get("hmi-attempt.content")))return false;
         if(!h.getOrDefault("boot-attempt.content","").matches("NBTPM-BOOT-ATTEMPT-1 "+fp+" [1-9][0-9]{0,9}\n"))return false;
-        String unload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n"+StoreBaseline.HASHES.get("bootstrap.npm")+"\n"+StoreBaseline.HASHES.get("libNpmManager.so")+"\n";
-        String recentUnload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n"+StoreBaseline.RECENT.get("bootstrap.npm")+"\n"+StoreBaseline.RECENT.get("libNpmManager.so")+"\n";
-        String release018Unload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n"+StoreBaseline.RELEASE_018.get("bootstrap.npm")+"\n"+StoreBaseline.RELEASE_018.get("libNpmManager.so")+"\n";
         // Retained pre-upgrade trial from the supplied HU journal. This only resolves
         // the phone receipt; native review still requires a later, unmapped HMI.
         String earlierUnload="NBTPM-STORE-UNLOAD-1\n"+fp+"\n40dc2a49ba6145e8f928514d3b5b56ce407ede15f38924f7dbb1f2c38424e8e9\n404a6939f90acd3e57aa27887cc71cd46205afbc4fdf164395aeb401b0f21abd\n";
-        if(!h.getOrDefault("store-unload-attempt.content","").matches("(?:"+unload+"|"+recentUnload+"|"+release018Unload+"|"+earlierUnload+")[1-9][0-9]{0,9}\n[1-9][0-9]{0,19}\n"))return false;
+        String unloadPrefix="NBTPM-STORE-UNLOAD-1\n"+fp+"\n";
+        String unload=h.getOrDefault("store-unload-attempt.content","");
+        String processFields="[1-9][0-9]{0,9}\n[1-9][0-9]{0,19}\n";
+        boolean supported=unload.matches(earlierUnload+processFields);
+        for(Map<String,String> candidate:StoreBaseline.PREDECESSORS){
+            String identity=unloadPrefix+candidate.get("bootstrap.npm")+"\n"+candidate.get("libNpmManager.so")+"\n";
+            if(unload.matches(identity+processFields)){supported=true;break;}
+        }
+        if(!supported)return false;
         if("present".equals(h.get("store-unload-ack"))&&!"NBTPM-STORE-UNLOAD-ACK-1\n".equals(h.get("store-unload-ack.content")))return false;
         if("present".equals(h.get("store-unload-result"))){
             if(!"present".equals(h.get("store-unload-ack")))return false;

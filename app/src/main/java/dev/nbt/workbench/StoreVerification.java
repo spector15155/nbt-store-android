@@ -50,7 +50,8 @@ final class StoreVerification {
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
         detail.append("Route: ").append(remote?"hu-omap via hu-jacinto":"hu-omap").append('\n');
         List<String> issues=new ArrayList<>();
-        int pluginMatches=0,helperMatches=0,oldMatches=0,recentMatches=0,release018Matches=0,readFiles=0;
+        int pluginMatches=0,helperMatches=0,readFiles=0;
+        int[] predecessorMatches=new int[StoreBaseline.PREDECESSORS.size()];
         SshClient.Result installation=read(ssh,remote,QnxReadCommands.Kind.INSTALLATION,generation,deadline,detail,issues);
         String pluginLock=installationLock(installation);
         for(int i=0;i<QnxReadCommands.INSTALLED_NAMES.length;i++){
@@ -77,13 +78,18 @@ final class StoreVerification {
                 long comparedSize=received[0];
                 if(manifestFile){byte[] canonical=StoreManifest.canonical(manifestBytes.toByteArray());digest.update(canonical);comparedSize=canonical.length;}
                 String actual=hex(digest.digest());
-                boolean old=read.exitCode()==0&&actual.equals(StoreBaseline.HASHES.get(name));
-                if(read.exitCode()==0)readFiles++;
-                boolean recent=read.exitCode()==0&&actual.equals(StoreBaseline.RECENT.get(name));
-                boolean release018=read.exitCode()==0&&actual.equals(StoreBaseline.RELEASE_018.get(name));
-                if(old)oldMatches++;if(recent)recentMatches++;if(release018)release018Matches++;
+                boolean baseline=false;
+                if(read.exitCode()==0){
+                    readFiles++;
+                    for(int index=0;index<predecessorMatches.length;index++){
+                        if(actual.equals(StoreBaseline.PREDECESSORS.get(index).get(name))){
+                            predecessorMatches[index]++;
+                            baseline=true;
+                        }
+                    }
+                }
                 state=read.exitCode()!=0?"unavailable (exit "+read.exitCode()+")":
-                        comparedSize==expectedSize && actual.equals(expected)?"match":old||recent||release018?"approved baseline":"different";
+                        comparedSize==expectedSize && actual.equals(expected)?"match":baseline?"approved baseline":"different";
                 detail.append('\n').append(QnxReadCommands.installedPath(i)).append('\n')
                         .append("Expected SHA-256: ").append(expected).append('\n')
                         .append("Observed SHA-256: ").append(read.exitCode()==0?actual:"unavailable").append('\n')
@@ -97,7 +103,12 @@ final class StoreVerification {
                 detail.append('\n').append(name).append(": check failed: ").append(failure.getClass().getSimpleName()).append('\n');
             }
         }
-        int baselineMatches=Math.max(Math.max(oldMatches,recentMatches),release018Matches);
+        int baselineMatches=0;
+        String baselineDigest="";
+        for(int index=0;index<predecessorMatches.length;index++){
+            baselineMatches=Math.max(baselineMatches,predecessorMatches[index]);
+            if(predecessorMatches[index]==9)baselineDigest=StoreBaseline.PREDECESSORS.get(index).get("bootstrap.npm");
+        }
         progress.accept("Checking HMI, startup markers and manager logs (read-only)...");
         read(ssh,remote,QnxReadCommands.Kind.PATH_LAYOUT,generation,deadline,detail,issues);
         SshClient.Result before=read(ssh,remote,QnxReadCommands.Kind.HMI_PROCESS,generation,deadline,detail,issues);
@@ -162,7 +173,7 @@ final class StoreVerification {
         boolean clear=stable&&"absent".equals(pluginLock)&&!states.isEmpty()&&unknownMarkers.isEmpty()&&"absent".equals(states.get("pending_transaction"))&&"absent".equals(states.get("volume_uncertain"))&&"absent".equals(states.get("bootstrap_lock"));
         String digest=switch(identity){
             case "CURRENT"->kit.digest();
-            case "BASELINE"->(release018Matches==9?StoreBaseline.RELEASE_018:recentMatches==9?StoreBaseline.RECENT:StoreBaseline.HASHES).get("bootstrap.npm");
+            case "BASELINE"->baselineDigest;
             default->"";
         };
         return new Result(summary,detail.toString(),confirmed,identity,clear,history,digest);
