@@ -8,30 +8,48 @@ import java.util.function.Consumer;
 final class StoreLifecycle {
     record Result(String kit,String status,String summary){}
     record RemovalCheck(String kit,String detail){boolean ready(){return !kit.isEmpty();}}
+    record AutostartCheck(String kit,String status){}
+    private enum Query { REMOVAL, RECEIPT, AUTOSTART }
     static RemovalCheck checkRemoval(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,Consumer<String> record)throws Exception{
-        SshClient.Result reply=query(ssh,binary,nonce,true,"","",record);
+        SshClient.Result reply=query(ssh,binary,nonce,Query.REMOVAL,"","",record);
         if(reply.exitCode()!=0)return new RemovalCheck("",failure(reply.stderr(),"Could not verify removal readiness."));
         String[] fields=reply.output().trim().split("\\r?\\n");
         if(fields.length!=2||!fields[0].equals("NBTPM-STORE-REMOVAL-READY-1")||!fields[1].matches("[0-9a-f]{64}"))throw new IOException("Invalid removal check response");
         return new RemovalCheck(fields[1],"Store is ready to remove. Autostart is off and the library is unloaded.");
     }
     static Result checkReceipt(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,String action,String operation,String kit,Consumer<String> record)throws Exception{
-        SshClient.Result reply=query(ssh,binary,nonce,false,operation,action,record);
+        SshClient.Result reply=query(ssh,binary,nonce,Query.RECEIPT,operation,action,record);
         if(reply.exitCode()!=0)throw new IOException(failure(reply.stderr(),"The HU could not confirm the lifecycle operation."));
         return parse(reply.output(),action,operation,kit);
     }
-    private static SshClient.Result query(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,boolean removal,String original,String action,Consumer<String> record)throws Exception{
+    static AutostartCheck readAutostart(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,Consumer<String> record)throws Exception{
+        SshClient.Result reply=query(ssh,binary,nonce,Query.AUTOSTART,"","",record);
+        if(reply.exitCode()!=0)throw new IOException(failure(reply.stderr(),"Could not read store autostart."));
+        return parseAutostart(reply.output());
+    }
+    static AutostartCheck parseAutostart(String raw)throws IOException{
+        if(raw==null||raw.length()>512)throw new IOException("Invalid store autostart report.");
+        String[] fields=raw.replace("\r\n","\n").split("\n");
+        if(fields.length!=4||!fields[0].equals("NBTPM-STORE-AUTOSTART-STATUS-1")||
+                !fields[1].matches("[0-9a-f]{64}|")||!fields[2].matches("on|off|unknown")||
+                (fields[1].isEmpty()&&!fields[2].equals("unknown"))||
+                !fields[3].equals("END-NBTPM-STORE-AUTOSTART-STATUS"))
+            throw new IOException("Invalid store autostart report.");
+        return new AutostartCheck(fields[1],fields[2]);
+    }
+    private static SshClient.Result query(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,Query query,String original,String action,Consumer<String> record)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(node.exitCode()!=0)throw new IOException("Cannot identify QNX node");
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
         TransportRamTarget ram=new TransportRamTarget(nonce,remote,binary.sha256(),binary.bytes().length);
         String command;
-        if(removal){
+        if(query==Query.REMOVAL){
             SshClient.Result process=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0),null,15000);
             if(process.exitCode()!=0)throw new IOException("Could not identify the HMI. Check again after the HU finishes starting.");
             command=ram.runStoreRemovalCheck(StoreInstaller.pid(process.output()));
-        }else command=ram.runStoreLifecycleCheck(original,action);
+        }else if(query==Query.RECEIPT) command=ram.runStoreLifecycleCheck(original,action);
+        else command=ram.runStoreAutostartCheck();
         check(ssh,generation);
         try{
             SshClient.Result claim=ssh.execute(ram.create(),null,15000);

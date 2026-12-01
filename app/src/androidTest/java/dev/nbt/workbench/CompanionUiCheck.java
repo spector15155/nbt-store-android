@@ -42,11 +42,11 @@ final class CompanionUiCheck {
         try{
             startupChecks(test);
             host=test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            Activity activity=host;Map<String,Integer> calls=new HashMap<>();CompanionScreen[] screens=new CompanionScreen[1];
+            Activity activity=host;Map<String,Integer> calls=new HashMap<>();Map<String,Boolean> choices=new HashMap<>();CompanionScreen[] screens=new CompanionScreen[1];
             File directory=new File(test.getTargetContext().getExternalFilesDir(null),"ui-preview");require(directory.isDirectory()||directory.mkdirs(),"Cannot create preview directory");
             test.runOnMainSync(()->{
                 require(button(activity.findViewById(android.R.id.content),"Start Bluetooth agent")==null,"Legacy ENET screen still offers a temporary agent");
-                CompanionScreen.Listener listener=(CompanionScreen.Listener)Proxy.newProxyInstance(CompanionScreen.Listener.class.getClassLoader(),new Class<?>[]{CompanionScreen.Listener.class},(p,m,a)->{calls.put(m.getName(),calls.getOrDefault(m.getName(),0)+1);return null;});
+                CompanionScreen.Listener listener=(CompanionScreen.Listener)Proxy.newProxyInstance(CompanionScreen.Listener.class.getClassLoader(),new Class<?>[]{CompanionScreen.Listener.class},(p,m,a)->{calls.put(m.getName(),calls.getOrDefault(m.getName(),0)+1);if(a!=null&&a.length==1&&a[0] instanceof Boolean)choices.put(m.getName(),(Boolean)a[0]);return null;});
                 screens[0]=new CompanionScreen(activity,listener);activity.setContentView(screens[0].getView());screens[0].showCatalog(Collections.emptyList(),null,false);
             });
             CompanionScreen screen=screens[0];save(test,screen,directory,"store-empty");
@@ -83,16 +83,24 @@ final class CompanionUiCheck {
                 screen.setEnetStatus(true,"ENET connected · fixture");
                 Button install=button(screen.getView(),"Install / update store");
                 require(install.isEnabled(),"Install must stay accessible with ENET");
+                android.widget.CheckBox store=(android.widget.CheckBox)field(screen,"storeAutostart");
+                require(!store.isEnabled()&&store.getText().toString().contains("Unverified"),"Unknown store state must be explicit");
+                screen.setAutostartState(new HuOverview("","off","","unknown",false),HuOverview.empty());
+                require(store.isEnabled()&&!store.isChecked(),"Store checkbox must reflect the HU state");
                 for(String label:new String[]{"Start installed store once","Store autostart","Check and delete store files"}){
                     Button action=button(screen.getView(),label);
                     require(action!=null&&action.getParent()==install.getParent(),"Store action must be in the same card: "+label);
                 }
                 require(button(screen.getView(),"Start temporary Bluetooth agent")==null,"Temporary agent button remains in Manage HU");
+                store.performClick();
+                require(Boolean.TRUE.equals(choices.get("onStoreAutostart"))&&!store.isChecked(),"Show switch change only after confirmation");
+                screen.setAutostartState(new HuOverview("","on","","unknown",false),HuOverview.empty());
+                require(store.isChecked(),"Readback must check the store box");
                 install.performClick();
                 require(calls.getOrDefault("onInstallStore",0)==1,"ENET-only install did not dispatch");
                 screen.setEnetStatus(false,"ENET disconnected");screen.setConnection("Fixture Bluetooth",true,false);
                 require(install.isEnabled(),"Bluetooth-only link must offer install");
-                require(!button(screen.getView(),"Store autostart").isEnabled(),"Store autostart requires ENET");
+                require(!store.isEnabled()&&store.isChecked(),"Show store status read-only over Bluetooth");
                 install.performClick();
                 require(calls.getOrDefault("onUpdateStore",0)==1,"Bluetooth-only install did not dispatch");
                 screen.setEnetStatus(true,"ENET connected · fixture");
@@ -117,7 +125,12 @@ final class CompanionUiCheck {
                 screen.showInstall();
                 require(overview.isShown()&&overview.isEnabled(),"HU overview action is unavailable");overview.performClick();
                 screen.setHuOverview("0.1.9-dev","0.1.9-dev",new HuOverview("","on","0.2.4-dev","on",true));
+                android.widget.CheckBox agent=(android.widget.CheckBox)field(screen,"agentAutostart");
+                screen.setAutostartState(HuOverview.empty(),new HuOverview("","off","0.2.8-dev","on",false));
+                require(agent.isChecked()&&agent.getText().toString().contains("Store autostart is off"),"Distinguish agent setting from its dependency");
+                screen.setAutostartState(HuOverview.empty(),new HuOverview("","on","0.2.8-dev","on",false));
                 for(String label:new String[]{"Install / connect agent","Agent autostart","Remove Bluetooth agent"}){Button action=button(screen.getView(),label);require(action!=null&&action.isShown()&&action.isEnabled(),"Agent action missing: "+label);action.performClick();}
+                require(Boolean.FALSE.equals(choices.get("onAgentAutostart"))&&agent.isChecked(),"Agent checkbox should request disable and wait for readback");
                 screen.setAgentState(true,"");screen.setInstalledAgent(true,new CompanionClient.AgentState(true,true,"Agent autostart enabled with the store. Store autostart must stay enabled."));
             });
             test.runOnMainSync(screen::showLab);save(test,screen,directory,"bluetooth");
@@ -127,7 +140,7 @@ final class CompanionUiCheck {
             save(test,screen,directory,"store-busy");
             require(calls.getOrDefault("onSaveDiagnostics",0)==1,"Diagnostics export callback is not wired");
             require(calls.getOrDefault("onPickNbtpkg",0)==1&&calls.getOrDefault("onRememberBoot",0)==1&&calls.getOrDefault("onCheckBoot",0)==1,"Package or startup callback missing");
-            require(calls.size()==13,"Unexpected fixture callback");
+            require(calls.size()==14,"Unexpected fixture callback");
             result.putString("result","PASS: startup baseline, Store package chooser, grouped store actions, ENET/Bluetooth install routing, diagnostics, busy state; previews: "+directory);
             code=Activity.RESULT_OK;
         }catch(Throwable e){result.putString("result","FAIL: "+e.toString());}

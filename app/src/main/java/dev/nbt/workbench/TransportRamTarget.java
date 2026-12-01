@@ -55,6 +55,7 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
         if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");
         return run("check-store-removal "+operation+" "+pid);
     }
+    String runStoreAutostartCheck(){return run("check-store-autostart");}
     String runStoreLifecycleCheck(String original,String action){
         if(!original.matches("[0-9a-f]{32}")||!action.matches("enable|disable|remove"))throw new IllegalArgumentException("Invalid lifecycle receipt");
         return run("check-store-lifecycle "+original+" "+action);

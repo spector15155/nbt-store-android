@@ -59,14 +59,9 @@ final class InlineHu {
         if(!allowed(true))return;
         confirmProjection(this::startInstalledConfirmed);
     }
-    void storeAutostart(){
+    void storeAutostart(boolean enabled){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;String target=target();
-        new AlertDialog.Builder(activity).setTitle("Store autostart")
-            .setMessage("Enable automatic store startup when the HU starts. Install / update the store from this APK first. The setting applies at the next HU boot. If HMI crashes, automatic startup is not repeated in that same boot.")
-            .setNegativeButton("Cancel",null)
-            .setNeutralButton("Disable autostart",(d,w)->lifecycle("disable",generation,target,expires))
-            .setPositiveButton("Enable autostart",(d,w)->lifecycle("enable",generation,target,expires)).show();
+        lifecycle(enabled?"enable":"disable",ssh.generation(),target(),SystemClock.elapsedRealtime()+60_000);
     }
     void removeStoreFiles(){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
@@ -176,7 +171,7 @@ final class InlineHu {
         },null);
     }
 
-    void readOverview(ManagerBundle.ImportedBundle kit,Consumer<HuOverview> ready){
+    void readOverview(Consumer<HuOverview> ready){
         if(session.busy||!ssh.isEthernetConnection())return;
         long generation=ssh.generation();
         HuOverview[] result={null};
@@ -187,13 +182,13 @@ final class InlineHu {
             SshClient.Result details=ssh.execute(CompanionRamTarget.installedControl(remote,"details"),null,30000);
             if(details.exitCode()==0)result[0]=HuOverview.parse(details.output());
             else {
-                String digest=kit==null?"":StoreVerification.collect(ssh,kit,session.appVersion,this::show).kitDigest();
+                StoreLifecycle.AutostartCheck store=StoreLifecycle.readAutostart(ssh,lifecycleAsset(),ManagerSetup.newOperation(),this::recordLifecycle);
                 String autostart="unknown";
                 if(details.exitCode()!=52){
                     try{autostart=InstalledAgentControl.execute(ssh,"status").autostart()?"on":"off";}
                     catch(Exception unavailable){}
                 }
-                result[0]=new HuOverview(digest,"unknown",details.exitCode()==52?"Absent":"Unreported",autostart,false);
+                result[0]=new HuOverview(store.kit(),store.status(),details.exitCode()==52?"Absent":"Unreported",autostart,false);
             }
             if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading HU details");
             return null;

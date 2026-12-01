@@ -18,6 +18,8 @@ final class CompanionSession {
     long checkedSshGeneration=-1;
     long checkedLifecycleGeneration=-1;
     long overviewRevision=-1;
+    long wiredOverviewGeneration=-1;
+    boolean refreshBluetoothOverview;
     volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
     volatile String bluetoothStage="";
     volatile BluetoothCompanion.Stage bluetoothPhase;
