@@ -19,6 +19,19 @@ public class CompanionClientHostTest {
  static void refuses(Checked action)throws Exception{try{action.run();throw new AssertionError("Accepted");}catch(IOException expected){}}
  public static void main(String[] args)throws Exception{
   var offer=new CompanionClient.Offer("a".repeat(32),DIGEST,6,"store","NpmManager","0.1.4-dev");
+  for(boolean modern:List.of(false,true)){
+   var status=new CompanionProtocol.Fields().text(SESSION).text(DIGEST).number(30).text("").number(1).number(0).number(1);
+   var stream=new ByteArrayOutputStream();
+   stream.write(response(1,1,0,modern?"OK PING":"OK",status.data()));
+   if(modern)stream.write(response(13,2,0,"OK",new byte[0]));
+   var writes=new ByteArrayOutputStream();
+   var link=new CompanionClient(new ByteArrayInputStream(stream.toByteArray()),writes,new Transport(),SESSION);
+   link.status();link.ping();
+   var frames=new ByteArrayInputStream(writes.toByteArray());
+   check(CompanionProtocol.read(frames).type()==1);
+   if(modern){var ping=CompanionProtocol.read(frames);check(ping.type()==13 && ping.data().length==0);}
+   check(frames.available()==0);
+  }
   // The HU has accepted the first half of the file. Only the remaining bytes are sent.
   var replies=new ByteArrayOutputStream();replies.write(response(3,1,0,"OK",new byte[]{0,0,0,3}));replies.write(response(4,2,0,"OK",new byte[]{0,0,0,6}));replies.write(response(5,3,0,"OK",new byte[0]));replies.write(response(6,4,0,"OK",result("complete\nAcknowledged\n")));
   var sent=new ByteArrayOutputStream();var transport=new Transport();var client=new CompanionClient(new ByteArrayInputStream(replies.toByteArray()),sent,transport,SESSION);

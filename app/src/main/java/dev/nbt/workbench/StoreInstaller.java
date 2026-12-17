@@ -30,7 +30,6 @@ final class StoreInstaller {
         SshClient.Result processes=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0),null,15000);
         if(processes.exitCode()!=0)throw new IOException("Cannot identify HMI");
         int pid=pid(processes.output());
-        memory(ssh,remote,"before RAM upload",record);
         List<RecoveryRamTarget> payloads=new ArrayList<>();
         TransportRamTarget launcher=new TransportRamTarget(operation,remote,binary.sha256(),binary.bytes().length);
         boolean launcherClaimed=false,executed=false,completed=false;String cleanup="not needed";SshClient.Result result=null;
@@ -45,6 +44,7 @@ final class StoreInstaller {
             if(review.get("status").equals("already_installed")){completed=true;return new Result("This exact store build is already installed. No files or startup permissions were changed. Use Already installed? for a separate guarded start after a normal HMI restart.",false);}
             executed=false;result=null;
             progress.accept("Checking and transferring the selected store to temporary HU RAM...");
+            long transferStart=System.nanoTime();
             for(File file:kit.files()){
                 check(ssh,generation);if(file.length()<1 || file.length()>1024*1024)throw new IOException("Store payload exceeds the RAM transfer limit");
                 byte[] bytes=Files.readAllBytes(file.toPath());if(bytes.length!=file.length() || bytes.length>1024*1024)throw new IOException("Store payload changed");
@@ -52,11 +52,13 @@ final class StoreInstaller {
                 payloads.add(target);claim(ssh.execute(target.create(),null,15000));
                 progress.accept("Transferring and verifying "+file.getName());ssh.uploadRecoveryProbe(bytes,target);
             }
+            record.accept("ENET store payload transfer "+operation+": "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-transferStart)+" ms");
             check(ssh,generation);ManagerBundle.revalidate(kit);
             progress.accept("Checking HU and inactive store, saving the previous version, installing files and sending one trial launch. Keep ENET connected.");
-            memory(ssh,remote,"before installer / HMI load",record);
             beforeExecution.save();
+            long nativeStart=System.nanoTime();
             executed=true;result=ssh.execute(launcher.runStoreAfterReview(pid),null,120000);check(ssh,generation);
+            record.accept("HU store installation reply "+operation+": "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-nativeStart)+" ms");
             record.accept("Native store installation\nExit: "+result.exitCode()+"\n"+result.output()+"\nSTDERR:\n"+result.stderr());
             if(result.exitCode()!=0)throw new IOException("Store installer exited with "+result.exitCode()+". The operation was not repeated.");
             Map<String,String> frame=parse(result.output(),supportedDigest);
@@ -77,7 +79,34 @@ final class StoreInstaller {
                 if(launcherClaimed)try{clean(ssh.execute(launcher.cleanup(),null,15000));}catch(Exception error){cleanup="incomplete";}
             }else cleanup="unconfirmed; retained until normal HU restart";
             record.accept("Store operation "+operation+"\nKit: "+supportedDigest+"\nCompletion: "+completed+"\nRAM cleanup: "+cleanup);
-            if(cleanup.equals("confirmed") && generation==ssh.generation() && ssh.isEthernetConnection())memory(ssh,remote,"after result and RAM cleanup",record);
+        }
+    }
+    static void recoverPreparation(SshClient ssh,TransportProbeBinary.Verified binary,String original,String launchOperation,Consumer<String> record)throws Exception{
+        ssh.requireWiredInstall();
+        long generation=ssh.generation();
+        SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
+        boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+        SshClient.Result processes=ssh.execute(QnxReadCommands.command(remote,QnxReadCommands.Kind.HMI_PROCESS,0),null,15000);
+        if(processes.exitCode()!=0)throw new IOException("Cannot identify HMI");
+        int process=pid(processes.output());
+        TransportRamTarget target=new TransportRamTarget(launchOperation,remote,binary.sha256(),binary.bytes().length);
+        claim(ssh.execute(target.create(),null,15000));
+        boolean mayBeRunning=false;
+        try{
+            ssh.uploadTransportProbe(binary.bytes(),target);check(ssh,generation);
+            mayBeRunning=true;
+            SshClient.Result result=ssh.execute(target.recoverStorePreparation(original,process),null,30000);
+            mayBeRunning=result.exitCode()<0;
+            record.accept("Operation "+original+"\nExit: "+result.exitCode()+"\n"+result.output()+"\n"+result.stderr());
+            check(ssh,generation);
+            if(result.exitCode()!=0 || !result.output().trim().equals("NBTPM-STORE-PREPARATION-RECOVERED-1\n"+original))
+                throw new IOException("HU could not verify an interrupted preparation. "+nativeFailure(result.stderr(),"Review the installation report."));
+        }finally{
+            if(!mayBeRunning && generation==ssh.generation() && ssh.isEthernetConnection()){
+                try{clean(ssh.execute(target.cleanup(),null,15000));}
+                catch(Exception cleanup){record.accept("Recovery launcher cleanup incomplete: "+cleanup.getMessage());}
+            }
         }
     }
     static void memory(SshClient ssh,boolean remote,String stage,Consumer<String> record){

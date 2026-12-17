@@ -14,7 +14,7 @@ final class CompanionClient implements AutoCloseable {
         Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
     }
     private final InputStream input;private final OutputStream output;private final AutoCloseable transport;private final String session;
-    private int nextId=1;private boolean closed;
+    private int nextId=1;private boolean closed,pingSupported;
     CompanionClient(InputStream in,OutputStream out,AutoCloseable connection,String session){if(!session.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Session identity");input=in;output=out;transport=connection;this.session=session;}
     private synchronized CompanionProtocol.Reader request(int type,CompanionProtocol.Fields fields)throws IOException{
         if(closed || nextId==0)throw new IOException("Companion connection is closed");int id=nextId++;
@@ -23,13 +23,18 @@ final class CompanionClient implements AutoCloseable {
             CompanionProtocol.Frame frame=CompanionProtocol.read(input);
             if(frame.id()!=id || frame.type()!=type || (frame.flags()&1)==0)throw new IOException("Uncorrelated companion response");
             CompanionProtocol.Reader reader=new CompanionProtocol.Reader(frame.data());long code=reader.number();String message=reader.message(4096);
-            if(code!=0 || (frame.flags()&2)!=0)throw new IOException("HU: "+message+" ("+code+")");return reader;
+            if(code!=0 || (frame.flags()&2)!=0)throw new IOException("HU: "+message+" ("+code+")");
+            if(type==CompanionProtocol.STATUS)pingSupported=message.equals("OK PING");
+            return reader;
         }catch(IOException failure){close();throw failure;}
     }
     Status status()throws IOException{
         var r=request(CompanionProtocol.STATUS,new CompanionProtocol.Fields());String remote=r.text(32),firmware=r.text(64);long remaining=r.number();String kit=r.text(64);long pid=r.number();int mapping=r.count(2);boolean mutations=r.count(1)==1;r.end();
         if(!session.equals(remote) || !firmware.matches("[0-9a-f]{64}") || !kit.matches("[0-9a-f]{64}|"))throw new IOException("Unexpected HU identity");
         return new Status(remote,firmware,remaining,kit,pid,mapping,mutations);
+    }
+    void ping()throws IOException{
+        if(pingSupported)request(CompanionProtocol.PING,new CompanionProtocol.Fields()).end();
     }
     Inventory inventory()throws IOException{
         var r=request(CompanionProtocol.INVENTORY,new CompanionProtocol.Fields());int count=r.count(32),omitted=r.count(4096);List<Plugin> plugins=new ArrayList<>();Set<String> keys=new HashSet<>();

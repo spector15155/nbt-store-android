@@ -66,7 +66,12 @@ public class BluetoothSocket {
  private final java.util.UUID outgoing;
  public BluetoothSocket(){this("00:11:22:33:44:55",null);}
  public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
- public void connect(){}
+ public static volatile boolean refuseSerial;
+ public static final java.util.concurrent.CountDownLatch dun=new java.util.concurrent.CountDownLatch(1);
+ public void connect()throws java.io.IOException{
+  if(outgoing.toString().startsWith("00001103"))dun.countDown();
+  else if(refuseSerial)throw new java.io.IOException("serial unavailable");
+ }
  private final java.io.InputStream input=new java.io.InputStream(){
   public int read()throws java.io.IOException{
    synchronized(BluetoothSocket.this){try{while(!closed)BluetoothSocket.this.wait();}
@@ -106,7 +111,8 @@ class CompanionCredentials {
     "dev/nbt/workbench/CompanionClient.java": '''package dev.nbt.workbench;
 class CompanionClient {
  CompanionClient(java.io.InputStream in,java.io.OutputStream out,AutoCloseable socket,String session){}
- Object status(){return new Object();}
+ static class Status {} 
+ Status status(){return new Status();}
 }''',
 }
 DRIVER = r'''
@@ -169,6 +175,11 @@ public class ListenerDriver {
    while(wrong.isConnected() && System.nanoTime()<ignoredBy)Thread.sleep(5);
    ok(!wrong.isConnected()&&!returning.isDone(),"unselected peer was accepted");
    persistent.offer(new BluetoothSocket());returning.get(2,TimeUnit.SECONDS).close();
+   BluetoothSocket.refuseSerial=true;
+   Future<BluetoothCompanion> fallback=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
+   ok(BluetoothSocket.dun.await(2,TimeUnit.SECONDS),"DUN fallback delayed after serial refusal");
+   persistent.offer(new BluetoothSocket());
+   try(BluetoothCompanion link=fallback.get(2,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
  }

@@ -50,8 +50,17 @@ final class InlineHu {
     void install(ManagerBundle.ImportedBundle bundle){
         if(bundle==null){show("The bundled store kit is not ready.");return;}
         session.managerBundle=bundle;
-        if(journal.read().blocksInstall()){review(bundle,false,()->{if(!journal.read().blocksInstall())confirmProjection(this::installConfirmed);});return;}
+        StoreOperationState previous=journal.read();
+        if(previous.blocksInstall() && !canRecoverPreparation(previous,bundle,target())){
+            review(bundle,false,()->{if(!journal.read().blocksInstall())confirmProjection(this::installConfirmed);});
+            return;
+        }
         confirmProjection(this::installConfirmed);
+    }
+
+    private boolean canRecoverPreparation(StoreOperationState previous,ManagerBundle.ImportedBundle bundle,String current){
+        return previous.phase==StoreOperationState.Phase.MAY_HAVE_RUN && ssh.isEthernetConnection() &&
+                previous.kit.equals(bundle.digest()) && StoreReviewTarget.canAssociate(previous,current,false);
     }
 
     void startInstalled(ManagerBundle.ImportedBundle bundle){
@@ -300,19 +309,42 @@ final class InlineHu {
     }
 
     private void installConfirmed(){
-        if(session.busy||session.managerBundle==null||!ssh.isEthernetConnection()||!allowed(false))return;
+        if(session.busy||session.managerBundle==null||!ssh.isEthernetConnection())return;
         ManagerBundle.ImportedBundle selected=session.managerBundle;
+        long generation=ssh.generation();
+        String current=target();
+        StoreOperationState previous=journal.read();
+        boolean recover=canRecoverPreparation(previous,selected,current);
+        if(!recover && !allowed(false))return;
         run("Install / update store",()->{
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(
+                activity.getAssets().open("store-install/installer.bin"),
+                activity.getAssets().open("store-install/metadata.properties"));
+            if(generation!=ssh.generation() || !current.equals(target()))
+                throw new IOException("ENET changed before installation.");
+            if(recover){
+                if(!journal.read().encode().equals(previous.encode()))
+                    throw new IOException("Previous installation changed. Open Install / update again.");
+                show("Checking the interrupted installation…");
+                StoreInstaller.recoverPreparation(ssh,binary,previous.operation,ManagerSetup.newOperation(),
+                        detail->session.sessionLog.record("INSTALLATION","Preparation recovery",detail));
+                if(generation!=ssh.generation() || !current.equals(target()))
+                    throw new IOException("ENET changed during recovery. Check the installation report.");
+                journal.saveReview(previous,new StoreOperationState(StoreOperationState.Phase.BASELINE_INTACT,
+                        previous.operation,previous.kit,current));
+                session.connectionRevision++;
+            }
             String operation=ManagerSetup.newOperation();
             String receipt="operation="+operation+"\nkit="+selected.digest();
-            StoreOperationState intent=new StoreOperationState(StoreOperationState.Phase.PREPARING,operation,selected.digest(),target());
+            StoreOperationState intent=new StoreOperationState(StoreOperationState.Phase.PREPARING,operation,selected.digest(),current);
             journal.save(intent);
             if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save operation receipt; nothing sent");
             try{
-                TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-install/installer.bin"),activity.getAssets().open("store-install/metadata.properties"));
                 String supported;
                 try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+                long installStart=System.nanoTime();
                 StoreInstaller.Result result=StoreInstaller.install(ssh,selected,binary,supported,operation,this::show,report->session.sessionLog.record("INSTALLATION","Store install / update",report),()->{journal.save(intent.with(StoreOperationState.Phase.MAY_HAVE_RUN));session.connectionRevision++;});
+                session.sessionLog.elapsed("ENET store installation result "+operation,installStart);
                 journal.save(intent.with(result.installed()?StoreOperationState.Phase.COMPLETE:StoreOperationState.Phase.ALREADY_INSTALLED));
                 session.installedResult=result.installed();session.alreadyInstalledResult=!result.installed();session.resultTarget=target();session.resultGeneration=ssh.generation();
                 boolean saved=activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","COMPLETED\n"+receipt).commit();

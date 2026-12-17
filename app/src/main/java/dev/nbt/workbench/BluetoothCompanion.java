@@ -39,6 +39,8 @@ final class BluetoothCompanion implements AutoCloseable {
     private final AtomicBoolean closed=new AtomicBoolean();
     private final BluetoothSocket socket;
     private CompanionClient client;
+    private CompanionClient.Status initialStatus;
+    CompanionClient.Status initialStatus(){return initialStatus;}
     private volatile long deadline;
     private ScheduledFuture<?> watcher;
     private BluetoothCompanion(BluetoothSocket socket){this.socket=socket;}
@@ -135,6 +137,7 @@ final class BluetoothCompanion implements AutoCloseable {
             // The dial-up probe writes nothing. A refusal from the stock stack
             // can notify the agent when the serial channel is busy.
             boolean serial=attempt%2==0;
+            boolean serialUnavailable=false;
             BluetoothSocket candidate=null;
             ScheduledFuture<?> timeout=null;
             try{
@@ -154,12 +157,13 @@ final class BluetoothCompanion implements AutoCloseable {
             }catch(InterruptedException ended){
                 Thread.currentThread().interrupt();return;
             }catch(IOException|RuntimeException unavailable){
+                serialUnavailable=serial;
                 if(accepting.get() && note!=null)note.accept(serial?"readiness RFCOMM unavailable: "+unavailable.getMessage():"DUN readiness probe ended");
             }finally{
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
             }
-            if(attempt<3)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
+            if(attempt<3 && !serialUnavailable)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
         }
         if(accepting.get()){
             progress.accept(Stage.NO_REPLY);
@@ -175,7 +179,7 @@ final class BluetoothCompanion implements AutoCloseable {
         SSLContext tlsContext=BluetoothTlsStream.pinnedClientContext(new javax.net.ssl.KeyManager[]{CompanionCredentials.keyManagers(identity)},hex(lease.serverCertificateSha256()));
         BluetoothTlsStream tls=new BluetoothTlsStream(tlsContext,connection.socket.getInputStream(),connection.socket.getOutputStream(),20000);tls.startHandshake();
         connection.client=new CompanionClient(tls.getInputStream(),tls.getOutputStream(),connection,lease.session());
-        connection.client.status();return connection;
+        connection.initialStatus=connection.client.status();return connection;
         }finally{connection.deadline=0;}
     }
     @android.annotation.SuppressLint("MissingPermission")
@@ -183,7 +187,7 @@ final class BluetoothCompanion implements AutoCloseable {
         try{BluetoothDevice device=socket.getRemoteDevice();String address=device==null?null:device.getAddress();return address==null?"":address;}
         catch(RuntimeException ignored){return "";}
     }
-    <T> T call(Callable<T> operation,long timeoutMs)throws Exception{
+    synchronized <T> T call(Callable<T> operation,long timeoutMs)throws Exception{
         if(closed.get() || client==null)throw new IOException("Bluetooth disconnected");
         if(timeoutMs<1 || timeoutMs>180000)throw new IllegalArgumentException("Operation deadline");
         deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);

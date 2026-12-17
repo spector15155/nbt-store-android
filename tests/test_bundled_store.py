@@ -24,7 +24,7 @@ public final class BundledStoreTest {
             BundledStore.Loaded first = BundledStore.load(new FileInputStream(archive),
                     new FileInputStream(metadata), cache);
             if (!accept) throw new AssertionError("Expected pinned bundle rejection");
-            if (!first.version().equals("0.1.9-dev") || first.digest().length() != 64)
+            if (!first.version().equals("0.1.13-dev") || first.digest().length() != 64)
                 throw new AssertionError("Unexpected bundle metadata");
             BundledStore.Loaded again = BundledStore.load(new FileInputStream(archive),
                     new FileInputStream(metadata), cache);

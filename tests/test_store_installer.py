@@ -8,7 +8,7 @@ DIGEST=(ROOT/'app/src/main/assets/store-install/kit.sha256').read_text().strip()
 FRAME=OLD_FRAME.replace('NBTPM-MANUAL-REGISTERED-1','NBTPM-STORE-INSTALL-1').replace('END-NBTPM-MANUAL-REGISTERED','END-NBTPM-STORE-INSTALL').replace('persistent_writes_requested=1','kit_digest='+DIGEST+'\nfresh_install=0\nfiles_installed=1\npersistent_writes_requested=1')
 SESSION=shared.SESSION.replace('RecoverySession','InstallSession').replace('if(mode.equals("unknown-exit"))','if(mode.equals("unknown-exit") && command.contains("install-store "))')
 SESSION=SESSION.replace('    if(!command.startsWith(', r'''    if(command.contains("pidin -p HmiMain3D")){emit(mode.equals("ambiguous")?"123 HmiMain3D\n124 HmiMain3D\n":"123 HmiMain3D\n");return;}
-    if(command.contains("exec pidin info")){emit("Free memory: 64M\n");return;}
+    if(command.contains("exec pidin info")){throw new AssertionError("Unexpected install memory snapshot");}
     if(!command.startsWith(''')
 SESSION=SESSION.replace('     runs++;', '     runs++;\n     if(command.contains("review-store ")){if(mode.equals("unknown-review"))throw new JSchException("Review completion unknown");emit("NBTPM-STORE-REVIEW-1\\nstatus="+(mode.equals("precheck-blocked")?"blocked":"ready")+"\\nkit_digest='+DIGEST+'\\nhmi_pid=123\\nhmi_start_ns=1000000000\\nhistorical_unload=0\\npersistent_writes=0\\nruntime_requests=0\\nreason="+(mode.equals("precheck-blocked")?"PM029: Historical marker needs a new HMI":"")+"\\nEND-NBTPM-STORE-REVIEW\\n");return;}')
 a=SESSION.index('     String[] keys={');b=SESSION.index('return;',a)+len('return;')
@@ -42,15 +42,16 @@ class StoreInstallerTests(unittest.TestCase):
   sources.extend(JAVA/(name+'.java') for name in ['StoreSessionStart','StoreInstaller','StoreReview','ManagerBundle','SshClient','MemorySummary','EthernetAccess','StagingTarget','RecoveryRamTarget','TransportRamTarget','TransportProbeBinary','RegisteredStoreStart','BootstrapPreflight','QnxReadCommands','Commands','SshHostTrust','SshTrustRepository'])
   result=subprocess.run(['javac','-encoding','UTF-8','-cp',cls.cp,'-d',str(folder),*map(str,sources)],capture_output=True)
   if result.returncode:raise AssertionError(result.stderr.decode('utf-8','replace'))
- def parse(self,frame):
+ def parse(self,frame,digest=DIGEST):
   path=Path(self.temp.name)/'frame.txt';path.write_text(frame,encoding='ascii')
-  return subprocess.run(['java','-cp',self.cp,'dev.nbt.workbench.InstallFrameDriver',str(path),DIGEST],check=True,capture_output=True,text=True).stdout
+  return subprocess.run(['java','-cp',self.cp,'dev.nbt.workbench.InstallFrameDriver',str(path),digest],check=True,capture_output=True,text=True).stdout
  def invoke(self,mode):
   return subprocess.run(['java','-cp',self.cp,'dev.nbt.workbench.InstallDriver',mode,str(ROOT/'app/src/main/assets/store/manager.zip'),str(ROOT/'app/src/main/assets/store-install/installer.bin')],check=True,capture_output=True,text=True).stdout
  def test_real_preflight_refusal_is_readable_and_not_success(self):
   frame=(ROOT/'tests/fixtures/store-preflight-refused.txt').read_text(encoding='utf-8')
-  self.assertEqual(self.parse(frame),'adapter_failed')
-  self.assertEqual(self.parse(frame.replace('kit_digest='+DIGEST,'kit_digest='+'0'*64)),'REFUSED')
+  captured=next(line.split('=',1)[1] for line in frame.splitlines() if line.startswith('kit_digest='))
+  self.assertEqual(self.parse(frame,captured),'adapter_failed')
+  self.assertEqual(self.parse(frame,'0'*64),'REFUSED')
  def test_one_launch_after_nine_verified_payloads(self):
   text=self.invoke('normal');self.assertIn('COUNTS 10 2 10',text);self.assertIn('Store installed.',text);self.assertEqual(self.parse(FRAME),'complete')
  def test_manual_start_requires_current_kit_and_no_file_publication(self):

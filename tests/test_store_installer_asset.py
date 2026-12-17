@@ -25,6 +25,9 @@ class StoreInstallerAssetTests(unittest.TestCase):
  def test_shipped_store_contains_the_browser_not_the_old_button_screen(self):
     with zipfile.ZipFile(ASSETS/'store/manager.zip') as z:
         self.assertIn(b'ui-catalog',z.read('nbtpm'))
-        self.assertIn(b'installed plugins',z.read('libNpmManager.so'))
+        from xml.etree import ElementTree
+        root=ElementTree.fromstring(z.read('NpmManager.xml'))
+        rows=root.findall(".//hmiState[@id='10']/components/button[@imageModel]")
+        self.assertEqual(len(rows),32)
 
 if __name__=='__main__':unittest.main()

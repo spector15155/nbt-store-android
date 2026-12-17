@@ -43,6 +43,7 @@ public final class CompanionScreen {
     private final TextView sshLine,bluetoothLine,bluetoothStage,managerInstalled,agentVersion,operationState;
     private final Button readOverview,chooseHeadUnit,saveDiagnostics,addPackage,rememberBoot,checkBoot;
     private final TextView removalReadiness,coldStartState;
+    private String installedStoreVersion="";
     private boolean reviewRequired;
     private boolean reviewOverBluetooth;
     private boolean storeAutostartKnown,agentAutostartKnown;
@@ -174,6 +175,7 @@ public final class CompanionScreen {
     public String proxyHost(){return proxyHost.getText().toString().trim();}
     public String proxyPort(){return proxyPort.getText().toString().trim();}
     public void setManualStartAllowed(boolean allowed){manualStartAllowed=allowed;updateEnabled();}
+    void setInstalledStoreVersion(String version){installedStoreVersion=version;updateEnabled();}
     public void setOperationReviewRequired(boolean required,boolean bluetooth){
         reviewRequired=required;
         reviewOverBluetooth=bluetooth;
@@ -368,13 +370,15 @@ public final class CompanionScreen {
         tetherSettings.setEnabled(!busy);
         connectHu.setEnabled(!busy);connectHu.setText(enetConnected?"Disconnect ENET":"Connect to HU");
         boolean installAvailable=enetConnected||canInstallBluetooth();
-        installStore.setEnabled(!busy&&installAvailable);
+        boolean installed=installAvailable&&!reviewRequired&&!installedStoreVersion.isEmpty();
+        installStore.setText(installed?"Installed · "+installedStoreVersion:"Install / update store");
+        installStore.setEnabled(!busy&&installAvailable&&!installed);
         String installNote=reviewRequired?(installAvailable?"Install / update checks the saved installation first.":
                 "Reconnect over "+(reviewOverBluetooth?"Bluetooth":"ENET")+" to check the previous installation."):
                 installAvailable?"The store will ask for confirmation before making changes.":"Connect over ENET or Bluetooth to install or update.";
         if(reviewRequired&&reviewOverBluetooth&&!connected&&enetConnected)
             installNote="Reconnect over Bluetooth to confirm the result. ENET can collect a report.";
-        installHint.setText(installNote+(enetConnected?"":" Start, autostart and removal use ENET."));
+        installHint.setText(installed?"The selected version is installed.":installNote+(enetConnected?"":" Start, autostart and removal use ENET."));
         startStore.setEnabled(!busy&&enetConnected&&manualStartAllowed);
         storeAutostart.setEnabled(!busy&&enetConnected&&storeAutostartKnown);removeStoreFiles.setEnabled(!busy&&enetConnected);
         proxyHost.setEnabled(!busy&&!enetConnected);proxyPort.setEnabled(!busy&&!enetConnected);

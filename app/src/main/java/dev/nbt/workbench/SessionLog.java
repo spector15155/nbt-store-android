@@ -47,6 +47,9 @@ final class SessionLog {
         while(characters>MAX_CHARS && !entries.isEmpty()){characters-=entries.removeFirst().length();dropped++;}
         if(writer!=null && pending==null)pending=writer.schedule(this::persist,200,TimeUnit.MILLISECONDS);
     }
+    void elapsed(String stage,long startNanos){
+        record("TIMING",stage,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startNanos)+" ms");
+    }
     synchronized String snapshot(){
         return "NBT Store Installer session log\nApp: "+version+"\nExported UTC: "+Instant.now()+"\nStorage: "+persistence+"\nOlder entries discarded: "+dropped+"\nAddresses and redacted remote output may be present. No automatic sending.\n\n"+String.join("\n",entries);
     }

@@ -35,6 +35,10 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
     String runPermission(){return run("permission-check");}
     String runRegistered(){return run("registered-start");}
     String runStore(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store "+operation+" "+pid);}
+    String recoverStorePreparation(String original,int pid){
+        if(pid<1 || !original.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Invalid preparation identity");
+        return run("recover-store-preparation "+original+" "+pid);
+    }
     String runStoreReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("review-store "+operation+" "+pid);}
     String runStoreAfterReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store "+operation+" "+pid,true);}
     String runStoreStart(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("start-store "+operation+" "+pid);}

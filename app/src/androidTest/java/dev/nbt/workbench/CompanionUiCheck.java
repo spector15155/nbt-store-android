@@ -99,6 +99,14 @@ final class CompanionUiCheck {
                 install.performClick();
                 require(calls.getOrDefault("onInstallStore",0)==1,"ENET-only install did not dispatch");
                 screen.setEnetStatus(false,"ENET disconnected");screen.setConnection("Fixture Bluetooth",true,false);
+                screen.showInventory(null,false);
+                require(install.isEnabled(),"Manager installation must not depend on plugin inventory");
+                screen.setInstalledStoreVersion("0.1.13-dev");
+                require(!install.isEnabled()&&install.getText().toString().contains("0.1.13-dev"),"Installed kit should show its version");
+                screen.setOperationReviewRequired(true,true);
+                require(install.isEnabled(),"Unresolved installation must still allow review");
+                screen.setInstalledStoreVersion("");
+                screen.setOperationReviewRequired(false,false);
                 require(install.isEnabled(),"Bluetooth-only link must offer install");
                 require(!store.isEnabled()&&store.isChecked(),"Show store status read-only over Bluetooth");
                 install.performClick();
