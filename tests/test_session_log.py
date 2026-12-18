@@ -45,6 +45,25 @@ public final class SessionLogDriver {
                 require(!new String(saved,StandardCharsets.UTF_8).contains("second-button"));
                 require(log.snapshot().contains("second-button") && log.snapshot().contains("missing utility"));
             }
+            case "archive" -> {
+                var constructor=SessionLog.class.getDeclaredConstructor(File.class);
+                constructor.setAccessible(true);
+                log=constructor.newInstance(new File(args[1]));
+                log.record("SSH","long output","a".repeat(20000)+"middle-marker"+"b".repeat(20000)+"\npassword=hidden-value");
+                for(int i=0;i<180;i++)log.record("TEST","event "+i,"x".repeat(2000));
+                log.record("ERROR","last failure","end-marker");
+                var output=new java.io.ByteArrayOutputStream();
+                log.exportTo(output);
+                String saved=output.toString(StandardCharsets.UTF_8);
+                require(!log.snapshot().contains("middle-marker"));
+                require(saved.contains("middle-marker") && saved.contains("end-marker") && !saved.contains("hidden-value"));
+                SessionLog restored=constructor.newInstance(new File(args[1]));
+                restored.record("TEST","after restart","restarted");
+                output.reset();
+                restored.exportTo(output);
+                saved=output.toString(StandardCharsets.UTF_8);
+                require(saved.contains("middle-marker") && saved.contains("restarted"));
+            }
             case "persist" -> {
                 File directory=new File(args[1]);
                 var constructor=SessionLog.class.getDeclaredConstructor(File.class);constructor.setAccessible(true);
@@ -83,6 +102,7 @@ class SessionLogTests(unittest.TestCase):
     def test_overlapping_passwords_do_not_break_redaction(self):self.invoke("overlapping")
     def test_entries_and_utf8_export_are_bounded(self):self.invoke("bounds")
     def test_export_is_an_immutable_snapshot(self):self.invoke("snapshot")
+    def test_export_preserves_long_records_across_restart(self):self.invoke("archive")
     def test_private_phone_log_is_replaced_and_restored_without_credentials(self):self.invoke("persist")
 
 

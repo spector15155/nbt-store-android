@@ -79,11 +79,66 @@ public final class CatalogRepository {
 
     /** Loads stable releases and returns one newest parsable release per plugin id. */
     public List<CatalogRelease> refresh() throws IOException {
+        return loadPages(null,null);
+    }
+
+    List<CatalogRelease> load(File directory,boolean force) throws IOException {
+        File cache=new File(directory,"catalog-v1.bin");
+        long age=System.currentTimeMillis()-cache.lastModified();
+        if(!force && age>=0 && age<86400000L && cache.isFile()){
+            try{return cached(cache);}catch(IOException|RuntimeException invalid){ /* Fetch a new copy. */ }
+        }
+        File temp=null;
+        try{
+            temp=File.createTempFile("catalog-", ".tmp", directory);
+            List<CatalogRelease> releases;
+            try(DataOutputStream out=new DataOutputStream(new BufferedOutputStream(new FileOutputStream(temp)))){
+                out.writeUTF(repository);
+                releases=loadPages(null,out);
+            }
+            if(!temp.renameTo(cache))refreshSummary+=" (cache unavailable)";
+            return releases;
+        }catch(IOException unavailable){
+            if(cache.isFile()){
+                try{
+                    List<CatalogRelease> previous=cached(cache);
+                    refreshSummary="Offline cache: "+refreshSummary;
+                    return previous;
+                }catch(IOException|RuntimeException invalid){unavailable.addSuppressed(invalid);}
+            }
+            throw unavailable;
+        }finally{if(temp!=null)temp.delete();}
+    }
+
+    private List<CatalogRelease> cached(File cache)throws IOException{
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(cache)))){
+            if(!repository.equals(in.readUTF()))throw bad("Different catalog");
+            return loadPages(in,null);
+        }
+    }
+
+    private List<CatalogRelease> loadPages(DataInputStream cache,DataOutputStream output)throws IOException {
         Map<String,CatalogRelease> latest=new HashMap<>();skipped.clear();scannedReleases=0;refreshSummary="Refresh in progress";
         for(int page=1;page<=10;page++) {
             String url="https://api.github.com/repos/"+repository+"/releases?per_page=100&page="+page;
             ReleasePage parsed;
-            try(Response response=get(url); JsonReader reader=new JsonReader(new InputStreamReader(boundedCatalog(response.body().byteStream()),StandardCharsets.UTF_8))) {
+            byte[] data;
+            if(cache!=null){
+                int size=cache.readInt();
+                if(size<2 || size>2*1024*1024)throw bad("Invalid catalog page size");
+                data=new byte[size];
+                cache.readFully(data);
+            }else{
+                try(Response response=get(url);InputStream input=boundedCatalog(response.body().byteStream())){
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    byte[] buffer=new byte[8192];
+                    int count;
+                    while((count=input.read(buffer))!=-1)bytes.write(buffer,0,count);
+                    data=bytes.toByteArray();
+                }
+                if(output!=null){output.writeInt(data.length);output.write(data);}
+            }
+            try(JsonReader reader=new JsonReader(new InputStreamReader(new ByteArrayInputStream(data),StandardCharsets.UTF_8))){
                 parsed=parseReleases(reader);
             }
             scannedReleases+=parsed.count;

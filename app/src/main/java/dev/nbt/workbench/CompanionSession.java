@@ -15,16 +15,18 @@ final class CompanionSession {
     Bundle navigation;
     final Object enetOwner=new Object();
     long enetRevision=-1;
-    long checkedSshGeneration=-1;
-    long checkedLifecycleGeneration=-1;
-    long overviewRevision=-1;
     long wiredOverviewGeneration=-1;
-    boolean refreshBluetoothOverview;
     volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
     volatile String bluetoothStage="";
     volatile BluetoothCompanion.Stage bluetoothPhase;
     volatile BluetoothCompanion.Stage lastBluetoothProgress;
     volatile boolean bluetoothNeedsAttention;
+    volatile int bluetoothAttempts=1;
+    volatile long nextPing;
+    volatile boolean restartRequested;
+    String deferredArchive;
+    String bundledAgentVersion="";
+    java.util.function.Consumer<CompanionActivity> afterKitReady;
     volatile boolean bluetoothPairingProblem;
     boolean bluetoothPermissionDenied;
     volatile HuOverview lastObservedOverview=HuOverview.empty();
@@ -54,6 +56,5 @@ final class CompanionSession {
     NbtpkgArchive.Verified nbtpkg;
     volatile boolean openVerifiedPackage;
     boolean checkStartupOnBluetooth;
-    byte[] pendingLog;
 
 }

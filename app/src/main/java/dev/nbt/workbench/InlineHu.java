@@ -26,7 +26,6 @@ final class InlineHu {
     private final SshClient ssh;
     private final StoreOperationJournal journal;
     private final StoreLifecycleJournal lifecycleJournal;
-    private boolean projectionVisible;
     private String hostAddress="";
 
     InlineHu(Activity activity,WorkbenchSession session){
@@ -37,7 +36,28 @@ final class InlineHu {
 
     void connect(){
         if(session.busy||ssh.isConnected())return;
-        if(session.activationConfirmed)findSsh();else discover(true);
+        String hint=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_address","");
+        if(hint.isEmpty()){
+            discover();
+            return;
+        }
+        int generation=session.unlockGeneration;
+        Network[] route={null};
+        run("Connecting over ENET",()->{
+            Network network=ethernet();
+            LinkProperties links=activity.getSystemService(ConnectivityManager.class).getLinkProperties(network);
+            if(links!=null && session.hostTrust.snapshot().containsKey(hint+":22") &&
+                    AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links) &&
+                    !AutoDiscovery.isLocal(hint,links) &&
+                    AutoDiscovery.hasSshBanner(network,hint,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(500),this::show)){
+                route[0]=network;
+            }
+            return "";
+        },()->{
+            if(generation!=session.unlockGeneration)return;
+            if(route[0]==null)discover();
+            else signIn(hint,route[0]);
+        });
     }
 
     void disconnect(){
@@ -52,10 +72,10 @@ final class InlineHu {
         session.managerBundle=bundle;
         StoreOperationState previous=journal.read();
         if(previous.blocksInstall() && !canRecoverPreparation(previous,bundle,target())){
-            review(bundle,false,()->{if(!journal.read().blocksInstall())confirmProjection(this::installConfirmed);});
+            review(bundle,false,()->{if(!journal.read().blocksInstall())installConfirmed();});
             return;
         }
-        confirmProjection(this::installConfirmed);
+        installConfirmed();
     }
 
     private boolean canRecoverPreparation(StoreOperationState previous,ManagerBundle.ImportedBundle bundle,String current){
@@ -66,7 +86,7 @@ final class InlineHu {
     void startInstalled(ManagerBundle.ImportedBundle bundle){
         if(bundle!=null)session.managerBundle=bundle;
         if(!allowed(true))return;
-        confirmProjection(this::startInstalledConfirmed);
+        startInstalledConfirmed();
     }
     void storeAutostart(boolean enabled){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
@@ -100,7 +120,7 @@ final class InlineHu {
                 .setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires,result[0].kit())).show();
         });
     }
-    boolean checkLifecycleOnReconnect(){
+    boolean checkPendingLifecycle(){
         String target=target();
         StoreLifecycleJournal.Pending pending=lifecycleJournal.pending(target);
         if(pending==null){
@@ -158,12 +178,11 @@ final class InlineHu {
 
     void installAgent(Consumer<BluetoothCompanion.Lease> ready){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        new AlertDialog.Builder(activity).setTitle("Install Bluetooth agent?")
-            .setMessage("Installs the Bluetooth agent or replaces an older agent enrolled to this phone. Keep ENET connected while it restarts. The app will then ask you to select the paired head unit.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Install / connect",(d,w)->{
-                BluetoothCompanion.Lease[] lease={null};
-                run("Install Bluetooth agent",()->{lease[0]=CompanionBootstrap.install(activity,ssh,this::show);return "Bluetooth agent installed and this phone enrolled. Enable agent autostart to keep it available after HU restart.";},()->{if(lease[0]!=null)ready.accept(lease[0]);});
-            }).show();
+        BluetoothCompanion.Lease[] lease={null};
+        run("Install Bluetooth agent",()->{
+            lease[0]=CompanionBootstrap.install(activity,ssh,this::show);
+            return "Bluetooth agent installed.";
+        },()->{if(lease[0]!=null)ready.accept(lease[0]);});
     }
     void agentControl(String action,Consumer<CompanionClient.AgentState> ready){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect over Bluetooth or ENET first.");return;}
@@ -220,15 +239,6 @@ final class InlineHu {
             if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading startup.");
             return null;
         },()->{if(observation[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(observation[0]);});
-    }
-
-    boolean reviewOnReconnect(ManagerBundle.ImportedBundle bundle){
-        StoreOperationState receipt=journal.read();
-        if(bundle==null || !receipt.blocksInstall() || !ssh.isEthernetConnection() ||
-           !StoreReviewTarget.identified(receipt) || receipt.target.startsWith("BT:") ||
-           !StoreReviewTarget.canAssociate(receipt,target(),false))return false;
-        review(bundle,false,null);
-        return true;
     }
 
     void unload(){
@@ -292,20 +302,6 @@ final class InlineHu {
             String reason=!StoreReviewTarget.identified(receipt)?"The old receipt has no recoverable operation ID.":"Review this Bluetooth operation through its original session.";
             return report+"\n"+reason+" No operation was cleared.";
         },null);
-    }
-
-    private void confirmProjection(Runnable action){
-        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        if(projectionVisible)return;
-        projectionVisible=true;
-        long generation=ssh.generation(),confirmation=++session.confirmationGeneration;
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("Turn phone projection off first")
-            .setMessage("Turn off CarPlay and Android Auto, keep the vehicle parked and stay on a stock iDrive screen. This app cannot verify that projection is off.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Projection is off",(d,w)->{
-                if(session.busy||confirmation!=session.confirmationGeneration||ssh.generation()!=generation||!ssh.isEthernetConnection()){show("Confirmation expired or ENET changed. Nothing started.");return;}
-                session.confirmationGeneration++;action.run();
-            }).create();
-        dialog.setOnDismissListener(d->projectionVisible=false);dialog.show();
     }
 
     private void installConfirmed(){
@@ -401,28 +397,34 @@ final class InlineHu {
         return true;
     }
 
-    private void discover(boolean offerActivation){
+    private void discover(){
         if(session.busy||ssh.isConnected())return;
-        if(offerActivation)session.activationConfirmed=false;
+        session.activationConfirmed=false;
+        session.vehicleHintIdentity="";
         int generation=session.unlockGeneration;
         List<VehicleDiscovery.Vehicle> vehicles=new ArrayList<>();Network[] car={null};
         run("Identify vehicle",()->{
             Network network=ethernet();car[0]=network;
             session.sessionLog.record("ACTIVATION","Identify vehicle before SSH","UDP 6811 / TCP 6801. Port 22 is not scanned.");
             LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(network);
+            String known=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle","");
             vehicles.addAll(AutoDiscovery.vehicles(network,links,message->{
                 if(generation!=session.unlockGeneration)throw new CancellationException("Vehicle search cancelled");
                 show(message);
+            },vehicle->{
+                if(known.isEmpty())return false;
+                try{return known.equals(hex(vehicle.vin()+"\n"+vehicle.mac()));}
+                catch(Exception invalid){return false;}
             }));
             if(generation!=session.unlockGeneration||!network.equals(ethernet()))throw new IOException("Vehicle discovery cancelled or ENET changed");
-            return vehicles.isEmpty()?"No complete vehicle identity received over ENET. No activation or SSH scan was attempted.":"Vehicle identification complete. Confirm the vehicle before SSH.";
+            return vehicles.isEmpty()?"No vehicle found. Check the ENET cable.":"";
         },()->{
             if(generation!=session.unlockGeneration||vehicles.isEmpty())return;
             Consumer<VehicleDiscovery.Vehicle> choose=vehicle->{
                 if(generation!=session.unlockGeneration)return;
                 session.sessionLog.hideSecret(vehicle.vin());session.sessionLog.hideSecret(vehicle.mac());
                 try{session.vehicleHintIdentity=hex(vehicle.vin()+"\n"+vehicle.mac());}catch(Exception invalid){session.vehicleHintIdentity="";}
-                if(offerActivation)confirm(car[0],vehicle);
+                checkExistingAccess(car[0],vehicle,generation);
             };
             if(vehicles.size()==1)choose.accept(vehicles.get(0));
             else{
@@ -433,16 +435,43 @@ final class InlineHu {
         });
     }
 
-    private void confirm(Network car,VehicleDiscovery.Vehicle selected){
-        long expires=SystemClock.elapsedRealtime()+60000,confirmation=++session.confirmationGeneration;int generation=session.unlockGeneration;
-        new AlertDialog.Builder(activity).setTitle("Connect to this vehicle")
-            .setMessage("VIN: "+selected.vin()+"\nDiagnostic gateway: "+selected.gateway()+"\n\nUse existing SSH if it is already enabled. Enable access only if needed. Keep the vehicle parked.")
+    private void checkExistingAccess(Network car,VehicleDiscovery.Vehicle selected,int generation){
+        String[] available={null};
+        run("Connecting to vehicle",()->{
+            if(generation!=session.unlockGeneration || !car.equals(ethernet()))throw new IOException("ENET changed");
+            LinkProperties links=activity.getSystemService(ConnectivityManager.class).getLinkProperties(car);
+            java.util.Set<String> addresses=new java.util.LinkedHashSet<>();
+            addresses.add(selected.gateway());
+            addresses.addAll(AutoDiscovery.gatewayCandidates(links));
+            long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1500);
+            for(String address:addresses){
+                if(System.nanoTime()>=deadline)break;
+                if(AutoDiscovery.hasSshBanner(car,address,deadline,this::show)){
+                    available[0]=address;
+                    break;
+                }
+            }
+            return "";
+        },()->{
+            if(generation!=session.unlockGeneration)return;
+            if(available[0]!=null)signIn(available[0],car);
+            else offerActivation(car,selected);
+        });
+    }
+
+    private void offerActivation(Network car,VehicleDiscovery.Vehicle selected){
+        long expires=SystemClock.elapsedRealtime()+60000,confirmation=++session.confirmationGeneration;
+        int generation=session.unlockGeneration;
+        boolean known=!session.vehicleHintIdentity.isEmpty() && session.vehicleHintIdentity.equals(
+                activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle",""));
+        new AlertDialog.Builder(activity).setTitle("Enable SSH?")
+            .setMessage((known?"":"VIN: "+selected.vin()+"\n")+"SSH did not respond. Enable it using the online service?")
             .setNegativeButton("Cancel",null)
-            .setPositiveButton("Use existing access",(dialog,which)->{
-                if(confirmation!=session.confirmationGeneration||generation!=session.unlockGeneration||SystemClock.elapsedRealtime()>expires){show("Vehicle confirmation expired. Identify the vehicle again.");return;}
-                session.confirmationGeneration++;session.activationConfirmed=true;findSsh();
+            .setNeutralButton("Find another address",(dialog,which)->{
+                if(generation==session.unlockGeneration && confirmation==session.confirmationGeneration &&
+                        SystemClock.elapsedRealtime()<=expires)findSsh();
             })
-            .setNeutralButton("Enable SSH",(dialog,which)->{
+            .setPositiveButton("Enable SSH",(dialog,which)->{
                 if(confirmation!=session.confirmationGeneration||SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Confirmation expired or connection changed. Identify the vehicle again.");return;}
                 session.confirmationGeneration++;session.unlocking=true;
                 final String relayHost;final int relayPort;
@@ -456,7 +485,7 @@ final class InlineHu {
                     synchronized(session){if(generation!=session.unlockGeneration)throw new IOException("SSH activation cancelled");session.activeUnlock=unlock;}
                     try{return unlock.enable(car,online,selected.gateway(),selected.diag(),selected.mac(),selected.vin(),this::show,relayHost,relayPort);}
                     finally{unlock.close();session.activeUnlock=null;}
-                },()->{session.activationConfirmed=true;findAfter(car,selected,generation);});
+                },()->{if(generation==session.unlockGeneration){session.activationConfirmed=true;findAfter(car,selected,generation);}});
             }).show();
     }
 
@@ -467,7 +496,7 @@ final class InlineHu {
             LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(car);
             found.addAll(AutoDiscovery.sshAfterActivation(car,links,selected.gateway(),session.activationConfirmed,this::show));
             return found.isEmpty()?"SSH was enabled, but no banner was found yet. Try Connect to HU again. Activation will not be repeated automatically.":"SSH is available. Connecting...";
-        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0));});
+        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0),car);});
     }
 
     private void findSsh(){
@@ -486,11 +515,13 @@ final class InlineHu {
             else if(generation==session.unlockGeneration&&found.size()>1)new AlertDialog.Builder(activity).setTitle("Choose your HU SSH address").setItems(found.toArray(new String[0]),(d,i)->{if(generation==session.unlockGeneration)signIn(found.get(i));}).setNegativeButton("Cancel",null).show();});
     }
 
-    private void signIn(String address){
+    private void signIn(String address){signIn(address,null);}
+
+    private void signIn(String address,Network route){
         hostAddress=address;
         ConnectionDefaults.Credentials credentials=ConnectionDefaults.credentials(false,"","");
         session.sessionLog.hideSecret(credentials.password());
-        connectSsh(address,22,credentials,"",true,session.unlockGeneration,null);
+        connectSsh(address,22,credentials,"",true,session.unlockGeneration,route);
     }
 
     private void connectSsh(String address,int sshPort,ConnectionDefaults.Credentials credentials,String manual,boolean compatibility,int generation,Network requiredNetwork){
@@ -507,7 +538,7 @@ final class InlineHu {
                 if(generation!=session.unlockGeneration||!selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
                 session.hostTrust.remember(endpoint,ssh.verifiedFingerprint());session.connectionRevision++;
                 if(!session.vehicleHintIdentity.isEmpty())activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("ssh_hint_vehicle",session.vehicleHintIdentity).putString("ssh_hint_address",address).apply();
-                return "Connected over ENET. Ready to install or update the store.";
+                return "ENET connected";
             }catch(SshClient.HostKeyRequired e){challenge[0]=e;session.sshNetwork=null;return "New HU SSH key. Confirm it once to continue.";}
             catch(Exception e){ssh.close();session.sshNetwork=null;throw e;}
         },()->{

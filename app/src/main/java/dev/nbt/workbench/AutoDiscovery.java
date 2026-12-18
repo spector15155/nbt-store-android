@@ -65,6 +65,10 @@ public final class AutoDiscovery {
         return vehicles(network,links,message->{});
     }
     public static List<VehicleDiscovery.Vehicle> vehicles(Network network,LinkProperties links,java.util.function.Consumer<String> progress)throws Exception{
+        return vehicles(network,links,progress,vehicle->false);
+    }
+    static List<VehicleDiscovery.Vehicle> vehicles(Network network,LinkProperties links,
+            java.util.function.Consumer<String> progress,java.util.function.Predicate<VehicleDiscovery.Vehicle> remembered)throws Exception{
         requireIpv4(network, links);
         List<Inet4Address> broadcasts = broadcasts(links);
         if (broadcasts.isEmpty()) throw new IllegalStateException("No usable IPv4 broadcast address on this network");
@@ -108,6 +112,7 @@ public final class AutoDiscovery {
                         if (found.size() >= 32)
                             throw new IllegalStateException("More than 32 vehicles answered discovery");
                         found.put(address, vehicle);
+                        if(found.size()==1 && remembered.test(vehicle))break;
                     }
                 } catch (IllegalArgumentException malformed) {
                     progress.accept("Rejected incomplete/invalid vehicle identity from "+address);

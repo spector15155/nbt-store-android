@@ -97,6 +97,15 @@ final class BluetoothCompanion implements AutoCloseable {
         AtomicBoolean accepting=new AtomicBoolean(true);
         AtomicReference<BluetoothSocket> outgoing=new AtomicReference<>();
         BluetoothDevice paired=remote;
+        // Each attempt includes one serial signal and its dial-up fallback.
+        // Leave enough time for the HU to initiate its reverse connection.
+        if(paired!=null)clock.schedule(()->{
+            if(accepting.get() && LISTENING.compareAndSet(server,null)){
+                progress.accept(Stage.NO_REPLY);
+                if(note!=null)note.accept("No return link after readiness signals");
+                try{server.close();}catch(IOException ignored){}
+            }
+        },22,TimeUnit.SECONDS);
         Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note,progress));
         BluetoothSocket accepted;
         try{
@@ -133,7 +142,7 @@ final class BluetoothCompanion implements AutoCloseable {
     private static void signalReady(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
                                     AtomicReference<BluetoothSocket> outgoing,Consumer<String> note,Consumer<Stage> progress){
         progress.accept(Stage.SIGNALING);
-        for(int attempt=0;attempt<4 && accepting.get();attempt++){
+        for(int attempt=0;attempt<2 && accepting.get();attempt++){
             // The dial-up probe writes nothing. A refusal from the stock stack
             // can notify the agent when the serial channel is busy.
             boolean serial=attempt%2==0;
@@ -163,11 +172,7 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
             }
-            if(attempt<3 && !serialUnavailable)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
-        }
-        if(accepting.get()){
-            progress.accept(Stage.NO_REPLY);
-            if(note!=null)note.accept("no return link after readiness signals; use Check Bluetooth to try again");
+            if(attempt<1 && !serialUnavailable)try{Thread.sleep(5000);}catch(InterruptedException ended){Thread.currentThread().interrupt();return;}
         }
     }
     private static void closeSocket(BluetoothSocket socket){

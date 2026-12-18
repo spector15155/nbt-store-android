@@ -69,7 +69,10 @@ public final class CompanionCredentials {
                 .setCertificateNotBefore(start.getTime())
                 .setCertificateNotAfter(end.getTime())
                 .setKeySize(2048)
-                .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256, android.security.keystore.KeyProperties.DIGEST_SHA384)
+                // Conscrypt hashes the handshake before calling the KeyStore signer.
+                .setDigests(android.security.keystore.KeyProperties.DIGEST_NONE,
+                        android.security.keystore.KeyProperties.DIGEST_SHA256,
+                        android.security.keystore.KeyProperties.DIGEST_SHA384)
                 .setSignaturePaddings(android.security.keystore.KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, android.security.keystore.KeyProperties.SIGNATURE_PADDING_RSA_PSS)
                 .setUserAuthenticationRequired(false)
                 .build();
@@ -91,9 +94,22 @@ public final class CompanionCredentials {
     /** Explicit installed-agent enrollment replaces a short-lived debug certificate. */
     public static synchronized Identity createPersistent(Context context)throws GeneralSecurityException{
         Identity identity=get(context);
-        if(identity!=null&&identity.certificate.getNotAfter().getTime()>System.currentTimeMillis()+365L*86400000)return identity;
-        if(identity!=null)forget(context);
-        return create(context);
+        if(identity!=null && identity.certificate.getNotAfter().getTime()<=System.currentTimeMillis()+365L*86400000){
+            forget(context);
+            identity=null;
+        }
+        Identity selected=identity==null?create(context):identity;
+        try {
+            Signature signer=Signature.getInstance("NONEwithRSA");
+            signer.initSign(new FixedClientKeyManager(selected).getPrivateKey(selected.alias));
+            signer.update("NBT Store TLS signing check".getBytes(StandardCharsets.US_ASCII));
+            signer.sign();
+        } catch(GeneralSecurityException failure) {
+            throw new GeneralSecurityException(identity==null
+                    ? "Android KeyStore could not sign the Bluetooth connection check."
+                    : "This phone key cannot sign Bluetooth connections. Over ENET, use Remove agent, then Install / connect agent.",failure);
+        }
+        return selected;
     }
 
     /** Returns null when no usable temporary identity is stored. */

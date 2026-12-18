@@ -15,18 +15,26 @@ final class SessionLog {
     private int characters;private long dropped;private String version="unknown";
     private final File destination;
     private final ScheduledExecutorService writer;
-    private ScheduledFuture<?> pending;
+    private static final long FILE_LIMIT=8L*1024*1024;
+    private volatile boolean archiveFailed;
+    private boolean newProcess=true;
     private String persistence="memory only";
     SessionLog(){destination=null;writer=null;}
     private SessionLog(File directory){
         destination=new File(directory,"session.log");
         writer=Executors.newSingleThreadScheduledExecutor(r->{Thread thread=new Thread(r,"session-log-writer");thread.setDaemon(true);return thread;});
         try{
-            if(destination.isFile() && destination.length()<=MAX_EXPORT){
-                byte[] data=java.nio.file.Files.readAllBytes(destination.toPath());
-                String previous=sanitize(new String(data,StandardCharsets.UTF_8));
-                if(previous.length()>MAX_CHARS/2)previous="[previous history shortened]\n"+previous.substring(previous.length()-MAX_CHARS/2);
-                entries.add("--- Previous process history ---\n"+previous+"\n--- Current process ---\n");characters=entries.peek().length();
+            if(destination.isFile()){
+                try(RandomAccessFile saved=new RandomAccessFile(destination,"r")){
+                    int size=(int)Math.min(saved.length(),MAX_CHARS/2);
+                    saved.seek(saved.length()-size);
+                    byte[] data=new byte[size];
+                    saved.readFully(data);
+                    String previous=new String(data,StandardCharsets.UTF_8);
+                    if(saved.length()>size)previous=previous.substring(previous.indexOf('\n')+1);
+                    entries.add("--- Previous process history ---\n"+sanitize(previous)+"\n--- Current process ---\n");
+                    characters=entries.peek().length();
+                }
             }
             persistence="private phone storage (best effort)";
         }catch(Exception e){persistence="previous log could not be read";}
@@ -38,6 +46,11 @@ final class SessionLog {
     synchronized void hideSecret(String value){if(value!=null && !value.isEmpty())secrets.add(value);}
     synchronized void record(String category,String label,String detail){
         String entry=Instant.now()+" "+sanitize("["+category+"] "+label+"\n"+(detail==null?"":detail))+"\n";
+        if(writer!=null){
+            String complete=(newProcess?"\n--- App "+version+" started ---\n":"")+entry;
+            newProcess=false;
+            writer.execute(()->append(complete));
+        }
         if(entry.length()>MAX_ENTRY){
             String marker="\n[entry truncated: middle omitted; beginning and end retained]\n";
             int head=(MAX_ENTRY-marker.length())/2,tail=MAX_ENTRY-marker.length()-head;
@@ -45,7 +58,6 @@ final class SessionLog {
         }
         entries.add(entry);characters+=entry.length();
         while(characters>MAX_CHARS && !entries.isEmpty()){characters-=entries.removeFirst().length();dropped++;}
-        if(writer!=null && pending==null)pending=writer.schedule(this::persist,200,TimeUnit.MILLISECONDS);
     }
     void elapsed(String stage,long startNanos){
         record("TIMING",stage,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-startNanos)+" ms");
@@ -68,15 +80,48 @@ final class SessionLog {
         text=text.replaceAll("(?i)\\b[A-HJ-NPR-Z0-9]{17}\\b","[VIN REDACTED]");
         return text.replaceAll("[\\p{Cntrl}&&[^\\n\\r\\t]]","?");
     }
-    private void persist(){
-        String text;synchronized(this){pending=null;text=snapshot();}
-        File temporary=new File(destination.getParentFile(),"session.log.tmp");
+    private File previousFile(){
+        return new File(destination.getParentFile(),"session.previous.log");
+    }
+
+    private void append(String entry){
+        byte[] data=entry.getBytes(StandardCharsets.UTF_8);
         try{
-            byte[] data=text.getBytes(StandardCharsets.UTF_8);if(data.length>MAX_EXPORT)throw new IOException("Log exceeds persistence limit");
-            try(FileOutputStream output=new FileOutputStream(temporary)){output.write(data);output.getFD().sync();}
-            try{java.nio.file.Files.move(temporary.toPath(),destination.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING,java.nio.file.StandardCopyOption.ATOMIC_MOVE);}
-            catch(java.nio.file.AtomicMoveNotSupportedException e){java.nio.file.Files.move(temporary.toPath(),destination.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);}
-            synchronized(this){persistence="private phone storage (best effort)";}
-        }catch(Exception e){synchronized(this){persistence="private save failed; export in-memory log before closing";}}
+            if(destination.length()>0 && destination.length()+data.length>FILE_LIMIT){
+                java.nio.file.Files.move(destination.toPath(),previousFile().toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            try(FileOutputStream file=new FileOutputStream(destination,true)){
+                file.write(data);
+            }
+        }catch(IOException failure){
+            archiveFailed=true;
+            synchronized(this){persistence="Archive incomplete. Recent entries are in memory.";}
+        }
+    }
+
+    // Queue the export after pending writes so the last failure is included.
+    void exportTo(OutputStream output)throws IOException{
+        if(writer==null){output.write(bytes());return;}
+        Future<Void> export=writer.submit(()->{
+            File previous=previousFile();
+            String header="NBT Store session log\nExported UTC: "+Instant.now()+
+                    "\nRetention: two 8 MiB files. Older records may have expired.\n";
+            output.write(header.getBytes(StandardCharsets.UTF_8));
+            if(previous.isFile())java.nio.file.Files.copy(previous.toPath(),output);
+            if(destination.isFile())java.nio.file.Files.copy(destination.toPath(),output);
+            if(archiveFailed || !destination.isFile()){
+                output.write("\nArchive incomplete. Recent events follow.\n".getBytes(StandardCharsets.UTF_8));
+                output.write(bytes());
+            }
+            return null;
+        });
+        try{export.get();}
+        catch(InterruptedException interrupted){
+            Thread.currentThread().interrupt();
+            throw new IOException("Log export interrupted",interrupted);
+        }catch(ExecutionException failure){
+            throw new IOException("Could not save the session log",failure.getCause());
+        }
     }
 }
