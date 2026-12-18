@@ -24,11 +24,13 @@ final class InlineHu {
     private final Activity activity;
     private final WorkbenchSession session;
     private final SshClient ssh;
+    private final Runnable afterChange;
     private final StoreOperationJournal journal;
     private final StoreLifecycleJournal lifecycleJournal;
     private String hostAddress="";
 
-    InlineHu(Activity activity,WorkbenchSession session){
+    InlineHu(Activity activity,WorkbenchSession session,Runnable afterChange){
+        this.afterChange=afterChange;
         this.activity=activity;this.session=session;this.ssh=session.ssh;
         this.journal=new StoreOperationJournal(activity.getApplicationContext());
         this.lifecycleJournal=new StoreLifecycleJournal(activity.getApplicationContext());
@@ -120,14 +122,10 @@ final class InlineHu {
                 .setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires,result[0].kit())).show();
         });
     }
-    boolean checkPendingLifecycle(){
+    boolean checkPendingLifecycle(Runnable refresh){
         String target=target();
         StoreLifecycleJournal.Pending pending=lifecycleJournal.pending(target);
-        if(pending==null){
-            if(!lifecycleJournal.awaitingRemoval(target))return false;
-            checkRemoval(false);
-            return true;
-        }
+        if(pending==null)return false;
         long generation=ssh.generation();
         run("Checking previous store action",()->{
             try{
@@ -140,7 +138,7 @@ final class InlineHu {
                 recordLifecycle("Operation "+pending.operation()+": "+e.getMessage());
                 throw new IOException("Previous store action is still unconfirmed. "+e.getMessage(),e);
             }
-        },null);
+        },refresh);
         return true;
     }
     private TransportProbeBinary.Verified lifecycleAsset()throws Exception{
@@ -173,9 +171,16 @@ final class InlineHu {
             StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,removalKit,this::show,this::recordLifecycle);
             finishLifecycle(target,pending,result);
             return result.summary();
-        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);});
+        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);else afterChange.run();});
     }
 
+    void startAgent(String enrollment,Runnable ready){
+        if(session.busy || !ssh.isEthernetConnection()){show("Connect over ENET first.");return;}
+        run("Starting Bluetooth agent",()->{
+            InstalledAgentControl.start(ssh,enrollment);
+            return "Bluetooth agent started.";
+        },ready);
+    }
     void installAgent(Consumer<BluetoothCompanion.Lease> ready){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         BluetoothCompanion.Lease[] lease={null};
@@ -217,6 +222,10 @@ final class InlineHu {
                     catch(Exception unavailable){}
                 }
                 result[0]=new HuOverview(store.kit(),store.status(),details.exitCode()==52?"Absent":"Unreported",autostart,false);
+            }
+            if(result[0].storeKit().isEmpty() && generation==ssh.generation()){
+                SshClient.Result presence=ssh.execute(CompanionRamTarget.storePresence(remote),null,5000);
+                if(presence.exitCode()==0 && presence.output().trim().equals("absent"))result[0]=result[0].withoutStore();
             }
             if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading HU details");
             return null;
@@ -353,7 +362,7 @@ final class InlineHu {
                 String message="Installation stopped. "+error.getMessage()+"\nNo automatic retry or HU restart.";
                 show(message);throw error;
             }
-        },null);
+        },afterChange);
     }
 
     private void startInstalledConfirmed(){
@@ -370,7 +379,7 @@ final class InlineHu {
             journal.save(new StoreOperationState(StoreOperationState.Phase.COMPLETE,operation,kit,target()));
             activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","ACKNOWLEDGED\n"+receipt).commit();
             return result;
-        },null);
+        },afterChange);
     }
 
     private String[] proxy()throws IOException{

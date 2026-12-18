@@ -3,7 +3,28 @@ package dev.nbt.workbench;
 import java.io.IOException;
 
 /** Read-only state observed on the connected head unit. */
-record HuOverview(String storeKit,String storeAutostart,String agentVersion,String agentAutostart,boolean bootObserved) {
+record HuOverview(String storeKit,String storeAutostart,String agentVersion,String agentAutostart,boolean bootObserved,boolean storeAbsent) {
+    HuOverview(String kit,String storeAuto,String agent,String agentAuto,boolean boot){
+        this(kit,storeAuto,agent,agentAuto,boot,false);
+    }
+    HuOverview withoutStore(){
+        return new HuOverview("","unknown",agentVersion,agentAutostart,bootObserved,true);
+    }
+    enum Version { UNKNOWN, ABSENT, OLDER, CURRENT, NEWER }
+
+    static Version compare(String installed,String bundled){
+        if("Absent".equals(installed))return Version.ABSENT;
+        String format="[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,9}(-dev)?";
+        if(installed==null || bundled==null || !installed.matches(format) || !bundled.matches(format))return Version.UNKNOWN;
+        String[] left=installed.split("[.-]"),right=bundled.split("[.-]");
+        for(int i=0;i<3;i++){
+            int cmp=Integer.compare(Integer.parseInt(left[i]),Integer.parseInt(right[i]));
+            if(cmp!=0)return cmp>0?Version.NEWER:Version.OLDER;
+        }
+        if(left.length==right.length)return Version.CURRENT;
+        return left.length<right.length?Version.NEWER:Version.OLDER;
+    }
+
     static HuOverview empty(){return new HuOverview("","unknown","","unknown",false);}
 
     static HuOverview parse(String reply)throws IOException{

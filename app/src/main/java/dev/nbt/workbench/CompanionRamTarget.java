@@ -25,6 +25,27 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
         if(!name.equals("agent")||!clientPin.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Agent enrollment");
         return command(owned()+metadata(path(),size,false)+"chmod 700 "+quote(path())+"\n"+metadata(path(),size,true)+"LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(path())+" install "+session+" "+clientPin+" 0\n");
     }
+    static String storePresence(boolean remote){
+        CompanionRamTarget reader=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
+        return reader.command("""
+                base=/fs/sda0/opt
+                plugins=$base/hmi/ID5/data/ro/Plugins
+                [ -x "$base" ] && [ -x "$plugins" ] || exit 53
+                for dir in "$plugins/NpmManager" "$base/nbtpm"; do
+                    [ ! -L "$dir" ] || exit 53
+                    if [ -e "$dir" ]; then
+                        [ -d "$dir" ] && [ -x "$dir" ] || exit 53
+                    fi
+                done
+                for file in "$plugins/NpmManager/libNpmManager.so" "$plugins/NpmManager/NpmManager.manifest" \
+                        "$plugins/NpmManager/NpmManager.xml" "$plugins/NpmManager/NpmManager_ALL_Texts.zip" \
+                        "$plugins/NpmManager/NpmManager_ALL_Images.zip" "$base/nbtpm/nbtpm-inspect" \
+                        "$base/nbtpm/nbtpm" "$base/nbtpm/nbtpm-boot-guard" "$base/nbtpm/bootstrap.npm"; do
+                    if [ -e "$file" ] || [ -L "$file" ]; then echo present; exit 0; fi
+                done
+                echo absent
+                """);
+    }
     static String installedControl(boolean remote,String action){
         if(!action.matches("status|enable|disable|remove|start-installed|details|startup"))throw new IllegalArgumentException("Agent action");
         String executable="/fs/sda1/opt/nbtpm-bt/agent";

@@ -32,15 +32,32 @@ public class InstalledAgentDriver {
   enet=new SshClient();enet.reply=state(false,false);enet.changed=true;try{InstalledAgentControl.execute(enet,"remove");throw new AssertionError("changed ENET accepted");}catch(IOException expected){checks++;}
   String command=CompanionRamTarget.installedControl(true,"remove");ok(command.startsWith("on -f /net/hu-omap"));ok(command.contains("/fs/sda1/opt/nbtpm-bt/agent"));
   try{CompanionRamTarget.installedControl(false,"remove; injected");throw new AssertionError("arbitrary shell accepted");}catch(IllegalArgumentException expected){checks++;}
+  SshClient launch=new SshClient();
+  String session="a".repeat(32);
+  launch.reply="NBTPM-BT-START-1\n"+session+"\n123\n0\nEND-NBTPM-BT-START\n";
+  launch.lease="NBTPM-BT-LEASE-1\n"+session+"\n123\n0\nwaiting\nReady\n";
+  InstalledAgentControl.start(launch,session);
+  ok(launch.starts==1 && launch.sent.contains("-status"));
+  try{InstalledAgentControl.start(launch,"b".repeat(32));throw new AssertionError("Wrong enrollment");}
+  catch(IOException expected){checks++;}
+  launch.lease=launch.lease.replace("waiting","failed");
+  try{InstalledAgentControl.start(launch,session);throw new AssertionError("Failed process");}
+  catch(IOException expected){checks++;}
+  ok(HuOverview.compare("0.2.15-dev","0.2.9-dev")==HuOverview.Version.NEWER);
+  ok(HuOverview.compare("0.2.15","0.2.15-dev")==HuOverview.Version.NEWER);
+  ok(HuOverview.compare("0.2.9-dev","0.2.15-dev")==HuOverview.Version.OLDER);
+  ok(HuOverview.compare("Unreported","0.2.15-dev")==HuOverview.Version.UNKNOWN);
+  ok(HuOverview.compare("Absent","0.2.15-dev")==HuOverview.Version.ABSENT);
+  ok(HuOverview.compare("0.2.15-dev","0.2.15-dev")==HuOverview.Version.CURRENT);
   System.out.println(checks+" installed agent / SSH protocol checks passed");
  }
 }
 class SshClient {
  interface CompanionTransfer {String upload();String readback();}
  record Result(int exitCode,String output,String stderr){}
- String reply,sent;long generation;boolean changed;
+ String reply,sent,lease;int starts;long generation;boolean changed;
  void requireWiredInstall(){}long generation(){return generation;}boolean isEthernetConnection(){return true;}
- Result execute(String command,Object input,int timeout){if(command.equals("NODE"))return new Result(0,"QNX\nhu-omap\n","");sent=command;if(changed)generation++;return new Result(0,reply,"");}
+ Result execute(String command,Object input,int timeout){if(command.equals("NODE"))return new Result(0,"QNX\nhu-omap\n","");sent=command;if(command.contains("start-installed"))starts++;if(command.contains("-status"))return new Result(0,lease,"");if(changed)generation++;return new Result(0,reply,"");}
 }
 class BootstrapPreflight {static final String ROOT_CHECK="",NODE_PROBE="NODE";static String omapCommand(String output){return "direct";}}
 class QnxReadCommands {static boolean throughOmap(String route){return false;}}
@@ -50,6 +67,6 @@ class InstalledAgentTests(unittest.TestCase):
  def test_bluetooth_commands_and_native_lifecycle_results(self):
     with tempfile.TemporaryDirectory() as temp:
         folder=Path(temp);source=folder/'InstalledAgentDriver.java';source.write_text(DRIVER)
-        subprocess.run(['javac','--release','17','-d',temp,str(source),*[str(JAVA/(name+'.java')) for name in ('CompanionClient','CompanionProtocol','CompanionRamTarget','InstalledAgentControl')]],check=True,timeout=30)
+        subprocess.run(['javac','--release','17','-d',temp,str(source),*[str(JAVA/(name+'.java')) for name in ('CompanionClient','CompanionProtocol','CompanionRamTarget','InstalledAgentControl','HuOverview','StoreBaseline')]],check=True,timeout=30)
         subprocess.run(['java','-cp',temp,'dev.nbt.workbench.InstalledAgentDriver'],check=True,timeout=10)
 if __name__=='__main__':unittest.main()

@@ -15,6 +15,7 @@ final class CompanionSession {
     Bundle navigation;
     final Object enetOwner=new Object();
     long enetRevision=-1;
+    long renderedRoute=-1;
     long wiredOverviewGeneration=-1;
     volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
     volatile String bluetoothStage="";
@@ -24,6 +25,11 @@ final class CompanionSession {
     volatile int bluetoothAttempts=1;
     volatile long nextPing;
     volatile boolean restartRequested;
+    volatile boolean agentStopped;
+    volatile boolean refreshAfterAction;
+    volatile int listenerRevision;
+    long pausedAt;
+    volatile boolean bluetoothOverviewRead;
     String deferredArchive;
     String bundledAgentVersion="";
     java.util.function.Consumer<CompanionActivity> afterKitReady;

@@ -26,6 +26,18 @@ final class CompanionBootstrap {
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+        check(ssh,generation);
+        SshClient.Result details=ssh.execute(CompanionRamTarget.installedControl(remote,"details"),null,15000);
+        if(details.exitCode()==0){
+            String installed=HuOverview.parse(details.output()).agentVersion();
+            java.util.Properties metadata=new java.util.Properties();
+            try(java.io.InputStream input=context.getAssets().open("companion/metadata.properties")){metadata.load(input);}
+            HuOverview.Version version=HuOverview.compare(installed,metadata.getProperty("version"));
+            if(version==HuOverview.Version.NEWER)throw new IOException("A newer agent is installed. Update the phone app.");
+            if(version==HuOverview.Version.UNKNOWN)throw new IOException("Cannot verify agent version. Refresh HU details.");
+        }else if(details.exitCode()!=52){
+            throw new IOException("Cannot verify installed agent: "+details.stderr());
+        }
         String session=ManagerSetup.newOperation();byte[] certificate=identity.certificatePem.getBytes(StandardCharsets.US_ASCII);
         CompanionRamTarget binary=new CompanionRamTarget(session,remote,"agent",agent.sha256(),agent.bytes().length);
         CompanionRamTarget enrollment=new CompanionRamTarget(session,remote,"client.pem",CompanionAgentAsset.hex(MessageDigest.getInstance("SHA-256").digest(certificate)),certificate.length);

@@ -25,6 +25,15 @@ final class StatusText {
         };
     }
 
+    private static String agentError(String text){
+        if(text.contains("another phone") || text.contains("different phone"))return "Agent paired with a different phone. Check enrollment over ENET. (BT011)";
+        if(text.contains("has not stopped") || text.contains("cannot stop"))return "Agent is still running. Retry Stop before removal. (BT011)";
+        if(text.contains("firmware"))return "Check the HU firmware and agent enrollment. (BT011)";
+        if(text.contains("launch") || text.contains("start installed"))return "Agent could not start. Check the log in Tools. (BT011)";
+        if(text.contains("running") || text.contains("lease"))return "Agent is busy. Wait and refresh its status. (BT011)";
+        return "Agent action failed. Open Tools for details. (BT011)";
+    }
+
     static String summary(String message,boolean failure){
         String text=message.strip();
         String lower=text.toLowerCase(Locale.ROOT);
@@ -34,7 +43,7 @@ final class StatusText {
             return switch(id){
                 case "PM029" -> "Close NBT Store on iDrive and retry. If it persists, restart the HU. (PM029)";
                 case "PM028" -> "Could not change autostart. Refresh HU details and retry. (PM028)";
-                case "BT011" -> "Check the agent and phone pairing over ENET. (BT011)";
+                case "BT011" -> agentError(lower);
                 default -> "Operation stopped ("+id+"). See Tools for details.";
             };
         }
