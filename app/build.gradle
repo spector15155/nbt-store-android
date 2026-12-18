@@ -2,7 +2,7 @@ plugins { id 'com.android.application' }
 android {
  namespace 'dev.nbt.workbench'
  compileSdk 35
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 118; versionName '0.17.25-dev'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 119; versionName '0.17.26-dev'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {

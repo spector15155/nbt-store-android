@@ -45,16 +45,21 @@ final class StoreInstaller {
             executed=false;result=null;
             progress.accept("Checking and transferring the selected store to temporary HU RAM...");
             long transferStart=System.nanoTime();
+            long total=0,verified=0;
+            for(File payload:kit.files())total+=payload.length();
             for(File file:kit.files()){
                 check(ssh,generation);if(file.length()<1 || file.length()>1024*1024)throw new IOException("Store payload exceeds the RAM transfer limit");
                 byte[] bytes=Files.readAllBytes(file.toPath());if(bytes.length!=file.length() || bytes.length>1024*1024)throw new IOException("Store payload changed");
                 RecoveryRamTarget target=new RecoveryRamTarget(operation,remote,hex(bytes),bytes.length,file.getName());
                 payloads.add(target);claim(ssh.execute(target.create(),null,15000));
-                progress.accept("Transferring and verifying "+file.getName());ssh.uploadRecoveryProbe(bytes,target);
+                progress.accept("Transfer · "+(verified*100/total)+"% · "+file.getName());
+                ssh.uploadRecoveryProbe(bytes,target);
+                verified+=bytes.length;
+                progress.accept("Transfer · "+(verified*100/total)+"%");
             }
             record.accept("ENET store payload transfer "+operation+": "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-transferStart)+" ms");
             check(ssh,generation);ManagerBundle.revalidate(kit);
-            progress.accept("Checking HU and inactive store, saving the previous version, installing files and sending one trial launch. Keep ENET connected.");
+            progress.accept("Installing · Waiting for the HU");
             beforeExecution.save();
             long nativeStart=System.nanoTime();
             executed=true;result=ssh.execute(launcher.runStoreAfterReview(pid),null,120000);check(ssh,generation);

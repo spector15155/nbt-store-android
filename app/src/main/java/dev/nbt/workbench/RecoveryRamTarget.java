@@ -26,6 +26,17 @@ record RecoveryRamTarget(String operation,boolean remote,String sha256,int size,
             "[ \"$(cat '"+claim()+"')\" = '"+identity()+"' ] || exit 49\n";}
     private String command(String phase,String body){return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(prefix(phase)+body);}
     String create(){return command("claim","[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] && [ ! -e '"+claim()+"' ] && [ ! -L '"+claim()+"' ] || exit 50\nset -C\necho '"+identity()+"' > '"+claim()+"'\n"+owned()+"echo NBTPM-RAM-CLAIMED-1\n");}
+    String stageExisting(){
+        if(payloadName==null)throw new IllegalStateException("Only store payloads can be reused");
+        int index=java.util.Arrays.asList(QnxReadCommands.INSTALLED_NAMES).indexOf(payloadName);
+        String src=QnxReadCommands.installedPath(index);
+        return command("reuse",owned()+
+                "command -v sha256sum >/dev/null 2>&1 || { echo UNSUPPORTED; exit 0; }\n"+
+                "[ -f '"+src+"' ] && [ ! -L '"+src+"' ] || exit 0\n"+
+                "m=$(ls -ldn '"+src+"') || exit 0; set -- $m\n[ \"$3\" = 0 ] && [ \"$5\" = "+size+" ] || exit 0\n"+
+                "sum=$(sha256sum '"+src+"') || exit 0; set -- $sum\n[ \"$1\" = '"+sha256+"' ] || exit 0\n"+
+                "[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] || exit 50\nset -C\ncat '"+src+"' > '"+path()+"'\necho REUSED\n");
+    }
     String upload(){return command("upload",owned()+"[ ! -e '"+path()+"' ] && [ ! -L '"+path()+"' ] || exit 50\nset -C\nexec cat > '"+path()+"'\n");}
     String readback(){return command("readback",owned()+metadata(path(),"-rw-------|nrw-------",Integer.toString(size))+"exec cat '"+path()+"'\n");}
     String run(){return runArguments("probe");}

@@ -15,6 +15,7 @@ final class CompanionSession {
     Bundle navigation;
     final Object enetOwner=new Object();
     long enetRevision=-1;
+    String lastHost="";
     long renderedRoute=-1;
     long wiredOverviewGeneration=-1;
     volatile HuOverview wiredOverview=HuOverview.empty(),bluetoothOverview=HuOverview.empty();
@@ -22,6 +23,7 @@ final class CompanionSession {
     volatile BluetoothCompanion.Stage bluetoothPhase;
     volatile BluetoothCompanion.Stage lastBluetoothProgress;
     volatile boolean bluetoothNeedsAttention;
+    volatile boolean userDisconnected;
     volatile int bluetoothAttempts=1;
     volatile long nextPing;
     volatile boolean restartRequested;

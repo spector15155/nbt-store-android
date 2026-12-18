@@ -5,11 +5,14 @@ import java.io.IOException;
 /** Installed-agent lifecycle over the existing authenticated ENET connection. */
 final class InstalledAgentControl {
     static void start(SshClient ssh,String expectedSession)throws Exception{
+        start(ssh,expectedSession,false);
+    }
+    static void start(SshClient ssh,String expectedSession,boolean restart)throws Exception{
         if(expectedSession==null || !expectedSession.matches("[0-9a-f]{32}"))throw new IOException("Missing phone enrollment");
         long generation=ssh.generation();
         boolean remote=route(ssh);
         if(generation!=ssh.generation())throw new IOException("ENET changed before agent startup");
-        SshClient.Result start=ssh.execute(CompanionRamTarget.installedControl(remote,"start-installed"),null,30000);
+        SshClient.Result start=ssh.execute(CompanionRamTarget.installedControl(remote,"start-installed",restart?expectedSession:""),null,30000);
         String[] ack=start.output().replace("\r\n","\n").split("\n");
         if(start.exitCode()!=0)throw new IOException("Agent start failed: "+start.stderr());
         if(ack.length!=5 || !ack[0].equals("NBTPM-BT-START-1") || !expectedSession.equals(ack[1]) ||

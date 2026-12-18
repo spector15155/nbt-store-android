@@ -174,10 +174,10 @@ final class InlineHu {
         },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);else afterChange.run();});
     }
 
-    void startAgent(String enrollment,Runnable ready){
+    void startAgent(String enrollment,boolean restart,Runnable ready){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect over ENET first.");return;}
-        run("Starting Bluetooth agent",()->{
-            InstalledAgentControl.start(ssh,enrollment);
+        run(restart?"Restarting Bluetooth agent":"Starting Bluetooth agent",()->{
+            InstalledAgentControl.start(ssh,enrollment,restart);
             return "Bluetooth agent started.";
         },ready);
     }
@@ -546,7 +546,8 @@ final class InlineHu {
                 ssh.connect((ConnectivityManager)activity.getApplicationContext().getSystemService(Activity.CONNECTIVITY_SERVICE),selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility);
                 if(generation!=session.unlockGeneration||!selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
                 session.hostTrust.remember(endpoint,ssh.verifiedFingerprint());session.connectionRevision++;
-                if(!session.vehicleHintIdentity.isEmpty())activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("ssh_hint_vehicle",session.vehicleHintIdentity).putString("ssh_hint_address",address).apply();
+                activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("ssh_hint_vehicle",session.vehicleHintIdentity)
+                        .putString("ssh_hint_address",address).putString("last_route","ENET").apply();
                 return "ENET connected";
             }catch(SshClient.HostKeyRequired e){challenge[0]=e;session.sshNetwork=null;return "New HU SSH key. Confirm it once to continue.";}
             catch(Exception e){ssh.close();session.sshNetwork=null;throw e;}
@@ -593,13 +594,21 @@ final class InlineHu {
 
     private void show(String text){if(text==null)return;if(session.sessionLog!=null)session.sessionLog.record("UI","Message",text);session.task.message(text);}
 
+    static boolean connecting(WorkbenchSession s){
+        return s!=null && s.busy && s.actionLabel!=null && java.util.Set.of("Connecting over ENET","Identify vehicle",
+                "Connecting to vehicle","Find SSH","Connect to HU").contains(s.actionLabel);
+    }
     private void run(String label,Callable<String> job,Runnable onSuccess){
         if(session.busy||session.task.snapshot().busy()){show("An operation is running");return;}
         session.busy=true;session.actionLabel=label;
+        long start=System.nanoTime();
+        boolean link=connecting(session);
+        int epoch=session.unlockGeneration;
         boolean started=session.task.start(label,()->{
-            try{return job.call();}
-            catch(Exception error){session.sessionLog.record("ERROR",label,error.getClass().getSimpleName()+": "+error.getMessage());throw error instanceof IOException?(IOException)error:new IOException(error.getMessage(),error);}
-        },()->{session.busy=false;session.unlocking=false;if(onSuccess!=null)onSuccess.run();});
+            try{String result=job.call();return link&&epoch!=session.unlockGeneration?"Connection cancelled":result;}
+            catch(Exception error){if(link&&epoch!=session.unlockGeneration)return "Connection cancelled";session.sessionLog.record("ERROR",label,error.getClass().getSimpleName()+": "+error.getMessage());throw error instanceof IOException?(IOException)error:new IOException(error.getMessage(),error);}
+            finally{session.sessionLog.elapsed("ENET · "+label,start);}
+        },()->{session.busy=false;session.unlocking=false;if(onSuccess!=null&&(!link||epoch==session.unlockGeneration))onSuccess.run();});
         if(!started)session.busy=false;
     }
 

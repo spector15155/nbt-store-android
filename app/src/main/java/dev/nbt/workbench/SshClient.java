@@ -88,7 +88,17 @@ final class SshClient implements AutoCloseable {
         Result result=execute(command,null,15000);
         return "Exit: "+result.exitCode()+"\n"+result.output()+(result.stderr().isEmpty()?"":"\nSTDERR:\n"+result.stderr());
     }
+    private record NodeCache(long generation,Result result){}
+    private volatile NodeCache nodeCache;
     Result execute(String command,byte[] stdin,int timeoutMillis)throws Exception{
+        boolean identify=stdin==null && BootstrapPreflight.NODE_PROBE.equals(command);
+        long epoch=sessionGeneration;
+        NodeCache cached=nodeCache;
+        if(identify && cached!=null && cached.generation()==epoch && isEthernetConnection()){
+            requireEthernet();
+            if(epoch==sessionGeneration)return cached.result();
+            throw new IOException("SSH connection changed");
+        }
         if(QnxReadCommands.allowed(command,true))throw new IOException("Firmware bytes require the bounded streaming reader");
         ByteArrayOutputStream output=new ByteArrayOutputStream(),error=new ByteArrayOutputStream();
         java.util.concurrent.atomic.AtomicLong bytes=new java.util.concurrent.atomic.AtomicLong();
@@ -96,6 +106,10 @@ final class SshClient implements AutoCloseable {
         try{code=runCommand(command,stdin,limited(output,bytes,65536),limited(error,bytes,65536),timeoutMillis);}
         catch(Exception e){commandObserver.accept(commandLabel(command),new Result(-1,output.toString("UTF-8"),error.toString("UTF-8")+"\n"+e.getClass().getSimpleName()+": "+e.getMessage()));throw e;}
         Result result=new Result(code,output.toString("UTF-8"),error.toString("UTF-8"));
+        if(identify && code==0 && epoch==sessionGeneration && isEthernetConnection()){
+            BootstrapPreflight.omapCommand(result.output());
+            nodeCache=new NodeCache(epoch,result);
+        }
         String label=commandLabel(command);commandObserver.accept(label,label.contains("HMI_MEMORY")||label.contains("SYSTEM_MEMORY")?new Result(code,MemorySummary.compact(result.output()),result.stderr()):result);return result;
     }
     Result streamRead(String command,OutputStream target,long limit,int timeoutMillis)throws Exception{
@@ -174,6 +188,7 @@ final class SshClient implements AutoCloseable {
         }
         uploadByShell(current,source,target,maxBytes);
     }
+    private volatile Session noLocalHash;
     void uploadRecoveryProbe(byte[] payload,RecoveryRamTarget target)throws Exception {
         requireWiredInstall();
         if(payload==null || payload.length!=target.size() || payload.length>1024*1024)throw new IOException("Invalid diagnostic payload size");
@@ -181,7 +196,15 @@ final class SshClient implements AutoCloseable {
         StringBuilder digest=new StringBuilder();for(byte b:expected)digest.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
         if(!digest.toString().equals(target.sha256()))throw new IOException("Diagnostic payload changed before transfer");
         Session current=session;
-        shellTransfer(current,target.upload(),payload,null,0,30000);
+        boolean staged=false;
+        if(target.payloadName()!=null && noLocalHash!=current){
+            Result local=execute(target.stageExisting(),null,15000);
+            if(local.exitCode()!=0)throw new IOException("Could not stage store file in HU RAM");
+            staged=local.output().trim().equals("REUSED");
+            if(local.output().trim().equals("UNSUPPORTED"))noLocalHash=current;
+        }
+        if(current!=session)throw new IOException("SSH connection changed");
+        if(!staged)shellTransfer(current,target.upload(),payload,null,0,30000);
         MessageDigest verified=MessageDigest.getInstance("SHA-256");
         long size=shellTransfer(current,target.readback(),null,verified,payload.length,30000);
         if(size!=payload.length || !MessageDigest.isEqual(expected,verified.digest()))throw new IOException("RAM probe readback mismatch; probe was not executed");
@@ -468,5 +491,5 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; sftpUnavailableFor=null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() { Session s = session; session = null; nodeCache=null;noLocalHash=null;sftpUnavailableFor=null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
 }

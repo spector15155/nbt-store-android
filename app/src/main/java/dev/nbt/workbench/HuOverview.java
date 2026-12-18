@@ -3,12 +3,16 @@ package dev.nbt.workbench;
 import java.io.IOException;
 
 /** Read-only state observed on the connected head unit. */
-record HuOverview(String storeKit,String storeAutostart,String agentVersion,String agentAutostart,boolean bootObserved,boolean storeAbsent) {
+record HuOverview(String storeKit,String storeAutostart,String agentVersion,String agentAutostart,boolean bootObserved,boolean storeAbsent,
+                  int agentPid,String managerState,String omapSsh) {
+    HuOverview(String kit,String storeAuto,String agent,String agentAuto,boolean boot,boolean absent){
+        this(kit,storeAuto,agent,agentAuto,boot,absent,-1,"unknown","unknown");
+    }
     HuOverview(String kit,String storeAuto,String agent,String agentAuto,boolean boot){
         this(kit,storeAuto,agent,agentAuto,boot,false);
     }
     HuOverview withoutStore(){
-        return new HuOverview("","unknown",agentVersion,agentAutostart,bootObserved,true);
+        return new HuOverview("","unknown",agentVersion,agentAutostart,bootObserved,true,agentPid,"unknown",omapSsh);
     }
     enum Version { UNKNOWN, ABSENT, OLDER, CURRENT, NEWER }
 
@@ -30,12 +34,16 @@ record HuOverview(String storeKit,String storeAutostart,String agentVersion,Stri
     static HuOverview parse(String reply)throws IOException{
         if(reply==null || reply.length()>512)throw new IOException("HU details unavailable");
         String[] fields=reply.replace("\r\n","\n").split("\n");
-        if(fields.length!=7 || !fields[0].equals("NBTPM-HU-OVERVIEW-1") ||
+        boolean extended=fields.length==10 && fields[0].equals("NBTPM-HU-OVERVIEW-2");
+        if(extended && (!fields[6].matches("-1|0|[1-9][0-9]{0,8}") || !fields[7].matches("running|inactive|unknown") ||
+                !fields[8].matches("on|off|unknown")))throw new IOException("Invalid HU runtime status");
+        if(!extended && (fields.length!=7 || !fields[0].equals("NBTPM-HU-OVERVIEW-1")) ||
            !(fields[1].isEmpty() || fields[1].matches("[0-9a-f]{64}")) ||
            !fields[2].matches("on|off|unknown") || !fields[3].matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-dev)?") ||
            !fields[4].matches("on|off") || !fields[5].matches("observed|unconfirmed") ||
-           !fields[6].equals("END-NBTPM-HU-OVERVIEW"))throw new IOException("Unrecognized HU details");
-        return new HuOverview(fields[1],fields[2],fields[3],fields[4],fields[5].equals("observed"));
+           !fields[fields.length-1].equals("END-NBTPM-HU-OVERVIEW"))throw new IOException("Unrecognized HU details");
+        return new HuOverview(fields[1],fields[2],fields[3],fields[4],fields[5].equals("observed"),false,
+                extended?Integer.parseInt(fields[6]):-1,extended?fields[7]:"unknown",extended?fields[8]:"unknown");
     }
 
     static String storeVersion(String digest,String bundledDigest,String bundledVersion){

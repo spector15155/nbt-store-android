@@ -8,6 +8,11 @@ DIGEST=(ROOT/'app/src/main/assets/store-install/kit.sha256').read_text().strip()
 FRAME=OLD_FRAME.replace('NBTPM-MANUAL-REGISTERED-1','NBTPM-STORE-INSTALL-1').replace('END-NBTPM-MANUAL-REGISTERED','END-NBTPM-STORE-INSTALL').replace('persistent_writes_requested=1','kit_digest='+DIGEST+'\nfresh_install=0\nfiles_installed=1\npersistent_writes_requested=1')
 SESSION=shared.SESSION.replace('RecoverySession','InstallSession').replace('if(mode.equals("unknown-exit"))','if(mode.equals("unknown-exit") && command.contains("install-store "))')
 SESSION=SESSION.replace('    if(!command.startsWith(', r'''    if(command.contains("pidin -p HmiMain3D")){emit(mode.equals("ambiguous")?"123 HmiMain3D\n124 HmiMain3D\n":"123 HmiMain3D\n");return;}
+    if(command.contains("ram_phase=reuse")){
+     if(!command.contains("sha256sum") || !command.contains("set -C") || !command.contains("/fs/sda0/opt/"))throw new AssertionError("Unsafe reuse command");
+     if(mode.equals("reuse-failure")){code=50;return;}
+     emit("UNSUPPORTED\n");return;
+    }
     if(command.contains("exec pidin info")){throw new AssertionError("Unexpected install memory snapshot");}
     if(!command.startsWith(''')
 SESSION=SESSION.replace('     runs++;', '     runs++;\n     if(command.contains("review-store ")){if(mode.equals("unknown-review"))throw new JSchException("Review completion unknown");emit("NBTPM-STORE-REVIEW-1\\nstatus="+(mode.equals("precheck-blocked")?"blocked":"ready")+"\\nkit_digest='+DIGEST+'\\nhmi_pid=123\\nhmi_start_ns=1000000000\\nhistorical_unload=0\\npersistent_writes=0\\nruntime_requests=0\\nreason="+(mode.equals("precheck-blocked")?"PM029: Historical marker needs a new HMI":"")+"\\nEND-NBTPM-STORE-REVIEW\\n");return;}')
@@ -52,6 +57,8 @@ class StoreInstallerTests(unittest.TestCase):
   captured=next(line.split('=',1)[1] for line in frame.splitlines() if line.startswith('kit_digest='))
   self.assertEqual(self.parse(frame,captured),'adapter_failed')
   self.assertEqual(self.parse(frame,'0'*64),'REFUSED')
+ def test_failed_local_staging_never_publishes(self):
+  text=self.invoke("reuse-failure");self.assertIn("REJECTED",text);self.assertNotIn("Store installed.",text)
  def test_one_launch_after_nine_verified_payloads(self):
   text=self.invoke('normal');self.assertIn('COUNTS 10 2 10',text);self.assertIn('Store installed.',text);self.assertEqual(self.parse(FRAME),'complete')
  def test_manual_start_requires_current_kit_and_no_file_publication(self):
