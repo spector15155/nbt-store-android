@@ -11,11 +11,15 @@ final class CompanionClient implements AutoCloseable {
     record Inventory(List<Plugin> plugins,int omitted){}
     record AgentState(boolean installed,boolean autostart,String message){}
     record Offer(String operation,String digest,int size,String kind,String app,String version){
-        Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
+        Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg|agent") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
     }
     private final InputStream input;private final OutputStream output;private final AutoCloseable transport;private final String session;
     private int nextId=1;private boolean closed,pingSupported;
     CompanionClient(InputStream in,OutputStream out,AutoCloseable connection,String session){if(!session.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Session identity");input=in;output=out;transport=connection;this.session=session;}
+    static final class ReplyException extends IOException {
+        ReplyException(String message){super(message);}
+    }
+
     private synchronized CompanionProtocol.Reader request(int type,CompanionProtocol.Fields fields)throws IOException{
         if(closed || nextId==0)throw new IOException("Companion connection is closed");int id=nextId++;
         try{
@@ -23,10 +27,14 @@ final class CompanionClient implements AutoCloseable {
             CompanionProtocol.Frame frame=CompanionProtocol.read(input);
             if(frame.id()!=id || frame.type()!=type || (frame.flags()&1)==0)throw new IOException("Uncorrelated companion response");
             CompanionProtocol.Reader reader=new CompanionProtocol.Reader(frame.data());long code=reader.number();String message=reader.message(4096);
-            if(code!=0 || (frame.flags()&2)!=0)throw new IOException("HU: "+message+" ("+code+")");
+            if(code!=0 || (frame.flags()&2)!=0){
+                reader.end();
+                throw new ReplyException("HU: "+message+" ("+code+")");
+            }
             if(type==CompanionProtocol.STATUS)pingSupported=message.equals("OK PING");
             return reader;
-        }catch(IOException failure){close();throw failure;}
+        }catch(ReplyException reply){throw reply;}
+        catch(IOException failure){close();throw failure;}
     }
     Status status()throws IOException{
         var r=request(CompanionProtocol.STATUS,new CompanionProtocol.Fields());String remote=r.text(32),firmware=r.text(64);long remaining=r.number();String kit=r.text(64);long pid=r.number();int mapping=r.count(2);boolean mutations=r.count(1)==1;r.end();
@@ -37,10 +45,16 @@ final class CompanionClient implements AutoCloseable {
         if(pingSupported)request(CompanionProtocol.PING,new CompanionProtocol.Fields()).end();
     }
     Inventory inventory()throws IOException{
-        var r=request(CompanionProtocol.INVENTORY,new CompanionProtocol.Fields());int count=r.count(32),omitted=r.count(4096);List<Plugin> plugins=new ArrayList<>();Set<String> keys=new HashSet<>();
+        var r=request(CompanionProtocol.INVENTORY,new CompanionProtocol.Fields());
+        try{return decodeInventory(r);}
+        catch(IOException malformed){throw new ReplyException("Invalid plugin list: "+malformed.getMessage());}
+    }
+    private Inventory decodeInventory(CompanionProtocol.Reader r)throws IOException{
+        int count=r.count(32),omitted=r.count(4096);List<Plugin> plugins=new ArrayList<>();Set<String> keys=new HashSet<>();
         for(int i=0;i<count;i++){
-            String id=r.text(40),version=r.text(40);int enabled=r.count(2),autostart=r.count(2),kind=r.count(3),source=r.count(2);
-            if(!id.matches("NbtAad|Npm(?!Manager)[A-Za-z0-9]+") || source==1 || kind!=0 && kind!=3 || !keys.add(source+":"+id))throw new IOException("Unexpected/protected inventory row");
+            String id=r.text(40),version=r.text(73);
+            int enabled=r.count(2),autostart=r.count(2),kind=r.count(4),source=r.count(2);
+            if(!id.matches("NbtAad|Npm(?!Manager)[A-Za-z0-9]+") || source==1 || (kind!=0 && kind!=3 && kind!=4) || !keys.add(source+":"+id))throw new IOException("Unexpected/protected inventory row");
             plugins.add(new Plugin(id,version,enabled,autostart,kind,source));
         }
         r.end();return new Inventory(List.copyOf(plugins),omitted);

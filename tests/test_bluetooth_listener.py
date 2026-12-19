@@ -110,6 +110,7 @@ class CompanionCredentials {
 }''',
     "dev/nbt/workbench/CompanionClient.java": '''package dev.nbt.workbench;
 class CompanionClient {
+   static class ReplyException extends java.io.IOException {}
  CompanionClient(java.io.InputStream in,java.io.OutputStream out,AutoCloseable socket,String session){}
  static class Status {} 
  Status status(){return new Status();}
@@ -146,6 +147,9 @@ public class ListenerDriver {
    BluetoothCompanion connection=first.get(2,TimeUnit.SECONDS);
    ok(!advertised.closed,"accepted connection removed the SDP service");
    long start=System.nanoTime();
+   try{connection.call(()->{throw new CompanionClient.ReplyException();},1000);throw new AssertionError();}
+   catch(CompanionClient.ReplyException expected){}
+   if(!connection.isConnected())throw new AssertionError("Command error disconnected Bluetooth");
    try{connection.call(()->peer.getInputStream().read(),100);throw new AssertionError("blocked peer call returned");}catch(IOException expected){}
    ok(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(2),"socket deadline did not unblock a read");
    ok(!connection.isConnected(),"timed out peer is still connected");

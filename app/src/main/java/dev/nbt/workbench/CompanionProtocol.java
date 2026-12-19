@@ -25,7 +25,7 @@ final class CompanionProtocol {
         private final DataInputStream input;private final ByteArrayInputStream bytes;
         Reader(byte[] data)throws IOException{if(data.length>MAX_FRAME)throw new IOException("Frame too large");bytes=new ByteArrayInputStream(data);input=new DataInputStream(bytes);}
         long number()throws IOException{return Integer.toUnsignedLong(input.readInt());}
-        int count(int maximum)throws IOException{long n=number();if(n>maximum)throw new IOException("Count limit");return (int)n;}
+        int count(int maximum)throws IOException{long n=number();if(n>maximum)throw new IOException("Value "+n+" exceeds limit "+maximum);return (int)n;}
         byte[] bytes(int maximum)throws IOException{int n=count(maximum);if(n>bytes.available())throw new EOFException("Truncated field");byte[] data=new byte[n];input.readFully(data);return data;}
         String text(int maximum)throws IOException{return readText(maximum,false);}
         String message(int maximum)throws IOException{return readText(maximum,true);}

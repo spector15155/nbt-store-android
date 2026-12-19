@@ -196,7 +196,10 @@ final class BluetoothCompanion implements AutoCloseable {
         if(closed.get() || client==null)throw new IOException("Bluetooth disconnected");
         if(timeoutMs<1 || timeoutMs>180000)throw new IllegalArgumentException("Operation deadline");
         deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        try{return operation.call();}catch(Exception failure){close();throw failure;}finally{deadline=0;}
+        try{return operation.call();}
+        catch(CompanionClient.ReplyException reply){throw reply;}
+        catch(Exception failure){close();throw failure;}
+        finally{deadline=0;}
     }
     CompanionClient client(){return client;}
     boolean isConnected(){return !closed.get() && socket.isConnected();}

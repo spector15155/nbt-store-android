@@ -47,6 +47,7 @@ public final class CompanionScreen {
     private final Button readOverview,chooseHeadUnit,addPackage,rememberBoot,checkBoot;
     private final TextView removalReadiness,coldStartState;
     private String installedStoreVersion="";
+    private boolean supportsAgentUpdate;
     private boolean storePresent,agentPresent,agentCurrent,agentAbsent;
     private boolean storeUnknown=true,agentUnknown=true,agentNewer,storeNewer,agentStopped,storeRunning;
     private String activeError;
@@ -286,6 +287,8 @@ public final class CompanionScreen {
         agentAbsent=info.agentVersion().equals("Absent");
         agentPresent=!info.agentVersion().isEmpty() && !agentAbsent && !info.agentVersion().equals("Unreported");
         agentCurrent=agent==HuOverview.Version.CURRENT;
+        supportsAgentUpdate=agent==HuOverview.Version.OLDER &&
+                HuOverview.compare(info.agentVersion(),"0.2.18-dev")!=HuOverview.Version.OLDER;
         String version=!installedStoreVersion.isEmpty()?installedStoreVersion:storePresent?installed:info.storeAbsent()?"Not installed":"Version unknown";
         managerInstalled.setText(version+(running?" · Running":info.managerState().equals("inactive")?" · Inactive":storeNewer?" · Newer than bundled":""));
         agentVersion.setText(agentPresent?info.agentVersion():agentAbsent?"Not installed":"Version unknown");
@@ -479,7 +482,7 @@ public final class CompanionScreen {
         startAgent.setText(enetConnected && agentPid>0 && enrolled?"Restart":connected?"Stop":"Start");
         startAgent.setEnabled(!busy && (connected || enetConnected));
         installAgent.setText(agentUnknown?"Refresh":agentNewer?"Newer version":agentCurrent && enrolled?"Installed":
-                agentCurrent?"Connect":agentPresent?"Update":"Install");
+                agentCurrent?"Connect":agentPresent?(enetConnected||supportsAgentUpdate?"Update":"Use ENET"):"Install");
         installStore.setEnabled(!busy && installAvailable && !installed && (!storeNewer || reviewRequired));
         String installNote=reviewRequired?"Recovery required. Resume checks the last operation first.":
                 !installAvailable?"Connect to the head unit.":!enetConnected?"Start and removal require ENET.":"";
@@ -498,7 +501,7 @@ public final class CompanionScreen {
         checkBluetooth.setEnabled(!busy && !listening);
         chooseHeadUnit.setEnabled(!busy);
         readOverview.setEnabled(!busy&&(connected||enetConnected));
-        startSsh.setEnabled(!busy&&connected);installAgent.setEnabled(!busy && (agentUnknown?huLinked():enetConnected && !agentNewer && !(agentCurrent&&enrolled)));
+        startSsh.setEnabled(!busy&&connected);installAgent.setEnabled(!busy && (agentUnknown?huLinked():(enetConnected || connected && enrolled && supportsAgentUpdate && !reviewRequired) && !agentNewer && !(agentCurrent&&enrolled)));
         agentAutostart.setEnabled(!busy&&(connected||enetConnected)&&agentAutostartKnown);removeAgent.setEnabled(!busy&&!agentAbsent&&!agentUnknown&&huLinked());
         for(Button remove:new Button[]{removeAgent,removeStoreFiles})if(remove.getTag() instanceof Button more){
             more.setVisibility((remove==removeAgent?agentPresent:storePresent)&&huLinked()?View.VISIBLE:View.GONE);
