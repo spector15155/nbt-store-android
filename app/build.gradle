@@ -4,7 +4,10 @@ android {
  compileSdk 35
  // Native files and their version-specific metadata are shipped in signed GitHub releases.
  sourceSets.main.assets.srcDirs = []
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 130; versionName '0.17.37-dev'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 131; versionName '0.17.37'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ buildTypes {
+     debug { versionNameSuffix '-dev' }
+ }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
 dependencies {
