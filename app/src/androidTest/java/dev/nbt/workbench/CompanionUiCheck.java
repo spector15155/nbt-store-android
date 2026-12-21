@@ -108,7 +108,7 @@ final class CompanionUiCheck {
                 screen.setInstalledStoreVersion("");
                 screen.setOperationReviewRequired(false,false);
                 require(install.isEnabled(),"Bluetooth-only link must offer install");
-                require(!store.isEnabled()&&store.isChecked(),"Show store status read-only over Bluetooth");
+                require(store.isEnabled()&&store.isChecked(),"Store autostart should be available over Bluetooth");
                 install.performClick();
                 require(calls.getOrDefault("onUpdateStore",0)==1,"Bluetooth-only install did not dispatch");
                 screen.setEnetStatus(true,"ENET connected · fixture");
@@ -123,7 +123,7 @@ final class CompanionUiCheck {
                 require(calls.getOrDefault("onInstallStore",0)==3,"ENET receipt must use the same transport");
                 screen.setOperationReviewRequired(false,false);
                 screen.setConnection("Disconnected",false,true);
-                screen.showFailure("Fixture disconnected");Button diagnostics=button(screen.getView(),"Save diagnostics");require(diagnostics.isShown(),"Diagnostics must be available directly from an error");diagnostics.performClick();screen.showMessage("");});
+                screen.showFailure("Fixture disconnected");screen.showMessage("");screen.setEnetStatus(false,"");});
             save(test,screen,directory,"install");
             test.runOnMainSync(()->{ScrollView scroll=(ScrollView)field(screen,"installScroll");scroll.scrollTo(0,scroll.getChildAt(0).getHeight());});save(test,screen,directory,"install-remove");
             test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");
@@ -132,17 +132,21 @@ final class CompanionUiCheck {
                 Button overview=button(screen.getView(),"Refresh HU details");
                 screen.showInstall();
                 require(overview.isShown()&&overview.isEnabled(),"HU overview action is unavailable");overview.performClick();
-                screen.setHuOverview("0.1.9-dev","0.1.9-dev",new HuOverview("","on","0.2.4-dev","on",true));
-                android.widget.CheckBox agent=(android.widget.CheckBox)field(screen,"agentAutostart");
-                screen.setAutostartState(HuOverview.empty(),new HuOverview("","off","0.2.8-dev","on",false));
-                require(agent.isChecked()&&agent.getText().toString().contains("Store autostart is off"),"Distinguish agent setting from its dependency");
-                screen.setAutostartState(HuOverview.empty(),new HuOverview("","on","0.2.8-dev","on",false));
-                for(String label:new String[]{"Install / connect agent","Agent autostart","Remove Bluetooth agent"}){Button action=button(screen.getView(),label);require(action!=null&&action.isShown()&&action.isEnabled(),"Agent action missing: "+label);action.performClick();}
-                require(Boolean.FALSE.equals(choices.get("onAgentAutostart"))&&agent.isChecked(),"Agent checkbox should request disable and wait for readback");
+                HuOverview active=new HuOverview("a".repeat(64),"on","0.2.21-dev","on",true);
+                screen.setHuOverview("0.1.14-dev","0.1.14-dev","0.2.21-dev",active,true,false,true);
+                screen.setAutostartState(active,active);
+                require(((View)field(screen,"agentAutostart")).getVisibility()==View.GONE,"Bluetooth must hide agent autostart");
+                require(((View)field(screen,"startAgent")).getVisibility()==View.GONE,"Bluetooth must hide agent stop");
+                require(((View)((View)field(screen,"removeAgent")).getTag()).getVisibility()==View.GONE,"Bluetooth must hide agent removal");
+                Button stop=(Button)field(screen,"startStore");
+                require(stop.isEnabled()&&stop.getText().toString().equals("Stop"),"Running store must offer stop");stop.performClick();
+                require(calls.getOrDefault("onStopStore",0)==1,"Stop must target the store");
+                ((Button)field(screen,"pluginsButton")).performClick();
+                require(calls.getOrDefault("onManagePlugins",0)==1,"Missing plugin management");
                 screen.setAgentState(true,"");screen.setInstalledAgent(true,new CompanionClient.AgentState(true,true,"Agent autostart enabled with the store. Store autostart must stay enabled."));
             });
             test.runOnMainSync(screen::showLab);save(test,screen,directory,"bluetooth");
-            test.runOnMainSync(()->{screen.showInstall();View action=button(screen.getView(),"Install / connect agent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
+            test.runOnMainSync(()->{screen.showInstall();View action=(View)field(screen,"installAgent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
             test.runOnMainSync(screen::showDebug);save(test,screen,directory,"tools");
             test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto · 42%");require(!button(field(screen,"catalogRows"),"Download").isEnabled(),"Busy downloads must not run twice");});
             save(test,screen,directory,"store-busy");

@@ -35,14 +35,14 @@ record HuOverview(String storeKit,String storeAutostart,String agentVersion,Stri
         if(reply==null || reply.length()>512)throw new IOException("HU details unavailable");
         String[] fields=reply.replace("\r\n","\n").split("\n");
         boolean extended=fields.length==10 && fields[0].equals("NBTPM-HU-OVERVIEW-2");
-        if(extended && (!fields[6].matches("-1|0|[1-9][0-9]{0,8}") || !fields[7].matches("running|inactive|unknown") ||
+        if(extended && (!fields[6].matches("-1|0|[1-9][0-9]{0,8}") || !fields[7].matches("running|inactive|absent|unknown") ||
                 !fields[8].matches("on|off|unknown")))throw new IOException("Invalid HU runtime status");
         if(!extended && (fields.length!=7 || !fields[0].equals("NBTPM-HU-OVERVIEW-1")) ||
            !(fields[1].isEmpty() || fields[1].matches("[0-9a-f]{64}")) ||
            !fields[2].matches("on|off|unknown") || !fields[3].matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-dev)?") ||
            !fields[4].matches("on|off") || !fields[5].matches("observed|unconfirmed") ||
            !fields[fields.length-1].equals("END-NBTPM-HU-OVERVIEW"))throw new IOException("Unrecognized HU details");
-        return new HuOverview(fields[1],fields[2],fields[3],fields[4],fields[5].equals("observed"),false,
+        return new HuOverview(fields[1],fields[2],fields[3],fields[4],fields[5].equals("observed"),extended && fields[1].isEmpty() && fields[7].equals("absent"),
                 extended?Integer.parseInt(fields[6]):-1,extended?fields[7]:"unknown",extended?fields[8]:"unknown");
     }
 
@@ -56,6 +56,7 @@ record HuOverview(String storeKit,String storeAutostart,String agentVersion,Stri
         if(digest.equals(StoreBaseline.RELEASE_0110.get("bootstrap.npm")))return "0.1.10-dev";
         if(digest.equals(StoreBaseline.RELEASE_0111.get("bootstrap.npm")))return "0.1.11-dev";
         if(digest.equals(StoreBaseline.RELEASE_0112.get("bootstrap.npm")))return "0.1.12-dev";
+        if(digest.equals(StoreBaseline.RELEASE_0113.get("bootstrap.npm")))return "0.1.13-dev";
         return "Build "+digest.substring(0,12);
     }
 }

@@ -40,7 +40,7 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
         return run("recover-store-preparation "+original+" "+pid);
     }
     String runStoreReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("review-store "+operation+" "+pid);}
-    String runStoreAfterReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store "+operation+" "+pid,true);}
+    String runStoreAfterReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store-live "+operation+" "+pid,true);}
     String runStoreStart(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("start-store "+operation+" "+pid);}
     String runUnload(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("unload-store "+pid);}
     String runStoreLifecycle(String action,int pid){

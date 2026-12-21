@@ -6,7 +6,7 @@ from test_registered_store_start import FRAME as OLD_FRAME
 ROOT=shared.ROOT;JAVA=shared.JAVA
 DIGEST=(ROOT/'app/src/main/assets/store-install/kit.sha256').read_text().strip()
 FRAME=OLD_FRAME.replace('NBTPM-MANUAL-REGISTERED-1','NBTPM-STORE-INSTALL-1').replace('END-NBTPM-MANUAL-REGISTERED','END-NBTPM-STORE-INSTALL').replace('persistent_writes_requested=1','kit_digest='+DIGEST+'\nfresh_install=0\nfiles_installed=1\npersistent_writes_requested=1')
-SESSION=shared.SESSION.replace('RecoverySession','InstallSession').replace('if(mode.equals("unknown-exit"))','if(mode.equals("unknown-exit") && command.contains("install-store "))')
+SESSION=shared.SESSION.replace('RecoverySession','InstallSession').replace('if(mode.equals("unknown-exit"))','if(mode.equals("unknown-exit") && command.contains("install-store-live "))')
 SESSION=SESSION.replace('    if(!command.startsWith(', r'''    if(command.contains("pidin -p HmiMain3D")){emit(mode.equals("ambiguous")?"123 HmiMain3D\n124 HmiMain3D\n":"123 HmiMain3D\n");return;}
     if(command.contains("ram_phase=reuse")){
      if(!command.contains("sha256sum") || !command.contains("set -C") || !command.contains("/fs/sda0/opt/"))throw new AssertionError("Unsafe reuse command");
@@ -17,7 +17,7 @@ SESSION=SESSION.replace('    if(!command.startsWith(', r'''    if(command.contai
     if(!command.startsWith(''')
 SESSION=SESSION.replace('     runs++;', '     runs++;\n     if(command.contains("review-store ")){if(mode.equals("unknown-review"))throw new JSchException("Review completion unknown");emit("NBTPM-STORE-REVIEW-1\\nstatus="+(mode.equals("precheck-blocked")?"blocked":"ready")+"\\nkit_digest='+DIGEST+'\\nhmi_pid=123\\nhmi_start_ns=1000000000\\nhistorical_unload=0\\npersistent_writes=0\\nruntime_requests=0\\nreason="+(mode.equals("precheck-blocked")?"PM029: Historical marker needs a new HMI":"")+"\\nEND-NBTPM-STORE-REVIEW\\n");return;}')
 a=SESSION.index('     String[] keys={');b=SESSION.index('return;',a)+len('return;')
-SESSION=SESSION[:a]+'     if(!command.contains("install-store "+"a".repeat(32)+" 123"))throw new AssertionError("Wrong install arguments");\n     if(mode.equals("no-status")){code=-1;return;}\n     emit('+json.dumps(FRAME)+');return;\n'+SESSION[b:]
+SESSION=SESSION[:a]+'     if(!command.contains("install-store-live "+"a".repeat(32)+" 123"))throw new AssertionError("Wrong install arguments");\n     if(mode.equals("no-status")){code=-1;return;}\n     emit('+json.dumps(FRAME)+');return;\n'+SESSION[b:]
 DRIVER=shared.DRIVER.replace('RecoveryDriver','InstallDriver').replace('RecoverySession','InstallSession')
 a=DRIVER.index('  byte[] bytes=payload();');b=DRIVER.index('  System.out.println("COUNTS',a)
 DRIVER=DRIVER[:a]+r'''

@@ -36,7 +36,9 @@ final class InlineHu {
         this.lifecycleJournal=new StoreLifecycleJournal(activity.getApplicationContext());
     }
 
-    void connect(){
+    void connect(){connect(false);}
+    void connectAfterStart(){connect(true);}
+    private void connect(boolean justStarted){
         if(session.busy||ssh.isConnected())return;
         String hint=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_address","");
         if(hint.isEmpty()){
@@ -51,7 +53,7 @@ final class InlineHu {
             if(links!=null && session.hostTrust.snapshot().containsKey(hint+":22") &&
                     AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links) &&
                     !AutoDiscovery.isLocal(hint,links) &&
-                    AutoDiscovery.hasSshBanner(network,hint,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(500),this::show)){
+                    waitForKnownHost(network,hint,generation,justStarted?8000:500)){
                 route[0]=network;
             }
             return "";
@@ -60,6 +62,17 @@ final class InlineHu {
             if(route[0]==null)discover();
             else signIn(hint,route[0]);
         });
+    }
+
+    private boolean waitForKnownHost(Network route,String address,int generation,long timeout)throws Exception{
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeout);
+        while(System.nanoTime()<deadline){
+            if(generation!=session.unlockGeneration || !route.equals(ethernet()))throw new IOException("ENET connection changed");
+            if(AutoDiscovery.hasSshBanner(route,address,Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(650)),this::show))return true;
+            if(timeout<=500 || System.nanoTime()>=deadline)break;
+            Thread.sleep(350);
+        }
+        return false;
     }
 
     void disconnect(){
@@ -248,24 +261,6 @@ final class InlineHu {
             if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading startup.");
             return null;
         },()->{if(observation[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(observation[0]);});
-    }
-
-    void unload(){
-        if(!allowed(false))return;
-        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET before the live unload test.");return;}
-        long generation=ssh.generation(),expires=SystemClock.elapsedRealtime()+60_000;
-        new AlertDialog.Builder(activity).setTitle("Test live unload of the store?")
-            .setMessage("Experimental: HMI may crash or restart. Keep the car parked and leave the store screen first. One unload is sent. No files are removed and nothing is loaded again.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Unload once",(d,w)->{
-                if(session.busy||generation!=ssh.generation()||!ssh.isEthernetConnection()||SystemClock.elapsedRealtime()>expires){show("Test confirmation expired or ENET changed. No unload was sent.");return;}
-                run("Unload store once",()->{
-                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-unload/unload.bin"),activity.getAssets().open("store-unload/metadata.properties"));
-                    StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),this::show);
-                    session.sessionLog.record("LIVE UNLOAD","Store unload test",result.report());
-                    if(!result.observationConfirmed())throw new IOException(result.summary());
-                    return result.summary();
-                },null);
-            }).show();
     }
 
     void operationStatus(){
@@ -503,7 +498,16 @@ final class InlineHu {
         run("Find SSH",()->{
             if(generation!=session.unlockGeneration||!car.equals(ethernet()))throw new IOException("ENET changed after activation; no retry");
             LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(car);
-            found.addAll(AutoDiscovery.sshAfterActivation(car,links,selected.gateway(),session.activationConfirmed,this::show));
+            var prefs=activity.getPreferences(Activity.MODE_PRIVATE);
+            String hint=prefs.getString("ssh_hint_address","");
+            boolean known=!hint.isEmpty() && !session.vehicleHintIdentity.isEmpty() &&
+                    session.vehicleHintIdentity.equals(prefs.getString("ssh_hint_vehicle","")) &&
+                    session.hostTrust.snapshot().containsKey(hint+":22") &&
+                    AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links) && !AutoDiscovery.isLocal(hint,links);
+            if(known && waitForKnownHost(car,hint,generation,8000))found.add(hint);
+            if(found.isEmpty())found.addAll(AutoDiscovery.sshAfterActivation(car,links,selected.gateway(),session.activationConfirmed,this::show));
+            if(found.isEmpty() && known && waitForKnownHost(car,hint,generation,3000))found.add(hint);
+            if(!car.equals(ethernet()) || generation!=session.unlockGeneration)throw new IOException("ENET connection changed");
             return found.isEmpty()?"SSH was enabled, but no banner was found yet. Try Connect to HU again. Activation will not be repeated automatically.":"SSH is available. Connecting...";
         },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0),car);});
     }

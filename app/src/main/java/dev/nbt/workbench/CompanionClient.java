@@ -14,7 +14,8 @@ final class CompanionClient implements AutoCloseable {
         Offer {if(!operation.matches("[0-9a-f]{32}") || !digest.matches("[0-9a-f]{64}") || size<1 || size>CompanionProtocol.MAX_ARCHIVE || !kind.matches("store|plugin|nbtpkg|agent") || !app.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") || app.length()>64 || !version.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,39}"))throw new IllegalArgumentException("Invalid offer");}
     }
     private final InputStream input;private final OutputStream output;private final AutoCloseable transport;private final String session;
-    private int nextId=1;private boolean closed,pingSupported;
+    private int nextId=1;private boolean closed,pingSupported,storeOnly;
+    boolean storeOnly(){return storeOnly;}
     CompanionClient(InputStream in,OutputStream out,AutoCloseable connection,String session){if(!session.matches("[0-9a-f]{32}"))throw new IllegalArgumentException("Session identity");input=in;output=out;transport=connection;this.session=session;}
     static final class ReplyException extends IOException {
         ReplyException(String message){super(message);}
@@ -31,7 +32,10 @@ final class CompanionClient implements AutoCloseable {
                 reader.end();
                 throw new ReplyException("HU: "+message+" ("+code+")");
             }
-            if(type==CompanionProtocol.STATUS)pingSupported=message.equals("OK PING");
+            if(type==CompanionProtocol.STATUS){
+                storeOnly=message.equals("OK STORE PING");
+                pingSupported=storeOnly||message.equals("OK PING");
+            }
             return reader;
         }catch(ReplyException reply){throw reply;}
         catch(IOException failure){close();throw failure;}
@@ -76,7 +80,21 @@ final class CompanionClient implements AutoCloseable {
     String commit(Offer o)throws IOException{var r=request(CompanionProtocol.COMMIT,identity(o));String state=r.message(8192);r.end();return state;}
     String operation(Offer o)throws IOException{var r=request(CompanionProtocol.OPERATION,identity(o));String state=r.message(8192);r.end();return state;}
     void stopAgent()throws IOException{var r=request(CompanionProtocol.STOP,new CompanionProtocol.Fields());r.end();close();}
+    String applyAction(String kit,String action,Plugin plugin)throws IOException{
+        var fields=new CompanionProtocol.Fields().text(java.util.UUID.randomUUID().toString().replace("-",""))
+                .text(kit).text(action).number(plugin==null?0:plugin.source())
+                .text(plugin==null?"NpmManager":plugin.id()).text(plugin==null?"store":plugin.version());
+        var reply=request(CompanionProtocol.APPLY,fields);
+        String result=reply.message(8192);reply.end();return result;
+    }
     String startSsh()throws IOException{var r=request(CompanionProtocol.SSH_START,new CompanionProtocol.Fields());String message=r.message(8192);r.end();return message;}
+    void ownerKey(boolean exporting,String value)throws IOException{
+        var reply=request(CompanionProtocol.AGENT_MANAGE,new CompanionProtocol.Fields()
+                .text(exporting?"backup":"restore").text(value));
+        if(reply.count(1)!=1 || reply.count(1)!=0)throw new IOException("HU did not confirm the backup");
+        reply.message(512);reply.end();
+        if(!exporting){status();if(storeOnly)throw new IOException("Owner access not confirmed");}
+    }
     AgentState manageAgent(String action)throws IOException{
         if(!action.matches("status|enable|disable|remove|details|startup"))throw new IllegalArgumentException("Unknown agent action");
         var r=request(CompanionProtocol.AGENT_MANAGE,new CompanionProtocol.Fields().text(action));boolean installed=r.count(1)==1,autostart=r.count(1)==1;String message=r.message(8192);r.end();
