@@ -26,7 +26,9 @@ final class StoreHistory {
         if(!normalized.startsWith(prefix)||!normalized.endsWith(suffix))return false;
         String artifactState=normalized.substring(prefix.length(),normalized.length()-suffix.length());
         if(!artifactState.equals("absent")&&!(artifactState.matches("complete_other_[0-9a-f]{32}")&&!artifactState.substring(15).equals(receipt.operation)))return false;
-        Map<String,String> h=check.history();String fp="fbf96a078cfb92ba1dccdd0e1ac98565651a40890ee45450e3fea74df82408f2";
+        Map<String,String> h=check.history();String profile=h.getOrDefault("device.conf.content","");
+        if(!profile.matches("NBTPM-DEVICE-1 [0-9a-f]{64} deny-local-packages\n"))return false;
+        String fp=profile.split(" ")[1];
         for(String name:QnxReadCommands.HISTORY_NAMES)if(!h.getOrDefault(name,"unavailable").matches("present|absent"))return false;
         if(!("NBTPM-DEVICE-1 "+fp+" deny-local-packages\n").equals(h.get("device.conf.content")))return false;
         Map<String,String> baseline=StoreBaseline.forTrial(h.get("boot-trial.content"),fp);if(baseline.isEmpty())return false;

@@ -33,6 +33,9 @@ final class CompanionSession {
     long pausedAt;
     volatile boolean bluetoothOverviewRead;
     String deferredArchive;
+    java.util.function.Consumer<CompanionActivity> afterRelease;
+    boolean releaseChecked;
+    NativeRelease latestRelease;
     String bundledAgentVersion="";
     java.util.function.Consumer<CompanionActivity> afterKitReady;
     volatile boolean bluetoothPairingProblem;

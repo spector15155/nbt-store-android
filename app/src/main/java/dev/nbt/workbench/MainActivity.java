@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
         worker=session.task.executor;ssh=session.ssh;
         session.confirmationGeneration++;
         operationJournal=new StoreOperationJournal(getApplicationContext());
-        try{supportedKit=StoreKitSupport.read(getAssets().open("store-install/kit.sha256"));}catch(IOException invalid){supportedKit="";}
+        try{supportedKit=StoreKitSupport.read(NativeRelease.open("store-install/kit.sha256"));}catch(IOException invalid){supportedKit="";}
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         String version="unknown";
         try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception ignored){}
@@ -141,8 +141,8 @@ public final class MainActivity extends Activity {
         session.connectionRevision++;
         if(!mutationAllowed(true))return;
         run(()->{
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-install/installer.bin"),getAssets().open("store-install/metadata.properties"));
-            String kit=new String(CompanionAgentAsset.read(getAssets().open("store-install/kit.sha256"),66),java.nio.charset.StandardCharsets.US_ASCII).trim();
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(NativeRelease.open("store-install/installer.bin"),NativeRelease.open("store-install/metadata.properties"));
+            String kit=new String(CompanionAgentAsset.read(NativeRelease.open("store-install/kit.sha256"),66),java.nio.charset.StandardCharsets.US_ASCII).trim();
             String operation=ManagerSetup.newOperation();String receipt="operation="+operation+"\nkit="+kit+"\n"+java.time.Instant.now();
             if(!getPreferences(MODE_PRIVATE).edit().putString("manual_store_start_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot persist manual start intent");
             operationJournal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,targetKey()));
@@ -164,9 +164,9 @@ public final class MainActivity extends Activity {
             // A phone receipt is written before any command that can publish or launch.
             if(!getPreferences(MODE_PRIVATE).edit().putString("store_install_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save operation receipt; nothing sent");
             try{
-                TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-install/installer.bin"),getAssets().open("store-install/metadata.properties"));
+                TransportProbeBinary.Verified binary=TransportProbeBinary.load(NativeRelease.open("store-install/installer.bin"),NativeRelease.open("store-install/metadata.properties"));
                 String supported;
-                try(InputStream input=getAssets().open("store-install/kit.sha256")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+                try(InputStream input=NativeRelease.open("store-install/kit.sha256")){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
                 StoreInstaller.Result result=StoreInstaller.install(ssh,selected,binary,supported,operation,
                     this::installationMessage,
                     report->session.sessionLog.record("INSTALLATION","Store install / update",report),()->{operationJournal.save(intent.with(StoreOperationState.Phase.MAY_HAVE_RUN));session.connectionRevision++;});
@@ -194,7 +194,7 @@ public final class MainActivity extends Activity {
             .setPositiveButton("Test unload once",(d,w)->{
                 if(session.busy || generation!=ssh.generation() || !ssh.isEthernetConnection() || android.os.SystemClock.elapsedRealtime()>expires){show("Test confirmation expired or ENET changed. No unload was sent.");return;}
                 run(()->{
-                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(getAssets().open("store-unload/unload.bin"),getAssets().open("store-unload/metadata.properties"));
+                    TransportProbeBinary.Verified binary=TransportProbeBinary.load(NativeRelease.open("store-unload/unload.bin"),NativeRelease.open("store-unload/metadata.properties"));
                     StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,binary,ManagerSetup.newOperation(),this::show);
                     session.sessionLog.record("LIVE UNLOAD","Store unload test",result.report());
                     if(!result.observationConfirmed())throw new IOException(result.summary());
@@ -375,7 +375,7 @@ public final class MainActivity extends Activity {
         run(()->{
             RecoveryProbe.Result result;
             try{
-                RecoveryProbeBinary.Verified binary=RecoveryProbeBinary.load(getAssets().open("recovery/probe.bin"),getAssets().open("recovery/metadata.properties"));
+                RecoveryProbeBinary.Verified binary=RecoveryProbeBinary.load(NativeRelease.open("recovery/probe.bin"),NativeRelease.open("recovery/metadata.properties"));
                 result=RecoveryProbe.collect(ssh,binary,ManagerSetup.newOperation(),session.appVersion,message->runOnUiThread(()->{if(!isDestroyed()){ui.recoveryReport(false,message);show(message);}}));
             }catch(Exception failure){
                 session.sessionLog.record("RECOVERY CHECK","Diagnostic did not complete",failure.getClass().getSimpleName()+": "+failure.getMessage());
@@ -523,10 +523,10 @@ public final class MainActivity extends Activity {
         if(session.busy)return;
         session.selectionRequired=true;session.managerBundle=null;ui.managerKit(false,"Verifying bundled store...");
         run(()->{
-            try(InputStream archive=getAssets().open("store/manager.zip");InputStream metadata=getAssets().open("store/metadata.properties")){
+            try(InputStream archive=NativeRelease.open("store/manager.zip");InputStream metadata=NativeRelease.open("store/metadata.properties")){
                 BundledStore.Loaded loaded=BundledStore.load(archive,metadata,getCacheDir());
                 StoreKitSupport.require(loaded.bundle().digest(),supportedKit);selectBundle(loaded.bundle());
-                try(InputStream original=getAssets().open("store/manager.zip")){session.selectedArchive=StorePackageSelection.importZip(original,getDir("companion-store",MODE_PRIVATE),supportedKit).archive();}
+                try(InputStream original=NativeRelease.open("store/manager.zip")){session.selectedArchive=StorePackageSelection.importZip(original,getDir("companion-store",MODE_PRIVATE),supportedKit).archive();}
                 session.localArchive=false;session.selectedKitName="Bundled store "+loaded.version();
                 String details=session.selectedKitName+"\nSelected automatically; checked locally\nKit: "+loaded.bundle().digest().substring(0,12)+"...\nNo download required.";
                 runOnUiThread(()->{if(!isDestroyed()){ui.resetResult();session.installedResult=false;session.alreadyInstalledResult=false;ui.managerKit(true,details);refresh();}});
@@ -614,7 +614,7 @@ public final class MainActivity extends Activity {
         if(!StoreReviewTarget.identified(receipt)||receipt.target.startsWith("BT:")){collectUnassociatedReview(receipt,kit);return;}
         run(()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,kit,session.appVersion,this::show);
-            TransportProbeBinary.Verified checker=TransportProbeBinary.load(getAssets().open("store-lifecycle/lifecycle.bin"),getAssets().open("store-lifecycle/metadata.properties"));
+            TransportProbeBinary.Verified checker=TransportProbeBinary.load(NativeRelease.open("store-lifecycle/lifecycle.bin"),NativeRelease.open("store-lifecycle/metadata.properties"));
             SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
             String report=retainStoreCheck(new StoreVerification.Result(check.summary(),check.report()+"\n--- ORIGINAL OPERATION ARTIFACTS ---\n"+artifacts.output()+"\n"+artifacts.stderr(),check.filesConfirmed(),check.kitState(),check.recoveryClear(),check.history()));
             if(generation!=ssh.generation()||!currentTarget.equals(targetKey()))throw new IOException("SSH changed; review cannot update the receipt");

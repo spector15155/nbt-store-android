@@ -11,7 +11,7 @@ NBT Store lets you browse plugins on your phone and manage them on an NBT Evo he
 
 1. Pair the phone in iDrive using the car's Bluetooth menu.
 2. Connect the phone to the head unit over ENET. Open **Connect**, select the vehicle and verify its identity.
-3. Open **Manage HU** and install the bundled Store. Start it when you are ready to check the iDrive screen.
+3. Open **Manage HU** and install the Store. Start it when you are ready to check the iDrive screen.
 4. Install the Bluetooth agent from **Manage HU** and select the paired head unit. If you want it available after a reboot, check the Store and agent autostart settings.
 5. Disconnect ENET and check the Bluetooth connection in **Connect**. Open **Manage HU** to read the installed versions and startup settings.
 
@@ -34,23 +34,25 @@ A catalog entry can appear even when the head unit cannot install that package. 
 
 For a bug report, include the app, Store and agent versions, the connection type and the last action you took. Review logs for vehicle and phone identifiers before sharing them. See [known limitations](docs/LIMITATIONS.md).
 
+## Download components before driving
+
+Open **Tools → Download for offline use** while online. The app verifies the signed manifest and downloads the matching Store, agent and helpers from [NBT Plugin Manager releases](https://github.com/spector15155/nbt-plugin-manager/releases). No GitHub account is required. The first ENET inventory or installation can also fetch a missing kit.
+
+**Manage HU** checks for a newer release once per session. A download changes the files available on the phone. Installing them on the head unit is a separate action. **Tools → Use previous download** switches the phone's cached release and leaves the head unit untouched. Keep the current download if a head unit operation is still pending.
+
+## Test an unpublished release
+
+Copy the signed .nbtkit file from the manager build to the phone. Choose **Tools → Import test kit (.nbtkit)**. The app checks the signature and archive before changing the offline selection. Open **Manage HU** to install. Importing alone makes no changes to the car and requires no GitHub credentials.
+
 ## Build a debug APK
 
-Use JDK 17, the Android SDK and the included Gradle wrapper. A fresh clone excludes the native payloads under `app/src/main/assets/`. Gradle alone cannot recreate them.
-
-To prepare a build with installation support, use a matching checkout of **NBT Plugin Manager**.
-
-1. Build the HMI and helper together. Run `tools/store_install_kit.py` in the manager repository to generate the kit and its expected hashes.
-2. Build `nbtpm-store-install` and `nbtpm-store-lifecycle` against those hashes. Rebuild the companion agent whenever the pinned installer changes.
-3. Restore the remaining matching native assets, including the agent binary and signature. From the Android repository root, generate the installer and lifecycle assets and run Gradle.
+Use JDK 17 or 21, the Android SDK (API 35) and the included Gradle wrapper. The Android build requires no QNX checkout. Native components are excluded from the APK.
 
 ```powershell
-python tools/build_store_installer_asset.py
-python tools/build_store_lifecycle_asset.py
 ./gradlew.bat :app:assembleDebug :app:lintDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Keep the kit, installer and agent together when distributing a build.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A new signing key or incompatible manifest format requires an Android client update.
 
 ## Related projects
 

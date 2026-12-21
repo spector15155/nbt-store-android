@@ -14,7 +14,7 @@ final class CompanionAgentAsset {
         if(!header.startsWith("NBTPM-COMPANION-ASSET-1\n"))throw new IOException("Unknown companion asset format");
         Properties values=new Properties();values.load(new StringReader(header.substring(header.indexOf('\n')+1)));
         String sha=hex(MessageDigest.getInstance("SHA-256").digest(data));
-        if(!sha.equals(values.getProperty("sha256")) || !Integer.toString(data.length).equals(values.getProperty("size")) || !BluetoothCompanion.SERVICE.toString().equals(values.getProperty("service.uuid")))throw new IOException("Companion asset differs from its APK metadata");
+        if(!sha.equals(values.getProperty("sha256")) || !Integer.toString(data.length).equals(values.getProperty("size")) || !BluetoothCompanion.SERVICE.toString().equals(values.getProperty("service.uuid")))throw new IOException("Companion asset differs from the signed release metadata");
         if(data.length<52 || data[0]!=127 || data[1]!='E' || data[2]!='L' || data[3]!='F' || data[4]!=1 || data[5]!=1)throw new IOException("Agent must be ARM ELF32");
         ByteBuffer elf=ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         if(elf.getShort(16)!=2 || elf.getShort(18)!=40)throw new IOException("Agent architecture differs");

@@ -10,6 +10,6 @@ final class StoreKitSupport {
             if(!value.matches("[0-9a-f]{64}"))throw new IOException("Invalid installer kit identity");return value;}
     }
     static void require(String digest,String pinned)throws IOException{
-        if(pinned==null||!pinned.matches("[0-9a-f]{64}")||!pinned.equals(digest))throw new IOException("Package checked, but this build is not supported by this installer. Choose the bundled version or a ZIP of the same build.");
+        if(pinned==null||!pinned.matches("[0-9a-f]{64}")||!pinned.equals(digest))throw new IOException("Package checked, but this build is not supported by this installer. Choose the downloaded version or a ZIP of the same build.");
     }
 }

@@ -22,7 +22,7 @@ final class CompanionBootstrap {
     private static BluetoothCompanion.Lease enroll(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
         CompanionCredentials.Identity identity=CompanionCredentials.createPersistent(context);
-        CompanionAgentAsset.Verified agent=CompanionAgentAsset.load(context.getAssets().open("companion/agent.bin"),context.getAssets().open("companion/metadata.properties"));
+        CompanionAgentAsset.Verified agent=CompanionAgentAsset.load(NativeRelease.open("companion/agent.bin"),NativeRelease.open("companion/metadata.properties"));
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
         if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
@@ -31,7 +31,7 @@ final class CompanionBootstrap {
         if(details.exitCode()==0){
             String installed=HuOverview.parse(details.output()).agentVersion();
             java.util.Properties metadata=new java.util.Properties();
-            try(java.io.InputStream input=context.getAssets().open("companion/metadata.properties")){metadata.load(input);}
+            try(java.io.InputStream input=NativeRelease.open("companion/metadata.properties")){metadata.load(input);}
             HuOverview.Version version=HuOverview.compare(installed,metadata.getProperty("version"));
             if(version==HuOverview.Version.NEWER)throw new IOException("A newer agent is installed. Update the phone app.");
             if(version==HuOverview.Version.UNKNOWN)throw new IOException("Cannot verify agent version. Refresh HU details.");

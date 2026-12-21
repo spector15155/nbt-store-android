@@ -155,7 +155,7 @@ final class InlineHu {
         return true;
     }
     private TransportProbeBinary.Verified lifecycleAsset()throws Exception{
-        return TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+        return TransportProbeBinary.load(NativeRelease.open("store-lifecycle/lifecycle.bin"),NativeRelease.open("store-lifecycle/metadata.properties"));
     }
     private void recordLifecycle(String detail){session.sessionLog.record("STORE LIFECYCLE","Store helper",detail);}
     private void finishLifecycle(String target,StoreLifecycleJournal.Pending pending,StoreLifecycle.Result result)throws IOException{
@@ -176,7 +176,7 @@ final class InlineHu {
         StoreOperationState original=journal.read();
         run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
             TransportProbeBinary.Verified binary=lifecycleAsset();
-            String kit;try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            String kit;try(InputStream input=NativeRelease.open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();
             StoreLifecycleJournal.Pending pending=new StoreLifecycleJournal.Pending(operation,action,kit,original);
             lifecycleJournal.begin(target,pending);
@@ -289,7 +289,7 @@ final class InlineHu {
         boolean[] baselineReady={false};
         run("Checking installation result",()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,bundle,session.appVersion,this::show);
-            TransportProbeBinary.Verified checker=TransportProbeBinary.load(activity.getAssets().open("store-lifecycle/lifecycle.bin"),activity.getAssets().open("store-lifecycle/metadata.properties"));
+            TransportProbeBinary.Verified checker=TransportProbeBinary.load(NativeRelease.open("store-lifecycle/lifecycle.bin"),NativeRelease.open("store-lifecycle/metadata.properties"));
             SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
             String report=retain(new StoreVerification.Result(check.summary(),check.report()+"\n--- ORIGINAL OPERATION ARTIFACTS ---\n"+artifacts.output()+"\n"+artifacts.stderr(),check.filesConfirmed(),check.kitState(),check.recoveryClear(),check.history()));
             if(generation!=ssh.generation()||!current.equals(target()))throw new IOException("SSH changed; review cannot update the receipt");
@@ -318,8 +318,8 @@ final class InlineHu {
         if(!recover && !allowed(false))return;
         run("Install / update store",()->{
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(
-                activity.getAssets().open("store-install/installer.bin"),
-                activity.getAssets().open("store-install/metadata.properties"));
+                NativeRelease.open("store-install/installer.bin"),
+                NativeRelease.open("store-install/metadata.properties"));
             if(generation!=ssh.generation() || !current.equals(target()))
                 throw new IOException("ENET changed before installation.");
             if(recover){
@@ -341,7 +341,7 @@ final class InlineHu {
             if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot save operation receipt; nothing sent");
             try{
                 String supported;
-                try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+                try(InputStream input=NativeRelease.open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}supported=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
                 long installStart=System.nanoTime();
                 StoreInstaller.Result result=StoreInstaller.install(ssh,selected,binary,supported,operation,this::show,report->session.sessionLog.record("INSTALLATION","Store install / update",report),()->{journal.save(intent.with(StoreOperationState.Phase.MAY_HAVE_RUN));session.connectionRevision++;});
                 session.sessionLog.elapsed("ENET store installation result "+operation,installStart);
@@ -364,9 +364,9 @@ final class InlineHu {
         if(session.busy||!ssh.isEthernetConnection()||!allowed(true))return;
         session.connectionRevision++;
         run("Start installed store once",()->{
-            TransportProbeBinary.Verified binary=TransportProbeBinary.load(activity.getAssets().open("store-install/installer.bin"),activity.getAssets().open("store-install/metadata.properties"));
+            TransportProbeBinary.Verified binary=TransportProbeBinary.load(NativeRelease.open("store-install/installer.bin"),NativeRelease.open("store-install/metadata.properties"));
             String kit;
-            try(InputStream input=activity.getAssets().open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}kit=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            try(InputStream input=NativeRelease.open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}kit=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();String receipt="operation="+operation+"\nkit="+kit+"\n"+java.time.Instant.now();
             if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot persist manual start intent");
             journal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,target()),"Start installed store");
