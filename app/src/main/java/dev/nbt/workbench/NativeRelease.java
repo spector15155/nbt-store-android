@@ -98,11 +98,11 @@ final class NativeRelease {
         return new ByteArrayInputStream(data);
     }
 
-    private static byte[] download(String url,int limit)throws IOException{
+    static byte[] download(String url,int limit)throws IOException{
         HttpUrl target=HttpUrl.parse(url);
         for(int count=0;count<5;count++){
             if(target==null || !target.isHttps() || target.port()!=443 ||
-                    !Arrays.asList("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com",
+                    !Arrays.asList("github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com",
                             "github-releases.githubusercontent.com").contains(target.host()))
                 throw new IOException("Unexpected release download address.");
             try(Response response=HTTP.newCall(new Request.Builder().url(target).build()).execute()){
@@ -172,29 +172,48 @@ final class NativeRelease {
         return select(dir,1-selected,load(slot(dir,1-selected)));
     }
 
-    static NativeRelease latest()throws IOException{
-        return new NativeRelease(download(BASE+"latest/download/manifest.json",2048),
-                download(BASE+"latest/download/manifest.sig",256));
+    boolean preview;
+    private byte[] signedManifest, signedSignature;
+
+    static NativeRelease latest(String tag,boolean preview)throws IOException{
+        String base=BASE+(tag.equals("latest")?"latest/download/":"download/"+tag+"/");
+        byte[] manifest=download(base+"manifest.json",2048);
+        byte[] signature=download(base+"manifest.sig",256);
+        NativeRelease release=new NativeRelease(manifest,signature);
+        if(!tag.equals("latest") && !tag.equals("v"+release.version))
+            throw new IOException("Release tag differs from the signed version.");
+        release.preview=preview;
+        release.signedManifest=manifest;
+        release.signedSignature=signature;
+        return release;
+    }
+
+    static int compare(String left,String right){
+        String[] a=left.split("[.]"), b=right.split("[.]");
+        for(int i=0;i<3;i++){
+            int cmp=Integer.compare(Integer.parseInt(a[i]),Integer.parseInt(b[i]));
+            if(cmp!=0)return cmp;
+        }
+        return 0;
     }
 
     boolean newerThan(NativeRelease other){
-        if(other==null)return true;
-        String[] a=version.split("[.]"), b=other.version.split("[.]");
-        for(int i=0;i<3;i++){
-            int cmp=Integer.compare(Integer.parseInt(a[i]),Integer.parseInt(b[i]));
-            if(cmp!=0)return cmp>0;
-        }
-        return false;
+        return other==null || compare(version,other.version)>0;
     }
 
-    static synchronized NativeRelease fetch(File dir)throws IOException{
-        byte[] manifest=download(BASE+"latest/download/manifest.json",2048);
-        byte[] signature=download(BASE+"latest/download/manifest.sig",256);
-        NativeRelease release=new NativeRelease(manifest,signature);
-        if(active!=null && active.hash.equals(release.hash))return active;
-        if(!release.newerThan(active))throw new IOException("Older or conflicting release. Keep the saved download.");
+    static synchronized NativeRelease fetch(File dir,NativeRelease release,boolean returnToStable)throws IOException{
+        if(active!=null && active.version.equals(release.version) && active.hash.equals(release.hash)){
+            active.preview=release.preview;
+            return active;
+        }
+        boolean stableSwitch=returnToStable && active!=null && active.preview && !release.preview &&
+                compare(release.version,active.version)<0;
+        if(!release.newerThan(active) && !stableSwitch)
+            throw new IOException("Older or conflicting release. Keep the saved download.");
         byte[] archive=download(BASE+"download/v"+release.version+"/components.zip",release.size);
-        return save(dir,manifest,signature,archive);
+        NativeRelease selected=save(dir,release.signedManifest,release.signedSignature,archive);
+        selected.preview=release.preview;
+        return selected;
     }
 
     static synchronized NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive)throws IOException{

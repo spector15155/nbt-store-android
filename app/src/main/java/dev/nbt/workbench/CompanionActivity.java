@@ -57,6 +57,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.selectedAddress=getPreferences(MODE_PRIVATE).getString("selected_hu_address",null);
         if(!reattached)loadLease();
         screen=new CompanionScreen(this,this);
+        screen.setUnstable(unstable());
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
         screen.setConnection("Bluetooth is not connected",false,true);
@@ -89,7 +90,28 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(state!=null&&!reattached)screen.restoreNavigation(state.getBundle("navigation"));
     }
 
+    private boolean unstable(){return prefs().getBoolean("unstable_releases",false);}
+    private String previewKey(NativeRelease release){return "pre_release_"+release.hash;}
+    private void markChannel(NativeRelease release,boolean preview){
+        release.preview=preview;
+        prefs().edit().putBoolean(previewKey(release),preview).apply();
+    }
+
+    @Override public void onUnstable(boolean enabled){
+        if(session.taskBusy){screen.setUnstable(unstable());return;}
+        prefs().edit().putBoolean("unstable_releases",enabled).apply();
+        session.channelRevision++;
+        session.releaseChecked=false;
+        session.latestRelease=null;
+        screen.setUnstable(enabled);
+        renderSession();
+        NativeRelease current=NativeRelease.current();
+        screen.showMessage(enabled?"Stable and pre-release builds enabled.":
+                current!=null && current.preview?"Stable only. Download stable to replace the saved pre-release.":"Stable releases only.");
+    }
+
     private void showRelease(NativeRelease release,boolean reset){
+        release.preview=prefs().getBoolean(previewKey(release),false);
         if(reset){
             session.storeBundle=null;
             session.storeArchive=null;
@@ -115,12 +137,20 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onManageOpened(){
         if(session.releaseChecked || (EnetWorkspace.connected() && NativeRelease.current()==null))return;
         session.releaseChecked=true;
+        final boolean includePreviews=unstable();
+        final int revision=session.channelRevision;
         session.catalogWorker.execute(()->{
             try{
-                NativeRelease latest=NativeRelease.latest();
+                ReleaseChannel candidate=ReleaseChannel.resolve(includePreviews);
+                NativeRelease latest=NativeRelease.latest(candidate.tag,candidate.preview);
                 postCurrent(current->{
+                    if(revision!=session.channelRevision)return;
+                    NativeRelease active=NativeRelease.current();
+                    if(active!=null && active.hash.equals(latest.hash) && active.version.equals(latest.version)){
+                        markChannel(active,latest.preview);
+                    }
                     session.latestRelease=latest;
-                    current.screen.setLatest(latest);
+                    current.renderSession();
                 });
             }catch(IOException unavailable){
                 session.sessionLog.record("RELEASE","Update check unavailable",safeMessage(unavailable));
@@ -163,6 +193,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             }
             resume.accept(current);
         };
+        final boolean includePreviews=unstable();
         runWorker(local!=null?"Verifying test release":previous?"Checking previous download":"Getting Store components",()->{
             File dir=getFilesDir();
             if(local!=null){
@@ -173,8 +204,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 }
             }
             NativeRelease release=resume==null?null:NativeRelease.current();
-            if(release==null)release=previous?NativeRelease.previous(dir):NativeRelease.fetch(dir);
-            return resume==null?"Ready offline · Store "+release.store+" · Agent "+release.agent:null;
+            if(release==null){
+                if(previous)release=NativeRelease.previous(dir);
+                else{
+                    ReleaseChannel candidate=ReleaseChannel.resolve(includePreviews);
+                    NativeRelease latest=NativeRelease.latest(candidate.tag,candidate.preview);
+                    release=NativeRelease.fetch(dir,latest,!includePreviews && resume==null);
+                    markChannel(release,latest.preview);
+                }
+            }
+            return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline · ")+release.version+" · Store "+release.store+" · Agent "+release.agent:null;
         },null);
     }
 
@@ -1602,7 +1641,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
         if(session.catalogFailed)screen.showCatalogError();
         screen.setLatest(session.latestRelease);
-        screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":NativeRelease.current()==null?"Download components in Tools":"Store "+session.bundledVersion+" · Agent "+session.bundledAgentVersion);
+        NativeRelease savedKit=NativeRelease.current();
+        screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"Download components in Tools":
+                (savedKit.preview?"Pre-release "+savedKit.version+" · ":"")+"Store "+session.bundledVersion+" · Agent "+session.bundledAgentVersion);
         if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary(),!session.nbtpkg.manifest.laterFormat);
         else screen.setNbtpkg(null,false);
         boolean wired=EnetWorkspace.connected();

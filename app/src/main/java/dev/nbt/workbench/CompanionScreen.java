@@ -19,7 +19,7 @@ public final class CompanionScreen {
         void onInstallAgent();default void onStartAgent(){}default void onRestartAgent(){}void onAgentAutostart(boolean enabled);void onRemoveAgent();void onStartSsh();
         void onPickNbtpkg();void onInstallNbtpkg();
         default void onOwnerKey(boolean export){}
-        default void onManageOpened(){} default void onImportRelease(){} default void onDownloadRelease(){} default void onPreviousRelease(){}
+        default void onUnstable(boolean enabled){} default void onManageOpened(){} default void onImportRelease(){} default void onDownloadRelease(){} default void onPreviousRelease(){}
         void onOpenLog();void onCheckStore();void onOperationStatus();
         void onCancelDownload();
         default void onChooseBluetoothHeadUnit(){}
@@ -37,7 +37,7 @@ public final class CompanionScreen {
     private final EditText search;
     private final Button cancelDownload;
     private final Button removeStoreFiles;
-    private final CheckBox storeAutostart,agentAutostart;
+    private final CheckBox storeAutostart,agentAutostart,unstable;
     private final TextView installHint;
     private final LinearLayout notice;
     private final Button dismissNotice;
@@ -184,16 +184,20 @@ public final class CompanionScreen {
         componentActions(installedService,installAgent,startAgent,removeAgent);
 
         debugScroll=new ScrollView(a);debugScroll.setFillViewport(false);body.addView(debugScroll,new FrameLayout.LayoutParams(-1,-1));debugPage=column();debugPage.setPadding(dp(20),0,dp(20),dp(24));debugScroll.addView(debugPage);
-        LinearLayout diagnostics=section(debugPage,"DIAGNOSTICS","Logs and checks");
+        LinearLayout updates=section(debugPage,"UPDATES","Store and agent");
+        unstable=autostartCheck("Include unstable releases",listener::onUnstable);
+        unstable.setText("Include unstable releases");
+        space(updates,unstable,8);
         downloadRelease=button("Download for offline use",false);
         downloadRelease.setOnClickListener(v->listener.onDownloadRelease());
-        space(diagnostics,downloadRelease,16);
+        space(updates,downloadRelease,16);
         importRelease=button("Import test kit (.nbtkit)",false);
         importRelease.setOnClickListener(v->listener.onImportRelease());
-        space(diagnostics,importRelease,8);
+        space(updates,importRelease,8);
         previousRelease=button("Use previous download",false);
         previousRelease.setOnClickListener(v->listener.onPreviousRelease());
-        space(diagnostics,previousRelease,8);
+        space(updates,previousRelease,8);
+        LinearLayout diagnostics=section(debugPage,"DIAGNOSTICS","Logs and checks");
         logButton=button("Session log",false);logButton.setOnClickListener(v->listener.onOpenLog());space(diagnostics,logButton,16);
         checkStore=button("Check installed store",false);checkStore.setOnClickListener(v->listener.onCheckStore());space(diagnostics,checkStore,8);
         operationStatus=button("Last operation status",false);operationStatus.setOnClickListener(v->listener.onOperationStatus());space(diagnostics,operationStatus,8);
@@ -293,10 +297,14 @@ public final class CompanionScreen {
     }
     public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}return false;}
     public void setHeadUnit(String name){selectedName=name==null?"":name;}
+    public void setUnstable(boolean enabled){unstable.setChecked(enabled);}
     public void setLatest(NativeRelease latest){
-        boolean available=latest!=null && latest.newerThan(NativeRelease.current());
+        NativeRelease current=NativeRelease.current();
+        boolean switchBack=current!=null && current.preview && !unstable.isChecked();
+        downloadRelease.setText(switchBack?"Download stable release":"Download for offline use");
+        boolean available=latest!=null && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
         getLatest.setVisibility(available?View.VISIBLE:View.GONE);
-        if(available)getLatest.setText("Download Store "+latest.store+" · Agent "+latest.agent);
+        if(available)getLatest.setText((latest.preview?"Pre-release ":"Stable ")+latest.version+" · Download");
     }
     public void setStoreKit(String summary){installKitState.setText(summary);}
     public void setLinkDetails(String ethernet,String ssh,String bluetooth){
@@ -552,6 +560,7 @@ public final class CompanionScreen {
         startStore.setVisibility(canStop || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);
         getLatest.setEnabled(!busy);
+        unstable.setEnabled(!busy);
         downloadRelease.setEnabled(!busy);
         importRelease.setEnabled(!busy);
         previousRelease.setEnabled(!busy);

@@ -40,6 +40,12 @@ Open **Tools → Download for offline use** while online. The app verifies the s
 
 **Manage HU** checks for a newer release once per session. A download changes the files available on the phone. Installing them on the head unit is a separate action. **Tools → Use previous download** switches the phone's cached release and leaves the head unit untouched. Keep the current download if a head unit operation is still pending.
 
+## Try a pre-release
+
+By default the app downloads the latest stable kit. Enable **Tools → Include unstable releases** to include public GitHub pre-releases. Open **Manage HU** to check for an update or use **Download for offline use**. The app marks test builds as **Pre-release**. Private drafts never appear here.
+
+Turning the option off leaves the saved kit and the car unchanged. Use **Download stable release** in Tools to replace a saved pre-release. The head unit can still refuse a downgrade. If the tested build was promoted, the existing signed files can be reused.
+
 ## Test an unpublished release
 
 Copy the signed .nbtkit file from the manager build to the phone. Choose **Tools → Import test kit (.nbtkit)**. The app checks the signature and archive before changing the offline selection. Open **Manage HU** to install. Importing alone makes no changes to the car and requires no GitHub credentials.

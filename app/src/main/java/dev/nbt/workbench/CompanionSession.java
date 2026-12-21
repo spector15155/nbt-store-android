@@ -35,6 +35,7 @@ final class CompanionSession {
     String deferredArchive;
     java.util.function.Consumer<CompanionActivity> afterRelease;
     boolean releaseChecked;
+    int channelRevision;
     NativeRelease latestRelease;
     String bundledAgentVersion="";
     java.util.function.Consumer<CompanionActivity> afterKitReady;
