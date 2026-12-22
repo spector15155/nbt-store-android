@@ -364,7 +364,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     private void confirmRemoval(List<DownloadStorage.Item> items,boolean storage){
         if(storageLocked())return;
-        new AlertDialog.Builder(this).setTitle(items.size()==1?"Delete "+items.get(0).label+"?":"Clear downloads?")
+        new StoreSheet(this).setTitle(items.size()==1?"Delete "+items.get(0).label+"?":"Clear downloads?")
                 .setMessage("Only copies on this phone will be removed. Nothing changes on the HU.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,i)->{
                     if(storageLocked())return;
@@ -540,7 +540,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.taskBusy)return;
         if(InlineHu.connecting(wired)){hu().disconnect();return;}
         if(wired!=null && wired.busy)return;
-        if(EnetWorkspace.connected()){hu().disconnect();renderSession();return;}
+        if(EnetWorkspace.connected()){session.userDisconnected=true;hu().disconnect();renderSession();return;}
         if(hasEthernet()){session.userDisconnected=false;hu().connect();return;}
         if(session.listening.get() || session.bluetooth!=null && session.bluetooth.isConnected()){cancelBluetooth();return;}
         if(session.agentStopped){screen.showMessage("Connect ENET to start the agent.");return;}
@@ -645,7 +645,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(!action.equals("store-remove")){send.run();return;}
         if(info.storeAutostart().equals("on")){screen.showMessage("Turn off store autostart before removing the store.");return;}
         if(session.status!=null && session.status.storeMapping()==1){screen.showMessage("Stop the store before removing it.");return;}
-        new AlertDialog.Builder(this).setTitle("Remove store?")
+        new StoreSheet(this).setTitle("Remove store?")
             .setMessage("Remove the store files from this HU? Plugins and the Bluetooth agent stay installed. The agent needs the store to start automatically.")
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->send.run()).show();
     }
@@ -686,6 +686,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     String proxyHost(){return screen.proxyHost();}
     String proxyPort(){return screen.proxyPort();}
     @Override public void onCheckBluetooth(){
+        session.automaticBluetooth=false;
         session.userDisconnected=false;
         if(session.agentStopped){
             if(EnetWorkspace.connected())onStartAgent();else screen.showMessage("Connect ENET to start the agent.");
@@ -882,6 +883,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }});
     }
     private void resumePublishedListener(){
+        session.automaticBluetooth=false;
         // Keep the advertised channel and any return connection already queued by the HU.
         session.userDisconnected=false;
         session.bluetoothAttempts=2;
@@ -889,6 +891,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         else session.restartRequested=true;
     }
     private void restartBluetoothListener(){
+        session.automaticBluetooth=false;
         session.userDisconnected=false;
         session.listenerRevision++;
         session.bluetoothAttempts=2;
@@ -910,7 +913,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(devices.isEmpty()){showPairingProblem("Pair the head unit in Android Bluetooth settings first.");return;}
             String[] labels=new String[devices.size()];
             for(int i=0;i<labels.length;i++)labels[i]=devices.get(i).name()+"  ("+devices.get(i).address()+")";
-            new AlertDialog.Builder(this).setTitle("Select paired vehicle")
+            new StoreSheet(this).setTitle("Select paired vehicle")
                 .setItems(labels,(d,index)->{
                     session.selectedAddress=devices.get(index).address();
                     session.bluetoothPairingProblem=false;session.bluetoothNeedsAttention=false;
@@ -964,7 +967,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         WorkbenchSession current=EnetWorkspace.peek();
         if(session.taskBusy||current==null||!EnetWorkspace.connected())return;
         long generation=current.ssh.generation();
-        new AlertDialog.Builder(this).setTitle("Remove Bluetooth agent?")
+        new StoreSheet(this).setTitle("Remove Bluetooth agent?")
             .setMessage("Removes the installed agent and its phone enrollment, and disconnects Bluetooth. The store and stock SSH stay installed. Installing the agent again requires ENET SSH access.")
             .setNegativeButton("Cancel",null).setPositiveButton("Remove agent",(d,w)->{if(current==EnetWorkspace.peek()&&generation==current.ssh.generation())manageAgent("remove");}).show();
     }
@@ -1098,6 +1101,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.bluetoothAttempts<=0 || session.selectedAddress==null)return;
         if(!session.listening.compareAndSet(false,true))return;
         int revision=++session.listenerRevision;
+        boolean automatic=session.automaticBluetooth;
         session.restartRequested=false;
         session.bluetoothAttempts--;postCurrent(CompanionActivity::renderSession);
         BluetoothCompanion.Lease lease=session.lease;
@@ -1115,7 +1119,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                             session.bluetoothPhase=stage;
                             if(stage!=BluetoothCompanion.Stage.NO_REPLY)session.lastBluetoothProgress=stage;
                             bluetoothProgress(stage.label);
-                            if(stage==BluetoothCompanion.Stage.NO_REPLY)postCurrent(current->{
+                            if(!automatic && stage==BluetoothCompanion.Stage.NO_REPLY)postCurrent(current->{
                                 if(session.listenerRevision==revision && session.bluetoothPhase==stage && session.bluetoothAttempts==0)current.showFailure("The HU did not call back. Wake it and retry Bluetooth, or connect over ENET to check the agent.");
                             });
                         }});
@@ -1137,6 +1141,14 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.sessionLog.record("BLUETOOTH","Still waiting",reason);
                 listenAgain=reason.contains("has not opened the link yet");
                 if(session.listenerRevision!=revision)return;
+                if(automatic && session.bluetoothPhase!=BluetoothCompanion.Stage.CERTIFICATE){
+                    // Passive reconnect is one attempt. Preserve explicit errors for manual operations.
+                    listenAgain=false;
+                    session.bluetoothAttempts=0;
+                    session.bluetoothPhase=null;
+                    session.bluetoothStage="";
+                    return;
+                }
                 if(session.lease==lease&&(lease==null||!lease.expired())&&!listenAgain){
                     session.bluetoothNeedsAttention=true;
                     if(reason.startsWith("Pair the selected HU")||reason.startsWith("Turn on Bluetooth"))
@@ -1237,6 +1249,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.agentStopped=false;
         session.bluetoothAttempts=0;
         session.nextPing=android.os.SystemClock.elapsedRealtime()+30000;
+        session.automaticBluetooth=false;
         session.bluetooth=connection;
         if(!EnetWorkspace.connected())getPreferences(MODE_PRIVATE).edit().putString("last_route","Bluetooth").apply();
         session.sessionLog.elapsed("Store ready over Bluetooth",listenStart);
@@ -1311,7 +1324,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 " \u00b7 "+(plugin.enabled()==1?"Enabled":plugin.enabled()==0?"Disabled":"State unavailable")+
                 (plugin.autostart()==1?" \u00b7 Autostart on":plugin.autostart()==0?" \u00b7 Autostart off":""));
         }
-        new AlertDialog.Builder(this).setTitle(list.omitted()==0?"Plugins":"Plugins \u00b7 "+list.omitted()+" unreadable")
+        new StoreSheet(this).setTitle(list.omitted()==0?"Plugins":"Plugins \u00b7 "+list.omitted()+" unreadable")
             .setItems(rows.toArray(new String[0]),(dialog,index)->pluginMenu(link,kit,list.plugins().get(index)))
             .setNegativeButton("Close",null).show();
     }
@@ -1361,12 +1374,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         String[] labels=options.keySet().toArray(new String[0]);
-        new AlertDialog.Builder(this).setTitle(pluginName(plugin)).setItems(labels,(d,i)->
+        new StoreSheet(this).setTitle(pluginName(plugin)).setItems(labels,(d,i)->
             confirmPluginAction(link,kit,plugin,options.get(labels[i]))).setNegativeButton("Cancel",null).show();
     }
     private void confirmPluginAction(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String action){
         if(!"remove".equals(action)){applyPlugin(link,kit,plugin,action);return;}
-        new AlertDialog.Builder(this).setTitle("Remove "+pluginName(plugin)+"?")
+        new StoreSheet(this).setTitle("Remove "+pluginName(plugin)+"?")
             .setMessage(plugin.kind()==3?"Remove the installed package files? Stop the plugin first.":"Move the plugin folder to a backup on this HU? Separate programs and settings will be kept.")
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,w)->applyPlugin(link,kit,plugin,action)).show();
     }
@@ -1440,7 +1453,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             String trusted=prefs().getString("plugin.origin."+selected.id,
                     selected.id.equals(CatalogRelease.AA_ID)?CatalogSource.AA:selected.id.equals("aa-tile")?CatalogSource.STORE:"");
             if(!trusted.equalsIgnoreCase(selected.repository)){
-                new AlertDialog.Builder(this).setTitle(trusted.isEmpty()?"Trust this plugin source?":"Change plugin source?")
+                new StoreSheet(this).setTitle(trusted.isEmpty()?"Trust this plugin source?":"Change plugin source?")
                         .setMessage(selected.id+" "+selected.version+"\n\n"+selected.downloadUrl+
                                 (trusted.isEmpty()?"":"\n\nPrevious source: "+trusted)+
                                 "\n\nThis package can run code on the head unit. Continue only if you trust the publisher.")
@@ -1526,7 +1539,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             for(NbtpkgManifest.SerialService s:pkg.manifest.serialServices) plan.append("  ").append(s.name).append(" / ").append(s.program).append('\n');
         }
         plan.append("\nTransfer this package to the Bluetooth agent on the HU?");
-        new AlertDialog.Builder(this).setTitle("Install "+pkg.manifest.name+"?")
+        new StoreSheet(this).setTitle("Install "+pkg.manifest.name+"?")
                 .setMessage(plan.toString())
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Transfer",(d,w)->{
@@ -1555,7 +1568,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private void confirmNbtpkgCommit(BluetoothCompanion connection,CompanionClient.Offer offer,NbtpkgArchive.Verified pkg){
         if(isFinishing()||isDestroyed()||connection!=session.bluetooth||!connection.isConnected()){screen.showMessage("The Bluetooth session changed after transfer. Query the operation after reconnecting.");return;}
         String reboot=pkg.manifest.needsRebootNote();
-        new AlertDialog.Builder(this).setTitle("Commit "+pkg.manifest.name+"?")
+        new StoreSheet(this).setTitle("Commit "+pkg.manifest.name+"?")
                 .setMessage("The HU verified the package. Commit this single install now?\n\n"+pkg.summary()+"\nOperation: "+offer.operation()+"\n\n"+reboot+"\nIf the connection is lost after confirmation, query the operation; do not replay the commit.")
                 .setNegativeButton("Do not commit",(d,w)->screen.showMessage("Package remains staged. No commit was sent."))
                 .setPositiveButton("Commit once",(d,w)->{
@@ -1744,7 +1757,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         int pad=(int)(24*getResources().getDisplayMetrics().density);fields.setPadding(pad,0,pad,0);
         var password=passwordField("Password");var confirm=passwordField("Repeat password");
         fields.addView(password);if(export)fields.addView(confirm);
-        var dialog=new AlertDialog.Builder(this).setTitle(export?"Export owner key":"Import owner key")
+        var dialog=new StoreSheet(this).setTitle(export?"Export owner key":"Import owner key")
             .setMessage(export?"Use at least 12 characters. This replaces any unused backup. Keep the password separate from the file.":
                 "This phone will also have owner access, including SSH. The backup can be used once.")
             .setView(fields).setNegativeButton("Cancel",null).setPositiveButton(export?"Export":"Import",null).create();
@@ -1825,11 +1838,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         panel.addView(select);
         panel.addView(pages);
         panel.addView(scroll,new android.widget.LinearLayout.LayoutParams(-1,0,1));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Session log").setView(panel)
+        AlertDialog dialog=new StoreSheet(this).setTitle("Session log").setView(panel)
                 .setNegativeButton("Close",null)
                 .setNeutralButton("Save last session",(d,w)->saveLog(true))
                 .setPositiveButton("Save full log",(d,w)->saveLog(false)).create();
-        select.setOnClickListener(v->new AlertDialog.Builder(this).setSingleChoiceItems(filters,filter,(d,index)->{
+        select.setOnClickListener(v->new StoreSheet(this).setSingleChoiceItems(filters,filter,(d,index)->{
             d.dismiss();if(index!=filter){dialog.dismiss();openLog(index);}
         }).show());
         dialog.setOnDismissListener(d->copy.delete());
@@ -2052,37 +2065,87 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         postCurrent(current->{current.renderSession();if(message!=null&&!message.isEmpty())current.screen.showMessage(message);});
     }
 
+    private int foregroundRevision;
     private void connectKnownCar(){
+        int foreground=foregroundRevision;
         String address=session.selectedAddress;
         int revision=session.listenerRevision;
         if(address==null || session.userDisconnected || session.agentStopped || session.taskBusy ||
                 session.bluetooth!=null || session.listening.get() || EnetWorkspace.connected())return;
         session.bluetoothAttempts=0;
         ConnectedCar.check(this,address,()->{
-            if(isDestroyed() || isFinishing() || session.pausedAt!=0 || revision!=session.listenerRevision ||
+            if(foreground!=foregroundRevision || isDestroyed() || isFinishing() || session.pausedAt!=0 || revision!=session.listenerRevision ||
                     !address.equals(session.selectedAddress) || session.taskBusy || session.userDisconnected ||
                     session.agentStopped || session.bluetooth!=null || session.listening.get() || EnetWorkspace.connected())return;
             if(session.bluetoothPhase==BluetoothCompanion.Stage.CERTIFICATE && session.bluetoothNeedsAttention)return;
             session.bluetoothPairingProblem=false;session.bluetoothNeedsAttention=false;
-            session.bluetoothAttempts=2;ensureListening();
+            session.automaticBluetooth=true;
+            session.bluetoothAttempts=1;
+            ensureListening();
         });
     }
 
     @Override protected void onResume() {
         super.onResume();
         boolean resumed=session.pausedAt!=0 && android.os.SystemClock.elapsedRealtime()-session.pausedAt>=3000;
-        boolean check=resumed || session.pausedAt==0 || session.bluetoothPairingProblem;
+        foregroundRevision++;
+        boolean returning=session.pausedAt!=0;
         if(resumed && session.bluetooth!=null){
             session.nextPing=0;
             session.bluetoothOverview=HuOverview.empty();session.bluetoothOverviewRead=false;
             session.inventory=Map.of();session.inventoryConfirmed=false;
         }
         session.pausedAt=0;
-        if(check)connectKnownCar();
+        if(session.bluetooth==null)connectKnownCar();
+        else if(returning)session.nextPing=0;
+        observeVehicleDisconnect();
         renderSession();main.removeCallbacks(freshnessTick);main.post(freshnessTick);
     }
 
+    private boolean observingDisconnect;
+    private final android.content.BroadcastReceiver disconnectReceiver=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context context,android.content.Intent intent){
+            if(!android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction()) ||
+                    session.pausedAt!=0 || session.taskBusy || !BluetoothCompanion.permitted(context))return;
+            if(android.os.Build.VERSION.SDK_INT>=33 && intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,0)
+                    ==android.bluetooth.BluetoothDevice.TRANSPORT_LE)return;
+            android.bluetooth.BluetoothDevice device=intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE);
+            if(device==null || !device.getAddress().equalsIgnoreCase(session.selectedAddress))return;
+            foregroundRevision++;
+            if(session.automaticBluetooth && session.listening.get()){
+                session.listenerRevision++;
+                session.bluetoothAttempts=0;
+                session.restartRequested=false;
+                session.bluetoothStage="";session.bluetoothPhase=null;
+                BluetoothCompanion.stopListening();
+            }
+            if(session.bluetooth!=null)lostLink(false);
+        }
+    };
+    private void observeVehicleDisconnect(){
+        if(observingDisconnect || !BluetoothCompanion.permitted(this))return;
+        android.content.IntentFilter filter=new android.content.IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        try{
+            // Bluetooth broadcasts originate from a separate privileged Android process.
+            if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(disconnectReceiver,filter,RECEIVER_EXPORTED);
+            else registerReceiver(disconnectReceiver,filter);
+            observingDisconnect=true;
+        }catch(SecurityException unavailable){/* The foreground health check still detects loss. */}
+    }
+    private void lostLink(boolean reconnect){
+        closeBluetooth();
+        session.inventoryConfirmed=false;
+        session.inventory=Map.of();
+        session.bluetoothAttempts=0;
+        session.bluetoothStage="";
+        session.bluetoothPhase=null;
+        renderSession();
+        if(reconnect && session.pausedAt==0)connectKnownCar();
+    }
+
     @Override protected void onPause() {
+        foregroundRevision++;
+        if(observingDisconnect){unregisterReceiver(disconnectReceiver);observingDisconnect=false;}
         session.pausedAt=android.os.SystemClock.elapsedRealtime();
         main.removeCallbacks(freshnessTick); super.onPause();
     }
@@ -2114,7 +2177,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         BluetoothCompanion connection=session.bluetooth;
         if(connection==null||!connection.isConnected()){
-            if(connection!=null){closeBluetooth();session.inventoryConfirmed=false;session.inventory=Map.of();postCurrent(CompanionActivity::renderSession);}
+            if(connection!=null){if(!session.taskBusy)lostLink(true);return;}
             ensureListening();
             return;
         }
@@ -2128,12 +2191,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }catch(Exception failure){
             postCurrent(owner->{
                 if(connection!=session.bluetooth || session.userDisconnected)return;
-                owner.closeBluetooth();
-                session.inventory=Map.of();session.inventoryConfirmed=false;
-                session.bluetoothAttempts=0;
-                session.bluetoothStage="";
-                owner.renderSession();
-                if(session.pausedAt==0)owner.connectKnownCar();
+                owner.lostLink(true);
             });
         }});
     }

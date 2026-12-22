@@ -6,11 +6,11 @@ import android.graphics.*;
 import android.os.SystemClock;
 import android.view.*;
 import android.view.animation.*;
-import android.widget.ScrollView;
+import android.widget.FrameLayout;
 import java.util.function.*;
 
 /** Pull feedback is drawn over the viewport, without remeasuring the list on each frame. */
-final class RefreshScroll extends ScrollView {
+final class RefreshScroll extends FrameLayout {
     private final Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final float density,slop;
@@ -51,7 +51,7 @@ final class RefreshScroll extends ScrollView {
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         int action=event.getActionMasked();
         if(action==MotionEvent.ACTION_DOWN){
-            atTop=!canScrollVertically(-1)&&offset==0&&!refreshing&&available.getAsBoolean();
+            atTop=getChildCount()>0&&!getChildAt(0).canScrollVertically(-1)&&offset==0&&!refreshing&&available.getAsBoolean();
             gesture=0;armed=false;x=event.getX();y=event.getY();
         }
         float dx=event.getX()-x,dy=event.getY()-y;

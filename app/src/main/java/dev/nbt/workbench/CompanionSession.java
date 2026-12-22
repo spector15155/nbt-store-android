@@ -23,7 +23,7 @@ final class CompanionSession {
     volatile BluetoothCompanion.Stage bluetoothPhase;
     volatile BluetoothCompanion.Stage lastBluetoothProgress;
     volatile boolean bluetoothNeedsAttention;
-    volatile boolean userDisconnected;
+    volatile boolean userDisconnected,automaticBluetooth;
     volatile int bluetoothAttempts;
     volatile long nextPing;
     volatile boolean restartRequested;

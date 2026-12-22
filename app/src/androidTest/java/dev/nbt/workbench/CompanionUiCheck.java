@@ -37,6 +37,60 @@ final class CompanionUiCheck {
             require(button(root,"Tools").isShown(),"Bottom navigation is hidden");
         });
     }
+    static void catalog(Instrumentation test){
+        Bundle result=new Bundle();
+        int code=Activity.RESULT_CANCELED;
+        Activity host=test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            CompanionScreen[] screens=new CompanionScreen[1];
+            java.util.List<CatalogRelease> apps=new java.util.ArrayList<>();
+            CatalogSource source=new CatalogSource("Fixture","fixture/catalog",true,false);
+            for(int i=0;i<200;i++)apps.add(new CatalogRelease(source,"app"+i,"App "+i,"1.2.0","v1.2.0",10,
+                    String.join("",Collections.nCopies(64,"a")),"https://example.invalid/fixture","",false,"hu"+i));
+            test.runOnMainSync(()->{
+                CompanionScreen.Listener listener=(CompanionScreen.Listener)Proxy.newProxyInstance(CompanionScreen.Listener.class.getClassLoader(),
+                        new Class<?>[]{CompanionScreen.Listener.class},(p,m,a)->null);
+                CompanionScreen screen=screens[0]=new CompanionScreen(host,listener);
+                host.setContentView(screen.getView());
+                screen.setConnection("Fixture",true,false);
+                screen.showCatalog(apps,Collections.emptyMap(),true);
+            });
+            CompanionScreen screen=screens[0];
+            androidx.recyclerview.widget.RecyclerView list=(androidx.recyclerview.widget.RecyclerView)field(screen,"catalogRows");
+            await(test,()->list.getAdapter().getItemCount()==200 && button(list,"Install")!=null);
+            java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
+            test.runOnMainSync(()->{
+                require(list.getChildCount()<30,"Off-screen rows inflated");
+                list.getAdapter().registerAdapterDataObserver(new androidx.recyclerview.widget.RecyclerView.AdapterDataObserver(){
+                    @Override public void onChanged(){changes.addAndGet(200);}
+                    @Override public void onItemRangeChanged(int start,int count){changes.addAndGet(count);}
+                });
+                screen.showInventory(Collections.singletonMap("hu0","1.0.0"),true);
+            });
+            await(test,()->button(list,"Update")!=null);
+            require(changes.get()==1,"Expected one changed row, got "+changes);
+            test.runOnMainSync(()->list.scrollToPosition(199));
+            await(test,()->list.findViewHolderForAdapterPosition(199)!=null && button(list,"Update")==null);
+            test.runOnMainSync(()->list.scrollToPosition(0));
+            await(test,()->button(list,"Update")!=null);
+            test.runOnMainSync(()->screen.setConnection("",false,true));
+            await(test,()->button(list,"Update")==null && button(list,"Install")!=null);
+            result.putString("result","PASS: 200 apps, one row changed, recycling, offline state");
+            code=Activity.RESULT_OK;
+        }catch(Throwable failure){result.putString("result","FAIL: "+failure);}
+        finally{test.runOnMainSync(host::finish);}
+        test.finish(code,result);
+    }
+    private static void await(Instrumentation test,java.util.function.BooleanSupplier ready){
+        boolean[] done={false};
+        for(int i=0;i<100;i++){
+            test.runOnMainSync(()->done[0]=ready.getAsBoolean());
+            if(done[0])return;
+            android.os.SystemClock.sleep(40);
+        }
+        throw new AssertionError("Catalog update timed out");
+    }
+
     static void run(Instrumentation test){
         Bundle result=new Bundle();Activity host=null;int code=Activity.RESULT_CANCELED;
         try{
@@ -58,6 +112,9 @@ final class CompanionUiCheck {
                 add.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
                 screen.setStoreKit("Bundled store 0.1.9-dev");screen.setEnetStatus(true,"ENET connected \u00b7 fixture");
                 screen.setAppSupport("aa",false,false,"Installing this app on the head unit is not available yet.");screen.showCatalog(Collections.singletonList(app),null,false);
+            });
+            await(test,()->button(field(screen,"catalogRows"),"Info")!=null);
+            test.runOnMainSync(()->{
                 require(button(field(screen,"catalogRows"),"Install")==null,"ENET alone must not offer app installation");
                 screen.setConnection("Fixture Bluetooth",true,false);screen.showInventory(Collections.singletonMap("NbtAad","1.1.0"),true);
                 require(button(field(screen,"catalogRows"),"Update")==null,"Unsupported apps must not offer Update");
@@ -66,8 +123,14 @@ final class CompanionUiCheck {
             save(test,screen,directory,"store");
             test.runOnMainSync(()->{
                 screen.setAppSupport("aa",true,false,"Fixture supports installation.");
+            });
+            await(test,()->button(field(screen,"catalogRows"),"Update")!=null);
+            test.runOnMainSync(()->{
                 require(button(field(screen,"catalogRows"),"Update").isEnabled(),"Supported current inventory must allow update");
                 screen.setConnection("Fixture stale",true,true);
+            });
+            await(test,()->button(field(screen,"catalogRows"),"Update")==null);
+            test.runOnMainSync(()->{
                 require(button(field(screen,"catalogRows"),"Update")==null,"Stale inventory must not allow update");
                 screen.setConnection("Disconnected",false,true);screen.setEnetStatus(false,"ENET not connected");screen.showInstall();
                 require(!button(screen.getView(),"Install / update store").isEnabled(),"Installation needs ENET");

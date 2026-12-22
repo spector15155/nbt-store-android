@@ -189,7 +189,8 @@ final class CatalogRepository {
                     if(s.index || rows.length()<100)break;
                 }
                 offline|=stale[0];
-                states.put(s.location,(result.size()-before)+" versions"+(stale[0]?" \u00b7 offline":"")+
+                int count=result.size()-before;
+                states.put(s.location,count+(count==1?" version":" versions")+(stale[0]?" \u00b7 offline":"")+
                         (errors==rejected?"":" \u00b7 "+(rejected-errors)+" incompatible or missing metadata"));
             }catch(Exception failure){
                 missing=true;

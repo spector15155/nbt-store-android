@@ -23,7 +23,7 @@ final class RepositoryDialog {
             CatalogSource s=sources.get(i);
             rows[i]=s.name+"\n"+(s.enabled?catalog.status(s):"Disabled");
         }
-        new AlertDialog.Builder(activity).setTitle("Repositories")
+        new StoreSheet(activity).setTitle("Repositories")
                 .setItems(rows,(d,i)->edit(i))
                 .setPositiveButton("Add repository",(d,w)->edit(-1))
                 .setNegativeButton("Close",null).show();
@@ -51,14 +51,14 @@ final class RepositoryDialog {
         help.setText("Use a public GitHub repository or an HTTPS link to index.json on GitHub. Only add publishers you trust.");
         box.addView(help);
         ScrollView scroll=new ScrollView(activity);scroll.addView(box);
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(old==null?"Add repository":old.name)
+        AlertDialog dialog=new StoreSheet(activity).setTitle(old==null?"Add repository":old.name)
                 .setView(scroll).setPositiveButton("Save",null).setNegativeButton("Cancel",(d,w)->show()).create();
         if(old!=null){
             Button refresh=new Button(activity);refresh.setText("Refresh this repository");
             refresh.setEnabled(old.enabled);box.addView(refresh);
             refresh.setOnClickListener(v->{dialog.dismiss();save.accept(sources,old.location);});
             dialog.setButton(AlertDialog.BUTTON_NEUTRAL,"Remove",(d,w)->
-                new AlertDialog.Builder(activity).setTitle("Remove "+old.name+"?")
+                new StoreSheet(activity).setTitle("Remove "+old.name+"?")
                     .setMessage("Installed plugins will stay on the head unit.")
                     .setNegativeButton("Cancel",(a,b)->show())
                     .setPositiveButton("Remove",(a,b)->{sources.remove(index);save.accept(sources,"");}).show());

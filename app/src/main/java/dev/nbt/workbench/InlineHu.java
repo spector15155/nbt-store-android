@@ -136,13 +136,13 @@ final class InlineHu {
         },()->{
             if(!interactive || generation!=ssh.generation() || !target.equals(target()) || result[0]==null)return;
             if(!result[0].ready()){
-                if(result[0].detail().contains("Disable store autostart"))new AlertDialog.Builder(activity)
+                if(result[0].detail().contains("Disable store autostart"))new StoreSheet(activity)
                     .setTitle("Turn off Store autostart?").setMessage("Switch to a standard iDrive screen. Store will stop before you confirm file deletion.")
                     .setNegativeButton("Close",null).setPositiveButton("Disable and continue",(d,w)->lifecycle("disable",generation,target,SystemClock.elapsedRealtime()+60_000)).show();
                 return;
             }
             long expires=SystemClock.elapsedRealtime()+60_000;
-            new AlertDialog.Builder(activity).setTitle("Delete store files?")
+            new StoreSheet(activity).setTitle("Delete store files?")
                 .setMessage("Deletes the five Manager UI files and four helper files. Other plugins stay installed. Operation history and other metadata are archived.")
                 .setNegativeButton("Cancel",(d,w)->lifecycleJournal.awaitRemoval(target,false))
                 .setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires,result[0].kit())).show();
@@ -278,7 +278,7 @@ final class InlineHu {
         String current=target();long generation=ssh.generation();
         session.sessionLog.record("REVIEW","Phone operation identity","phase="+receipt.phase+" operation="+receipt.operation+" kit_match="+receipt.kit.equals(bundle.digest())+" target_match="+receipt.target.equals(current)+" key_match="+StoreReviewTarget.sameKey(receipt.target,current)+" same_vehicle_confirmed="+sameVehicleConfirmed);
         if(StoreReviewTarget.identified(receipt)&&!receipt.target.startsWith("BT:")&&!StoreReviewTarget.canAssociate(receipt,current,sameVehicleConfirmed)){
-            new AlertDialog.Builder(activity).setTitle("Review on the same vehicle?")
+            new StoreSheet(activity).setTitle("Review on the same vehicle?")
                 .setMessage("The previous operation was saved without this SSH identity. Continue only if this ENET cable is connected to the same vehicle. Installed files and the original operation's transaction records will be checked before installation can be unlocked.")
                 .setNegativeButton("Read report only",(d,w)->collectUnassociatedReview(receipt,bundle))
                 .setPositiveButton("Same vehicle - check",(d,w)->{if(generation==ssh.generation()&&current.equals(target()))review(bundle,true,afterBaseline);else show("SSH changed. Start the review again.");}).show();return;
@@ -436,7 +436,7 @@ final class InlineHu {
             else{
                 String[] labels=new String[vehicles.size()];
                 for(int i=0;i<labels.length;i++)labels[i]=vehicles.get(i).vin()+" | "+vehicles.get(i).gateway();
-                new AlertDialog.Builder(activity).setTitle("Choose your vehicle").setItems(labels,(dialog,index)->choose.accept(vehicles.get(index))).setNegativeButton("Cancel",null).show();
+                new StoreSheet(activity).setTitle("Choose your vehicle").setItems(labels,(dialog,index)->choose.accept(vehicles.get(index))).setNegativeButton("Cancel",null).show();
             }
         });
     }
@@ -470,7 +470,7 @@ final class InlineHu {
         int generation=session.unlockGeneration;
         boolean known=!session.vehicleHintIdentity.isEmpty() && session.vehicleHintIdentity.equals(
                 activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle",""));
-        new AlertDialog.Builder(activity).setTitle("Enable SSH?")
+        new StoreSheet(activity).setTitle("Enable SSH?")
             .setMessage((known?"":"VIN: "+selected.vin()+"\n")+"SSH did not respond. Enable it using the online service?")
             .setNegativeButton("Cancel",null)
             .setNeutralButton("Find another address",(dialog,which)->{
@@ -527,7 +527,7 @@ final class InlineHu {
             if(generation!=session.unlockGeneration||!network.equals(ethernet()))throw new IOException("Connection search cancelled or network changed");
             return found.isEmpty()?"No SSH reply over ENET. No login was attempted.":"SSH found. Preparing sign-in...";
         },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0));
-            else if(generation==session.unlockGeneration&&found.size()>1)new AlertDialog.Builder(activity).setTitle("Choose your HU SSH address").setItems(found.toArray(new String[0]),(d,i)->{if(generation==session.unlockGeneration)signIn(found.get(i));}).setNegativeButton("Cancel",null).show();});
+            else if(generation==session.unlockGeneration&&found.size()>1)new StoreSheet(activity).setTitle("Choose your HU SSH address").setItems(found.toArray(new String[0]),(d,i)->{if(generation==session.unlockGeneration)signIn(found.get(i));}).setNegativeButton("Cancel",null).show();});
     }
 
     private void signIn(String address){signIn(address,null);}
@@ -560,7 +560,7 @@ final class InlineHu {
         },()->{
             if(generation!=session.unlockGeneration||challenge[0]==null)return;
             long expires=SystemClock.elapsedRealtime()+60_000;
-            new AlertDialog.Builder(activity).setTitle("Trust this HU SSH key?")
+            new StoreSheet(activity).setTitle("Trust this HU SSH key?")
                 .setMessage("Address: "+endpoint+"\nKey: "+challenge[0].fingerprint+"\n\nContinue only on your car's connection. The app remembers this public key.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Remember and connect",(d,w)->{
                     if(SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Key confirmation expired. Connect again.");return;}
