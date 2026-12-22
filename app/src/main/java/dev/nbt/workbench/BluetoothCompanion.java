@@ -168,7 +168,11 @@ final class BluetoothCompanion implements AutoCloseable {
             }catch(InterruptedException ended){
                 Thread.currentThread().interrupt();return;
             }catch(IOException|RuntimeException unavailable){
-                if(accepting.get() && note!=null)note.accept("Store RFCOMM unavailable; waiting for the car");
+                if(accepting.get() && note!=null)note.accept("Store RFCOMM attempt "+(attempt+1)+" failed: "+
+                        unavailable.getClass().getSimpleName()+" ("+unavailable.getMessage()+")");
+                if(attempt==0 && accepting.get()){
+                    try{car.fetchUuidsWithSdp();}catch(RuntimeException ignored){}
+                }
             }finally{
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);

@@ -15,7 +15,7 @@ public final class CompanionScreen {
     public interface Listener {
         void onConnectHu();default void onSaveProxy(String host,String port,boolean enabled){}void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStoreAutostart(boolean enabled);void onRemoveStoreFiles();
-        void onCheckBluetooth();default void onStopStore(){}default void onManagePlugins(){}void onUpdateStore();
+        void onCheckBluetooth();default void onStopStore(){}default void onRestartStore(){}default void onManagePlugins(){}void onUpdateStore();
         void onInstallAgent();default void onStartAgent(){}default void onRestartAgent(){}void onAgentAutostart(boolean enabled);void onRemoveAgent();void onStartSsh();
         void onPickNbtpkg();void onInstallNbtpkg();
         default void onOwnerKey(boolean export){}
@@ -72,7 +72,11 @@ public final class CompanionScreen {
     private final Button storeTab,installTab,labTab,debugTab,tetherSettings,connectHu,installStore,startStore,advancedToggle,checkBluetooth,pluginsButton,logButton;
     private String proxyAddress="",proxyNumber="";
     private boolean proxyEnabled;
-    private boolean manualStartAllowed=true;
+    private boolean manualStartAllowed=true,agentRestartCapable,storeRestartCapable;
+    private final TextView storeSummary,agentSummary;
+    private final LinearLayout releaseSettings;
+    private Dialog componentDialog;
+    private String renderedNote="";
     private String localPackageSummary="";
     private boolean localPackageSupported;
     private final List<Button> filters=new ArrayList<>();
@@ -148,13 +152,6 @@ public final class CompanionScreen {
             if(connected&&!stale)listener.onRefreshInventory();
         },delta->selectFilter(Math.min(2,Math.max(0,filter+delta))));
         storeScroll.setFillViewport(true);
-        storeScroll.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
-            if(!search.hasFocus()&&query.isEmpty()){
-                if(y<oldY||y==0)searchBox.setVisibility(View.VISIBLE);
-                else if(y>dp(60)&&storeScroll.getChildAt(0).getHeight()>storeScroll.getHeight()+dp(130))
-                    searchBox.setVisibility(View.GONE);
-            }
-        });
         catalogRows=column();catalogRows.setPadding(0,0,0,dp(16));storeScroll.addView(catalogRows);
         store.addView(storeScroll,new LinearLayout.LayoutParams(-1,0,1));
 
@@ -163,18 +160,17 @@ public final class CompanionScreen {
         sshLine=text("SSH: not connected",14,MUTED);
         bluetoothLine=text("Bluetooth: disconnected",14,MUTED);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
-        managerInstalled=text("Version unknown",14,MUTED);space(installation,managerInstalled,6);
+        managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
         installKitState=text("Store components",13,MUTED);
         getLatest=button("Download components",false);
         getLatest.setOnClickListener(v->listener.onDownloadRelease());
         getLatest.setVisibility(View.GONE);
         installStore=button("Install / update store",true);installStore.setOnClickListener(v->requestStoreInstall());
         installHint=text("Connect to the HU to install or update the store.",13,MUTED);space(installation,installHint,8);
-        startStore=button("Start",false);startStore.setOnClickListener(v->{if(connected && !enetConnected && storeRunning)listener.onStopStore();else if(enetConnected)listener.onStartInstalledStore();});
+        startStore=button("Start",false);startStore.setOnClickListener(v->{if(storeRunning)listener.onRestartStore();else if(enetConnected)listener.onStartInstalledStore();});
         storeAutostart=autostartCheck("Store autostart",listener::onStoreAutostart);
         removeStoreFiles=button("Remove",false);danger(removeStoreFiles);removeStoreFiles.setOnClickListener(v->listener.onRemoveStoreFiles());
-        componentActions(installation,startStore,installStore,removeStoreFiles);
-        space(installation,storeAutostart,4);
+        componentActions(installation,startStore,installStore);
         pluginsButton=button("Manage plugins",false);
         pluginsButton.setOnClickListener(v->listener.onManagePlugins());
         removalReadiness=text("",13,MUTED);removalReadiness.setVisibility(View.GONE);space(installation,removalReadiness,8);
@@ -213,8 +209,8 @@ public final class CompanionScreen {
         animateChanges(status);
 
         LinearLayout installedService=flatSection(installPage,"Bluetooth agent",StoreIcon.BLUETOOTH);
-        agentVersion=text("Version unknown",14,MUTED);space(installedService,agentVersion,6);
-        installedAgentState=text("Install once over ENET. Autostart starts the agent with the store.",13,MUTED);space(installedService,installedAgentState,8);
+        agentVersion=text("Version unknown",14,MUTED);agentSummary=componentHeader(installedService,true);
+        installedAgentState=text("",13,MUTED);
         installAgent=button("Install",true);
         installAgent.setOnClickListener(v->{
             if(NativeRelease.current()==null){listener.onInstallAgent();return;}
@@ -229,8 +225,7 @@ public final class CompanionScreen {
             if(enetConnected && agentPid>0 && enrolled)listener.onRestartAgent();
             else if(enetConnected)listener.onStartAgent();
         });
-        componentActions(installedService,startAgent,installAgent,removeAgent);
-        space(installedService,agentAutostart,4);
+        componentActions(installedService,startAgent,installAgent);
         space(installPage,pluginsButton,8);
         animateChanges(installation);animateChanges(installedService);
 
@@ -252,7 +247,11 @@ public final class CompanionScreen {
         androidInstall.setVisibility(View.GONE);
         androidInstall.setOnClickListener(v->listener.onAndroidInstall());
         space(phone,androidInstall,8);
-        LinearLayout updates=flatSection(installPage,"Store and agent releases",StoreIcon.DOWNLOAD);
+        Button releasesButton=button("Store and agent releases",false);
+        releasesButton.setOnClickListener(v->openComponent(null));
+        space(installPage,releasesButton,20);
+        releaseSettings=column();
+        LinearLayout updates=releaseSettings;
         LinearLayout kit=row();kit.setGravity(Gravity.CENTER_VERTICAL);
         kit.addView(installKitState,new LinearLayout.LayoutParams(0,-2,1));
         kitMenu=button("\u22ee",false);kitMenu.setTextSize(21);kitMenu.setContentDescription("Manage downloads");
@@ -265,7 +264,7 @@ public final class CompanionScreen {
         kitNotice=text("",13,MUTED);kitNotice.setVisibility(View.GONE);space(updates,kitNotice,4);
         space(updates,getLatest,6);
         downloadRelease=button("Choose version",false);
-        downloadRelease.setOnClickListener(v->listener.onVersions());
+        downloadRelease.setOnClickListener(v->{dismissComponent();listener.onVersions();});
         space(updates,downloadRelease,6);
         kitMenu.setOnClickListener(v->{
             PopupMenu popup=new PopupMenu(activity,v);
@@ -456,6 +455,10 @@ public final class CompanionScreen {
         agentPid=info.agentPid();agentStopped=stopped;
 
         storeRunning=running;
+        HuOverview.Version agentSupport=HuOverview.compare(info.agentVersion(),"0.2.33-dev");
+        agentRestartCapable=agentSupport==HuOverview.Version.CURRENT||agentSupport==HuOverview.Version.NEWER;
+        HuOverview.Version storeSupport=HuOverview.compare(installed,"0.1.20-dev");
+        storeRestartCapable=storeSupport==HuOverview.Version.CURRENT||storeSupport==HuOverview.Version.NEWER;
         storeUnknown=installedStoreVersion.isEmpty() && (!observed || info.storeKit().isEmpty() && !info.storeAbsent());
         storeNewer=HuOverview.compare(installed,bundledStore)==HuOverview.Version.NEWER;
         HuOverview.Version agent=HuOverview.compare(info.agentVersion(),bundledAgent);
@@ -467,6 +470,8 @@ public final class CompanionScreen {
         agentCurrent=agent==HuOverview.Version.CURRENT;
         supportsAgentUpdate=agent==HuOverview.Version.OLDER &&
                 HuOverview.compare(info.agentVersion(),"0.2.18-dev")!=HuOverview.Version.OLDER;
+        storeSummary.setText(!huLinked()?"Connect to check status":!observed?"Status unknown":info.storeAbsent()?"Not installed":running?"Running":info.managerState().equals("inactive")?"Stopped":"Status unknown");
+        agentSummary.setText(!huLinked()?"Connect to check status":!observed?"Status unknown":agentAbsent?"Not installed":agentPid>0||connected&&!enetConnected?"Running":agentPid==0||agentStopped?"Stopped":"Status unknown");
         String version=!installedStoreVersion.isEmpty()?installedStoreVersion:storePresent?installed:info.storeAbsent()?"Not installed":"Version unknown";
         managerInstalled.setText(!huLinked()?(bundledStore.isEmpty()||bundledStore.equals("Unverified")?"Connect to check status":"Available "+bundledStore):version+(running?" \u00b7 Running":info.managerState().equals("inactive")?" \u00b7 Inactive":storeNewer?" \u00b7 Newer than download":""));
         agentVersion.setText(!huLinked()?(bundledAgent.isEmpty()?"Connect to check status":"Available "+bundledAgent):(agentPresent?info.agentVersion():agentAbsent?"Not installed":"Version unknown")+(bundledAgent.isEmpty()?"":" \u00b7 Available "+bundledAgent));
@@ -483,7 +488,7 @@ public final class CompanionScreen {
         bindSwitch(storeAutostart,storeOn);
         bindSwitch(agentAutostart,agentOn&&agentAutostartKnown);
         storeAutostart.setText("Autostart");
-        agentAutostart.setText(agentOn&&agent.storeAutostart().equals("off")?"Autostart (store autostart is off)":"Autostart");
+        agentAutostart.setText("Autostart");
         updateEnabled();
     }
     private static void bindSwitch(Switch toggle,boolean value){
@@ -504,6 +509,7 @@ public final class CompanionScreen {
         check.setOnCheckedChangeListener((v,requested)->{
             if(Boolean.TRUE.equals(check.getTag()))return;
             bindSwitch(check,!requested);
+            if(check==agentAutostart || check==storeAutostart)dismissComponent();
             action.accept(requested);
         });
         return check;
@@ -530,12 +536,29 @@ public final class CompanionScreen {
         return dialog.show();
     }
     public void setCatalogNote(String note){catalogNote=note==null?"":note;}
-    public void setCatalogLoading(){catalogLoading=true;catalogError="";renderRows();updateEnabled();}
+    public void setCatalogLoading(){if(catalogLoading&&catalogError.isEmpty())return;catalogLoading=true;catalogError="";renderRows();updateEnabled();}
     public void showCatalogError(String message){catalogLoading=false;catalogError=message;renderRows();updateEnabled();}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions){showCatalog(available,versions,false);}
-    public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){releases=available==null?Collections.emptyList():new ArrayList<>(available);installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null && live && connected && !stale;catalogLoading=false;catalogLoaded=true;catalogError="";updateConnectionCard();renderRows();updateEnabled();}
-    public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;updateConnectionCard();renderRows();updateEnabled();}
-    public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;updateConnectionCard();updateEnabled();renderRows();}
+    public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){
+        List<CatalogRelease> next=available==null?Collections.emptyList():available;
+        boolean changed=!catalogLoaded||catalogLoading||!catalogError.isEmpty()||!renderedNote.equals(catalogNote)||!releases.equals(next);
+        if(changed)releases=new ArrayList<>(next);
+        catalogLoading=false;catalogLoaded=true;catalogError="";
+        bindInventory(versions,live,changed);
+    }
+    public void showInventory(Map<String,String> versions,boolean live){bindInventory(versions,live,false);}
+    private void bindInventory(Map<String,String> versions,boolean live,boolean changed){
+        boolean valid=versions!=null&&live&&connected&&!stale;
+        Map<String,String> next=versions==null?Collections.emptyMap():versions;
+        if(!changed && snapshot==valid && installed.equals(next))return;
+        installed.clear();installed.putAll(next);snapshot=valid;
+        updateConnectionCard();renderRows();updateEnabled();
+    }
+    public void setConnection(String status,boolean connected,boolean stale){
+        boolean changed=this.connected!=connected||this.stale!=stale;
+        this.connected=connected;this.stale=stale;if(!connected||stale)snapshot=false;
+        updateConnectionCard();updateEnabled();if(changed)renderRows();
+    }
     public void setAgentState(boolean valid,String expiry){agentValid=valid;updateEnabled();}
     public void setInstalledAgent(boolean remembered,CompanionClient.AgentState state){
         enrolled=state!=null?state.installed():remembered;
@@ -600,6 +623,7 @@ public final class CompanionScreen {
     private static boolean updateAvailable(String current,String latest){try{return current!=null && current.matches("[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}") && CatalogRelease.compareVersions(latest,current)>0;}catch(RuntimeException error){return false;}}
     private void renderRows(){
         if(catalogRows==null)return;
+        renderedNote=catalogNote;
         catalogRows.removeAllViews();
         if(detailId!=null)renderDetails();
         int updates=0;
@@ -914,9 +938,10 @@ public final class CompanionScreen {
         installHint.setText(installNote);
         installHint.setVisibility(installNote.isEmpty()?View.GONE:View.VISIBLE);
         boolean absent=!storePresent && !storeUnknown && !installed;
-        boolean canStop=connected && !enetConnected && storePresent && storeRunning;
-        startStore.setText(canStop?"Stop":"Start");
-        startStore.setEnabled(!busy&&(canStop || enetConnected&&manualStartAllowed&&!absent&&!storeUnknown&&!storeRunning&&!storeNewer));
+        boolean restart=storeRunning && storePresent && !reviewRequired && storeRestartCapable &&
+                (enetConnected?!installedStoreVersion.isEmpty():connected && agentRestartCapable && !storeOnly);
+        startStore.setText(storeRunning?"Restart":"Start");
+        startStore.setEnabled(!busy&&(restart || enetConnected&&manualStartAllowed&&!absent&&!storeUnknown&&!storeRunning&&!storeNewer));
         storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&storePresent&&!absent&&!storeUnknown);
         advancedToggle.setEnabled(!busy);
         addPackage.setEnabled(!busy);
@@ -933,11 +958,9 @@ public final class CompanionScreen {
         agentAutostart.setVisibility(!storeOnly&&enetConnected&&agentPresent&&agentAutostartKnown?View.VISIBLE:View.GONE);
         agentAutostart.setEnabled(!busy&&!storeOnly&&enetConnected&&agentAutostartKnown);
         removeAgent.setEnabled(!busy&&!storeOnly&&!agentAbsent&&!agentUnknown&&enetConnected);
-        for(Button remove:new Button[]{removeAgent,removeStoreFiles})if(remove.getTag() instanceof Button more){
-            more.setVisibility((remove==removeAgent?agentPresent&&!storeOnly&&enetConnected:storePresent)&&huLinked()?View.VISIBLE:View.GONE);
-            more.setEnabled(!busy);
-        }
-        startStore.setVisibility(canStop || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
+        installStore.setVisibility(huLinked()&&!installed?View.VISIBLE:View.GONE);
+        installAgent.setVisibility(huLinked()&&!storeOnly&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
+        startStore.setVisibility(restart || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);
         getLatest.setEnabled(!busy);
         unstable.setEnabled(!busy);
@@ -995,42 +1018,72 @@ public final class CompanionScreen {
         heading.addView(label,new LinearLayout.LayoutParams(0,-2,1));section.addView(heading);
         return section;
     }
-    private void componentActions(LinearLayout card,Button... actions){
+    private TextView componentHeader(LinearLayout section,boolean agent){
+        LinearLayout heading=(LinearLayout)section.getChildAt(0);
+        TextView state=text("Connect to check status",14,MUTED);
+        heading.addView(text("\u203a",24,MUTED));
+        heading.setMinimumHeight(dp(44));
+        heading.setOnClickListener(v->openComponent(agent));
+        state.setPadding(dp(34),0,0,dp(6));
+        state.setOnClickListener(v->openComponent(agent));
+        section.addView(state);
+        return state;
+    }
+    private void dismissComponent(){
+        if(componentDialog!=null)componentDialog.dismiss();
+    }
+    private void sheetAction(LinearLayout panel,String label,Runnable action,boolean destructive){
+        Button b=button(label,false);if(destructive)danger(b);
+        b.setOnClickListener(v->{dismissComponent();if(!busy)action.run();});
+        space(panel,b,8);
+    }
+    private void openComponent(Boolean agent){
+        if(busy)return;
+        dismissComponent();
+        Dialog dialog=new Dialog(activity,android.R.style.Theme_Material_Dialog_NoActionBar);
+        componentDialog=dialog;
+        LinearLayout panel=column();panel.setPadding(dp(22),dp(12),dp(22),dp(24));
+        LinearLayout top=row();top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=text(agent==null?"Store and agent releases":agent?"Bluetooth agent":"NBT Store",20,INK);
+        title.setTypeface(null,Typeface.BOLD);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button close=button("\u00d7",false);close.setContentDescription("Close");close.setTextSize(20);
+        close.setOnClickListener(v->dialog.dismiss());top.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        panel.addView(top);
+        if(agent!=null){
+            space(panel,agent?agentVersion:managerInstalled,10);
+            if(agent)space(panel,installedAgentState,6);
+            space(panel,agent?agentAutostart:storeAutostart,10);
+            if(!agent && connected && !enetConnected && storePresent && storeRunning)
+                sheetAction(panel,"Stop Store",listener::onStopStore,false);
+            if(agent && agentCurrent && enetConnected && enrolled)
+                sheetAction(panel,"Reinstall agent",listener::onInstallAgent,false);
+            if(!agent && enetConnected && !installedStoreVersion.isEmpty()&&!reviewRequired)
+                sheetAction(panel,"Reinstall Store",()->new AlertDialog.Builder(activity)
+                        .setTitle("Reinstall NBT Store?").setMessage("Replace the installed files with the selected release.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Reinstall",(d,w)->listener.onReinstallStore()).show(),false);
+            Button remove=agent?removeAgent:removeStoreFiles;
+            if(remove.isEnabled())sheetAction(panel,agent?"Remove agent":"Remove Store",()->{if(remove.isEnabled())remove.performClick();},true);
+            space(panel,text("Shared release",14,ACCENT),20);
+        }
+        space(panel,releaseSettings,8);
+        ScrollView scroll=new ScrollView(activity);scroll.addView(panel);dialog.setContentView(scroll);
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawable(shape(BG,18));window.setGravity(Gravity.BOTTOM);
+        window.setWindowAnimations(android.R.style.Animation_Dialog);
+        dialog.setOnDismissListener(d->{
+            panel.removeAllViews();
+            if(componentDialog==dialog)componentDialog=null;
+        });
+        dialog.show();window.setLayout(-1,-2);
+    }
+    private void componentActions(LinearLayout section,Button... actions){
         LinearLayout buttons=row();
-        for(Button original:actions){
-            Button action=original;
-            if(original==removeStoreFiles || original==removeAgent){
-                boolean agent=original==removeAgent;
-                action=button("\u22ee",false);
-                action.setContentDescription(agent?"More agent actions":"More store actions");
-                action.setOnClickListener(v->{
-                    if(busy)return;
-                    android.widget.PopupMenu menu=new android.widget.PopupMenu(activity,v);
-                    if(agent && agentCurrent && enetConnected && enrolled)
-                        menu.getMenu().add("Reinstall agent").setOnMenuItemClickListener(item->{if(!busy)listener.onInstallAgent();return true;});
-                    if(!agent && enetConnected && !installedStoreVersion.isEmpty()&&!reviewRequired)
-                        menu.getMenu().add("Reinstall store").setOnMenuItemClickListener(item->{
-                            if(!busy)new AlertDialog.Builder(activity).setTitle("Reinstall NBT Store?")
-                                .setMessage("Replace the installed files with the selected release.")
-                                .setNegativeButton("Cancel",null)
-                                .setPositiveButton("Reinstall",(d,w)->listener.onReinstallStore()).show();
-                            return true;
-                        });
-                    menu.getMenu().add(agent?"Remove agent":"Remove store").setEnabled(original.isEnabled())
-                            .setOnMenuItemClickListener(item->{if(!busy && original.isEnabled())original.performClick();return true;});
-                    menu.show();
-                });
-                original.setTag(action);
-            }
-            action.setTextSize(13);
-            action.setMinWidth(0);
-            action.setMinimumWidth(0);
-            action.setPadding(dp(2),dp(8),dp(2),dp(8));
-            LinearLayout.LayoutParams params=original==action?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(dp(48),-2);
-            if(buttons.getChildCount()>0)params.leftMargin=dp(6);
+        for(Button action:actions){
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);
+            if(buttons.getChildCount()>0)params.leftMargin=dp(8);
             buttons.addView(action,params);
         }
-        animateChanges(buttons);space(card,buttons,6);
+        space(section,buttons,4);
     }
     private void twoButtons(LinearLayout row,Button a,Button b){row.addView(a,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.leftMargin=dp(8);row.addView(b,p);}
     private Button iconButton(int icon,String label){Button b=button("",false);StoreIcon d=new StoreIcon(icon,MUTED);d.setBounds(0,0,dp(21),dp(21));b.setCompoundDrawables(d,null,null,null);b.setPadding(dp(13),0,0,0);b.setBackgroundColor(android.graphics.Color.TRANSPARENT);b.setContentDescription(label);return b;}

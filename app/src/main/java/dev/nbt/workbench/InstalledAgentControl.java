@@ -57,7 +57,7 @@ final class InstalledAgentControl {
         if(fields.length!=4||!fields[0].equals("NBTPM-BT-MANAGE-1")||!fields[1].matches("installed=[01]")||!fields[2].matches("autostart=[01]")||!fields[3].equals("END-NBTPM-BT-MANAGE"))throw new IOException("Unrecognized agent result");
         boolean installed=fields[1].endsWith("1"),autostart=fields[2].endsWith("1");
         if(autostart&&!installed || action.equals("remove")&&installed || action.equals("enable")&&!autostart || action.equals("disable")&&autostart)throw new IOException("Agent result differs from the requested action");
-        String message=!installed?"Bluetooth agent and its phone enrollment removed. The store remains installed.":autostart?"Agent autostart enabled with the store. Store autostart must stay enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";
+        String message=!installed?"Bluetooth agent and its phone enrollment removed. The store remains installed.":autostart?"Agent autostart enabled.":"Agent autostart disabled. The current agent keeps running until stopped or the HU shuts down.";
         return new CompanionClient.AgentState(installed,autostart,message);
     }
 }

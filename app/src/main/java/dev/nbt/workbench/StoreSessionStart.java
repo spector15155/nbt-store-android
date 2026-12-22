@@ -6,6 +6,9 @@ import java.util.function.Consumer;
 /** Explicit trial on a new HMI process. Never reinstall files or reset a trial automatically. */
 final class StoreSessionStart {
     static String start(SshClient ssh,TransportProbeBinary.Verified binary,String kit,String operation,Consumer<String> progress,Consumer<String> record)throws Exception{
+        return start(ssh,binary,kit,operation,progress,record,false);
+    }
+    static String start(SshClient ssh,TransportProbeBinary.Verified binary,String kit,String operation,Consumer<String> progress,Consumer<String> record,boolean restart)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
         SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);if(node.exitCode()!=0)throw new IOException("Cannot identify QNX node");
         boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
@@ -15,10 +18,11 @@ final class StoreSessionStart {
         TransportRamTarget ram=new TransportRamTarget(operation,remote,binary.sha256(),binary.bytes().length);boolean claimed=false,sent=false;SshClient.Result result=null;
         try{
             claimed=true;SshClient.Result claim=ssh.execute(ram.create(),null,15000);if(claim.exitCode()!=0 || !claim.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("Manual start RAM claim failed");
-            ssh.uploadTransportProbe(binary.bytes(),ram);check(ssh,generation);progress.accept("Checking the exact installed kit and a new inactive HMI session, then requesting one manual trial...");
-            sent=true;result=ssh.execute(ram.runStoreStart(pid),null,120000);record.accept("Manual store start\nExit: "+result.exitCode()+"\n"+result.output()+"\n"+result.stderr());check(ssh,generation);
+            ssh.uploadTransportProbe(binary.bytes(),ram);check(ssh,generation);progress.accept(restart?"Restarting Store. Keep ENET connected.":"Checking the exact installed kit and a new inactive HMI session, then requesting one manual trial...");
+            sent=true;result=ssh.execute(restart?ram.runStoreRestart(pid):ram.runStoreStart(pid),null,120000);record.accept("Manual store start\nExit: "+result.exitCode()+"\n"+result.output()+"\n"+result.stderr());check(ssh,generation);
             if(result.exitCode()!=0)throw new IOException("Manual start completion unknown; no retry");Map<String,String> fields=parse(result.output(),kit);
             if(!fields.get("status").equals("complete"))throw new IOException("Manual start stopped: "+StoreInstaller.nativeFailure(result.stderr(),fields.get("stage")+" / "+fields.get("status")));
+            if(restart)return "Store restart acknowledged.";
             return "Manual trial acknowledged. Open the store in iDrive. Autostart is off. No files were installed. This HMI session cannot be retried; save the session log if the UI fails.";
         }finally{
             if(claimed && generation==ssh.generation() && ssh.isEthernetConnection() && (!sent || result!=null && result.exitCode()>=0 && result.exitCode()<=255))

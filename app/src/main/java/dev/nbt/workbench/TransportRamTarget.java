@@ -42,6 +42,7 @@ record TransportRamTarget(String operation,boolean remote,String sha256,int size
     String runStoreReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("review-store "+operation+" "+pid);}
     String runStoreAfterReview(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("install-store-live "+operation+" "+pid,true);}
     String runStoreStart(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("start-store "+operation+" "+pid);}
+    String runStoreRestart(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("restart-store "+operation+" "+pid);}
     String runUnload(int pid){if(pid<1)throw new IllegalArgumentException("Invalid HMI PID");return run("unload-store "+pid);}
     String runStoreLifecycle(String action,int pid){
         if(pid<1||!(action.equals("enable-store-autostart")||action.equals("disable-store-autostart")||action.equals("remove-store")))throw new IllegalArgumentException("Invalid store lifecycle command");

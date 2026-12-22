@@ -54,6 +54,7 @@ public class BluetoothDevice {
  public String getAddress(){return address;}
  public String getName(){return "BMW";}
  public int getBondState(){return BOND_BONDED;}
+ public boolean fetchUuidsWithSdp(){BluetoothSocket.sdp.countDown();return true;}
  public BluetoothSocket createRfcommSocketToServiceRecord(java.util.UUID uuid){
   if(BluetoothAdapter.radio.server==null||BluetoothAdapter.radio.server.closed)throw new AssertionError("signal before SDP publication");
   return new BluetoothSocket(address,uuid);
@@ -67,9 +68,9 @@ public class BluetoothSocket {
  public BluetoothSocket(){this("00:11:22:33:44:55",null);}
  public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
  public static volatile boolean refuseSerial;
- public static final java.util.concurrent.CountDownLatch dun=new java.util.concurrent.CountDownLatch(1);
+ public static final java.util.concurrent.CountDownLatch sdp=new java.util.concurrent.CountDownLatch(1);
  public void connect()throws java.io.IOException{
-  if(outgoing.toString().startsWith("00001103"))dun.countDown();
+  if(outgoing.toString().startsWith("00001103"))throw new AssertionError("unrelated Bluetooth profile");
   else if(refuseSerial)throw new java.io.IOException("serial unavailable");
  }
  private final java.io.InputStream input=new java.io.InputStream(){
@@ -104,12 +105,14 @@ public class BluetoothTlsStream {
 }''',
     "dev/nbt/workbench/CompanionCredentials.java": '''package dev.nbt.workbench;
 class CompanionCredentials {
- static class Identity {}
+ static class Identity {String certificatePem="test",certificateSha256="test";}
+ static Identity create(android.content.Context context){return new Identity();}
  static Identity get(android.content.Context context){return new Identity();}
  static javax.net.ssl.KeyManager keyManagers(Identity identity){return null;}
 }''',
     "dev/nbt/workbench/CompanionClient.java": '''package dev.nbt.workbench;
 class CompanionClient {
+ boolean storeOnly(){return false;}
    static class ReplyException extends java.io.IOException {}
  CompanionClient(java.io.InputStream in,java.io.OutputStream out,AutoCloseable socket,String session){}
  static class Status {} 
@@ -181,7 +184,7 @@ public class ListenerDriver {
    persistent.offer(new BluetoothSocket());returning.get(2,TimeUnit.SECONDS).close();
    BluetoothSocket.refuseSerial=true;
    Future<BluetoothCompanion> fallback=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
-   ok(BluetoothSocket.dun.await(2,TimeUnit.SECONDS),"DUN fallback delayed after serial refusal");
+   ok(BluetoothSocket.sdp.await(2,TimeUnit.SECONDS),"Missing SDP refresh after serial refusal");
    persistent.offer(new BluetoothSocket());
    try(BluetoothCompanion link=fallback.get(2,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");

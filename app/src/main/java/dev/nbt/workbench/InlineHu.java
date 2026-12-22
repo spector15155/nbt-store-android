@@ -101,7 +101,7 @@ final class InlineHu {
     void startInstalled(ManagerBundle.ImportedBundle bundle){
         if(bundle!=null)session.managerBundle=bundle;
         if(!allowed(true))return;
-        startInstalledConfirmed();
+        startInstalledConfirmed(false);
     }
     void storeAutostart(boolean enabled){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
@@ -203,6 +203,9 @@ final class InlineHu {
     void startAgent(String enrollment,boolean restart,Runnable ready){
         if(session.busy || !ssh.isEthernetConnection()){show("Connect over ENET first.");return;}
         run(restart?"Restarting Bluetooth agent":"Starting Bluetooth agent",()->{
+            // The HU checks SDP during startup, before its ENET status becomes ready.
+            try{BluetoothCompanion.prepareListening(activity);}
+            catch(IOException unavailable){session.sessionLog.record("BLUETOOTH","SDP unavailable before agent start",unavailable.getMessage());}
             InstalledAgentControl.start(ssh,enrollment,restart);
             return "Bluetooth agent started.";
         },ready);
@@ -355,17 +358,22 @@ final class InlineHu {
         },afterChange);
     }
 
-    private void startInstalledConfirmed(){
+    void restartInstalled(ManagerBundle.ImportedBundle bundle){
+        if(bundle==null||session.busy||!ssh.isEthernetConnection())return;
+        session.managerBundle=bundle;
+        startInstalledConfirmed(true);
+    }
+    private void startInstalledConfirmed(boolean restart){
         if(session.busy||!ssh.isEthernetConnection()||!allowed(true))return;
         session.connectionRevision++;
-        run("Start installed store once",()->{
+        run(restart?"Restart Store":"Start installed store once",()->{
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(NativeRelease.open("store-install/installer.bin"),NativeRelease.open("store-install/metadata.properties"));
             String kit;
             try(InputStream input=NativeRelease.open("store-install/kit.sha256")){ByteArrayOutputStream bytes=new ByteArrayOutputStream();int value;while((value=input.read())!=-1){if(bytes.size()==66)throw new IOException("Oversized kit identity");bytes.write(value);}kit=new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();String receipt="operation="+operation+"\nkit="+kit+"\n"+java.time.Instant.now();
             if(!activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","UNCONFIRMED\n"+receipt).commit())throw new IOException("Cannot persist manual start intent");
             journal.save(new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,operation,kit,target()),"Start installed store");
-            String result=StoreSessionStart.start(ssh,binary,kit,operation,this::show,report->session.sessionLog.record("MANUAL START","Store session trial",report));
+            String result=StoreSessionStart.start(ssh,binary,kit,operation,this::show,report->session.sessionLog.record("MANUAL START",restart?"Restart Store":"Store session trial",report),restart);
             journal.save(new StoreOperationState(StoreOperationState.Phase.COMPLETE,operation,kit,target()));
             activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("manual_store_start_receipt","ACKNOWLEDGED\n"+receipt).commit();
             return result;
