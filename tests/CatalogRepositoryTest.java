@@ -1,35 +1,83 @@
 package dev.nbt.workbench;
 
-import java.io.File;
-import java.io.IOException;
+import java.io.*;
+import java.util.*;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import org.json.*;
 
-public final class CatalogRepositoryTest {
-    public static void main(String[] args) throws Exception {
-        String mode=args[1];
-        if(mode.equals("version")) {
-            try(var input=CatalogRepository.boundedCatalog(new java.io.ByteArrayInputStream(new byte[2*1024*1024+1]))){input.readAllBytes();throw new AssertionError("Unbounded catalog page");}catch(IOException expected){}
-            if(CatalogRelease.compareVersions("5.0.0","4.99.999")<=0 || CatalogRelease.compareVersions("1.2.3","1.2.3")!=0) throw new AssertionError("numeric catalog version ordering failed");
-            return;
+public class CatalogRepositoryTest {
+    static final String URL="https://github.com/demo/apps/releases/download/v2/demo-2.0.0.nbtpkg";
+    static final String SHA="a".repeat(64);
+
+    static void cache(File dir,String url,String value)throws Exception{
+        Files.writeString(new File(dir,CatalogRepository.sha256(url.getBytes(StandardCharsets.UTF_8))+".json").toPath(),value);
+    }
+    static JSONObject entry(String version)throws Exception{
+        return new JSONObject().put("id","demo").put("name","Demo").put("version",version)
+            .put("url",URL).put("size",100).put("sha256",SHA);
+    }
+
+    public static void main(String[] args)throws Exception{
+        File dir=new File(args[0]);
+        CatalogRepository repo=new CatalogRepository();
+        try{
+        assert CatalogSource.read(null).size()==2;
+        assert CatalogSource.read("[]").isEmpty();
+        assert new CatalogSource("Demo","https://github.com/demo/apps.git",true,false).location.equals("demo/apps");
+        for(String url:List.of("http://github.com/a/b","../a","a/..","https://github.com.evil/a/index.json","https://other.invalid/demo/repo")){
+            try{new CatalogSource("Test",url,true,false);throw new AssertionError(url);}catch(IllegalArgumentException expected){}
         }
-        if(mode.equals("cancel")) {
-            File folder=new File(args[0]);if(!folder.mkdir())throw new AssertionError("Cannot create cancel cache");
-            CatalogRepository repo=new CatalogRepository("owner/nbt-store-plugins");
-            CatalogRelease release=new CatalogRelease("owner/nbt-store-plugins","demo","Demo","1.2.3","demo/v1.2.3","demo.zip",1,"0".repeat(64),"https://github.com/owner/nbt-store-plugins/releases/download/demo/v1.2.3/demo.zip");
-            try{repo.download(release,folder,()->true,n->{});throw new AssertionError("Cancelled download proceeded");}
-            catch(IOException expected){if(!expected.getMessage().contains("cancelled"))throw expected;}
-            if(folder.list().length!=0)throw new AssertionError("Cancelled download leaked a temporary file");return;
+        assert CatalogRepository.validAssetUrl(URL);
+        assert !CatalogRepository.validAssetUrl(URL.replace("github.com","github.com.invalid"));
+        assert !CatalogRepository.validAssetUrl(URL.replace("nbtpkg","zip"));
+        assert !CatalogRepository.validAssetUrl(URL.replace("v2",".."));
+        assert CatalogRelease.compareVersions("1.10.0","1.9.9")>0;
+        assert CatalogRelease.compareVersions("1.0.0","1.0.0-rc1")>0;
+        String link="https://raw.githubusercontent.com/demo/apps/main/index.json";
+        CatalogSource source=new CatalogSource("Demo",link,true,false);
+        CatalogSource beta=new CatalogSource("Beta",link,true,true);
+        CatalogSource other=new CatalogSource("Other",link.replace("demo","other"),true,false);
+        assert CatalogSource.read(CatalogSource.encode(List.of(beta))).get(0).unstable;
+        JSONArray list=new JSONArray().put(entry("1.0.0")).put(entry("2.0.0")).put(entry("3.0.0").put("prerelease",true))
+                .put(entry("4.0.0").put("draft",true)).put(entry("5.0.0").put("sha256","bad")).put(entry("2.0.0"));
+        String json=new JSONObject().put("format",1).put("packages",list).toString();
+        cache(dir,link,json);cache(dir,other.location,json);
+        var results=repo.load(dir,List.of(source,other),"");
+        assert results.size()==4 && results.get(0).version.equals("2.0.0");
+        assert !results.get(0).key().equals(results.get(2).key());
+        assert repo.hasRejectedReleases();
+        assert repo.load(dir,List.of(beta),"").size()==3;
+        assert repo.load(dir,List.of(new CatalogSource("Off",link,false,true)),"").isEmpty();
+        File file=new File(dir,"asset");
+        byte[] data={1,2,3};
+        CatalogRepository.verifyAsset(new ByteArrayInputStream(data),file,3,CatalogRepository.sha256(data));
+        for(int size:new int[]{2,3,4}){
+            try{CatalogRepository.verifyAsset(new ByteArrayInputStream(data),file,size,SHA);throw new AssertionError();}
+            catch(IOException expected){}
         }
-        if(mode.equals("tag")) { if(CatalogRepository.validTag(args[2])!=Boolean.parseBoolean(args[3])) throw new AssertionError("wrong release tag acceptance: "+args[2]); return; }
-        if(mode.equals("asset")) {
-            try { CatalogRepository.verifyAsset(new java.io.FileInputStream(args[0]),new File(args[2]),Long.parseLong(args[3]),args[4]); if(args[5].equals("reject")) throw new AssertionError("corrupt asset accepted"); }
-            catch(IOException e) { if(args[5].equals("accept")) throw e; }
-            return;
+        try{repo.downloadAsset(results.get(0),dir,()->true,n->{});throw new AssertionError();}
+        catch(IOException expected){assert expected.getMessage().contains("cancelled");}
+        System.out.println("Source, index, version, isolation, cache and integrity tests passed");
+        if(args.length>1 && args[1].equals("--live")){
+            var sources=CatalogSource.read(null);
+            var releases=repo.load(dir,sources,"*");
+            System.out.println(repo.refreshSummary());
+            var ids=new HashSet<String>();
+            for(var release:releases)if(ids.add(release.id)){
+                File asset=repo.downloadAsset(release,dir,()->false,n->{});
+                var verified=NbtpkgArchive.verify(new FileInputStream(asset),dir);
+                assert verified.manifest.id.equals(release.id) && verified.manifest.version.equals(release.version);
+                assert verified.sha256.equals(release.assetDigest);
+                System.out.println(release.id+" "+release.version+" "+verified.manifest.placements.size()+" files");
+            }
+            assert ids.contains("aa-tile") && ids.contains(CatalogRelease.AA_ID);
+            assert releases.stream().filter(r->r.id.equals(CatalogRelease.AA_ID)).count()>1;
+            var index=new CatalogSource("Tile","https://github.com/spector15155/nbt-store-plugins/releases/download/aa-tile/v5.0.0/index.json",true,false);
+            var snapshot=repo.load(dir,List.of(index),"*");
+            assert snapshot.size()==1 && snapshot.get(0).id.equals("aa-tile");
+            assert repo.load(dir,sources,"").size()==releases.size();
         }
-        CatalogRelease release=new CatalogRelease("owner/nbt-store-plugins","demo","Demo","1.2.3","demo/v1.2.3","demo.zip",1,"0".repeat(64),"https://github.com/owner/nbt-store-plugins/releases/download/demo/v1.2.3/demo.zip");
-        try {
-            CatalogPackage result=CatalogRepository.inspect(release,new File(args[0]));
-            if(mode.equals("reject")) throw new AssertionError("unsafe package accepted");
-            if(result.kind!=CatalogPackage.Kind.PLUGIN_APP || !result.packageId.equals("NpmDemo") || result.files.size()!=5) throw new AssertionError("wrong package classification or file list");
-        } catch(IOException e) { if(mode.equals("accept")) throw e; }
+        }finally{repo.closeConnections();}
     }
 }

@@ -1,60 +1,39 @@
-"""Host tests for stable catalog rules and downloaded package verification (JDK 17+)."""
+"""Run after Gradle resolves the Android dependencies. Pass --live for GitHub checks."""
 import hashlib
-import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
-import zipfile
+import urllib.request
 
-ROOT=Path(__file__).resolve().parents[1]
-JAVA=ROOT/"app/src/main/java/dev/nbt/workbench"
-STUBS=ROOT/"tests/catalog-host-stubs"
+ROOT = Path(__file__).resolve().parents[1]
+JAVA = ROOT / "app/src/main/java/dev/nbt/workbench"
 
-def package():
-    files={"libNpmDemo.so":b"library", "NpmDemo.manifest":b"manifest", "NpmDemo.xml":b"xml", "NpmDemo_ALL_Texts.zip":b"texts", "NpmDemo_ALL_Images.zip":b"images"}
-    rows=["NBTPM-PACKAGE-1", "NpmDemo 1.2.3 pluginapp", "firmware deferred", "requires 0"]
-    rows += [f"{hashlib.sha256(data).hexdigest()} {len(data)} {name}" for name,data in files.items()]
-    return {"package.npm":("\n".join(rows)+"\n").encode(),**files}
 
-def archive(entries, symlink=False):
-    out=io.BytesIO()
-    with zipfile.ZipFile(out,"w",zipfile.ZIP_DEFLATED) as z:
-        for name,data in entries.items():
-            if symlink and name=="NpmDemo.xml":
-                info=zipfile.ZipInfo(name); info.create_system=3; info.external_attr=(0o120777 << 16)
-                z.writestr(info,data)
-            else: z.writestr(name,data)
-    return out.getvalue()
+def dependency(group, name, version):
+    for base in (Path(os.environ.get("GRADLE_USER_HOME", Path.home()/".gradle")), ROOT/".gradle-user"):
+        jars = base.glob(f"caches/modules-2/files-2.1/{group}/{name}/{version}/*/{name}-{version}.jar")
+        jar = next(jars, None)
+        if jar:
+            return jar
+    raise FileNotFoundError(f"Run assembleDebug to resolve {name} {version}")
+
 
 def main():
-    cases=[("valid",archive(package()),"accept")]
-    bad=package(); bad["NpmDemo.xml"]=b"changed"; cases.append(("payload hash mismatch",archive(bad),"reject"))
-    bad=package(); bad["package.npm"]=bad["package.npm"].replace(b"firmware deferred",b"a"*64); cases.append(("nondeferred firmware",archive(bad),"reject"))
-    cases.append(("extra script",archive({**package(),"install.sh":b"unsafe"}),"reject"))
-    cases.append(("traversal entry",archive({**package(),"../escape":b"unsafe"}),"reject"))
-    cases.append(("symlink entry",archive(package(),True),"reject"))
-    invalid_tags=["demo/v1.2.1000","demo/v1.2","../x/v1.2.3","demo/v1.2.3/other","Demo/v1.2.3"]
-    valid_tags=["demo/v0.0.0","aa-tile/v5.0.0"]
-    digest=hashlib.sha256(b"asset bytes").hexdigest()
-    with tempfile.TemporaryDirectory(prefix="nbt-catalog-") as tmp:
-        tmp=Path(tmp); sources=[str(p) for p in STUBS.rglob("*.java")]
-        classes=[JAVA/"CatalogRelease.java",JAVA/"CatalogPackage.java",JAVA/"CatalogRepository.java",ROOT/"tests/CatalogRepositoryTest.java"]
-        subprocess.run(["javac","--release","17","-d",str(tmp),*map(str,classes),*sources],check=True)
-        for index,(name,data,mode) in enumerate(cases):
-            path=tmp/f"case-{index}.zip"; path.write_bytes(data)
-            subprocess.run(["java","-cp",str(tmp),"dev.nbt.workbench.CatalogRepositoryTest",str(path),mode],check=True)
-            print("PASS",name)
-        subprocess.run(["java","-cp",str(tmp),"dev.nbt.workbench.CatalogRepositoryTest","-","version"],check=True)
-        for tag in valid_tags+invalid_tags:
-            accepted=tag in valid_tags
-            subprocess.run(["java","-cp",str(tmp),"dev.nbt.workbench.CatalogRepositoryTest","-","tag",tag,str(accepted).lower()],check=True)
-        asset=tmp/"asset.bin"; asset.write_bytes(b"asset bytes")
-        for name,data,size,hash_value,mode in [("asset digest",b"asset bytes",11,digest,"accept"),("asset corrupt",b"altered",7,digest,"reject"),("asset size",b"asset bytes",10,digest,"reject")]:
-            src=tmp/(name.replace(" ","-")+".bin"); src.write_bytes(data)
-            subprocess.run(["java","-cp",str(tmp),"dev.nbt.workbench.CatalogRepositoryTest",str(src),"asset",str(tmp/"downloaded.bin"),str(size),hash_value,mode],check=True)
-            print("PASS",name)
-        subprocess.run(["java","-cp",str(tmp),"dev.nbt.workbench.CatalogRepositoryTest",str(tmp/"cancel-cache"),"cancel"],check=True)
-        print("PASS cancelled download leaves no temporary file")
-    print(f"{len(cases)+len(valid_tags)+len(invalid_tags)+5} catalog cases passed")
+    with tempfile.TemporaryDirectory() as work:
+        tmp = Path(work)
+        jar = Path(os.environ.get("JSON_JAR", tmp/"json.jar"))
+        if not jar.exists():
+            urllib.request.urlretrieve("https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar", jar)
+        assert hashlib.sha256(jar.read_bytes()).hexdigest() == "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
+        cp = os.pathsep.join(map(str, (tmp, jar, dependency("com.squareup.okhttp3","okhttp","3.14.9"),
+                                        dependency("com.squareup.okio","okio","1.17.2"))))
+        sources = [JAVA/(name+".java") for name in ("CatalogSource","CatalogRelease","CatalogRepository",
+                    "NbtpkgManifest","NbtpkgArchive","NbtpkgFormatException")]
+        subprocess.run(["javac","-encoding","UTF-8","-cp",cp,"-d",tmp,*sources,ROOT/"tests/CatalogRepositoryTest.java"],check=True)
+        subprocess.run(["java","-ea","-cp",cp,"dev.nbt.workbench.CatalogRepositoryTest",tmp,*sys.argv[1:]],check=True)
 
-if __name__=="__main__": main()
+
+if __name__ == "__main__":
+    main()

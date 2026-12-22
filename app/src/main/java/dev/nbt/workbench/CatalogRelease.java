@@ -1,27 +1,35 @@
 package dev.nbt.workbench;
 
-import java.util.Objects;
+import java.util.*;
 
-/** One validated stable release from the configured plugin catalog repository. */
 public final class CatalogRelease {
-    public final String id, name, version, tag, assetName, assetDigest, downloadUrl;
-    public final long assetSize;
-    final String repository;
-    CatalogRelease(String repository, String id, String name, String version, String tag,
-                   String assetName, long assetSize, String assetDigest, String downloadUrl) {
-        this.repository=repository; this.id=id; this.name=name; this.version=version; this.tag=tag;
-        this.assetName=assetName; this.assetSize=assetSize; this.assetDigest=assetDigest;
-        this.downloadUrl=downloadUrl;
+    static final String AA_ID="com.github.sq00ky.android-auto";
+    final String repository,sourceName,id,name,version,tag,assetDigest,downloadUrl,notes,huId;
+    String icon="";
+    final long assetSize;
+    final boolean prerelease;
+
+    CatalogRelease(CatalogSource source,String id,String name,String version,String tag,long size,
+                   String digest,String url,String notes,boolean prerelease,String huId){
+        this.repository=source.location;sourceName=source.name;
+        this.id=id;this.name=name;this.version=version;this.tag=tag;assetSize=size;
+        assetDigest=digest;downloadUrl=url;this.prerelease=prerelease;
+        this.notes=notes.substring(0,Math.min(4000,notes.length())).trim();
+        this.huId=id.equals(AA_ID)?"NbtAad":huId;
     }
-    static int compareVersions(String left, String right) {
-        String[] a=left.split("\\."), b=right.split("\\.");
-        for(int i=0;i<3;i++) { int c=Integer.compare(Integer.parseInt(a[i]),Integer.parseInt(b[i])); if(c!=0)return c; }
-        return 0;
+    String key(){return repository+"|"+id+"|"+version+"|"+assetDigest;}
+    String cacheName(){return assetDigest+".nbtpkg";}
+
+    static int compareVersions(String a,String b){
+        String[] x=a.split("[-+]",2),y=b.split("[-+]",2);
+        String[] l=x[0].split("\\."),r=y[0].split("\\.");
+        for(int i=0;i<Math.max(l.length,r.length);i++){
+            String left=i<l.length?l[i]:"0",right=i<r.length?r[i]:"0";
+            int n=left.matches("[0-9]+")&&right.matches("[0-9]+")?
+                    new java.math.BigInteger(left).compareTo(new java.math.BigInteger(right)):left.compareToIgnoreCase(right);
+            if(n!=0)return n;
+        }
+        if(a.contains("-")!=b.contains("-"))return a.contains("-")?-1:1;
+        return a.contains("-")?x[1].compareToIgnoreCase(y[1]):0;
     }
-    @Override public boolean equals(Object o) {
-        if(!(o instanceof CatalogRelease)) return false;
-        CatalogRelease r=(CatalogRelease)o;
-        return Objects.equals(repository,r.repository) && Objects.equals(tag,r.tag) && Objects.equals(assetDigest,r.assetDigest);
-    }
-    @Override public int hashCode() { return Objects.hash(repository,tag,assetDigest); }
 }
