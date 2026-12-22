@@ -881,60 +881,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         });
     }
 
-    @Override public void onRememberBoot(){readColdStart(true);}
-    @Override public void onCheckBoot(){readColdStart(false);}
-
-    private void readColdStart(boolean remember){
-        WorkbenchSession enet=EnetWorkspace.peek();
-        if(session.taskBusy||(enet!=null&&enet.busy))return;
-        ColdStartCheck check=new ColdStartCheck(this);
-        ColdStartCheck.Baseline original=check.baseline();
-        if(!remember&&original==null)return;
-        BluetoothCompanion connection=session.bluetooth;
-        if(connection!=null&&connection.isConnected()){
-            session.checkStartupOnBluetooth=false;
-            runWorker(remember?"Remembering the current HU boot":"Checking HU startup over Bluetooth",()->{
-                ColdStartCheck.Observation observation=connection.call(()->{
-                    String raw;
-                    try{raw=connection.client().manageAgent("startup").message();}
-                    catch(IOException refused){
-                        session.sessionLog.record("STARTUP","Agent startup report unavailable",safeMessage(refused));
-                        return null;
-                    }
-                    return ColdStartCheck.Observation.parse(raw);
-                },30000);
-                if(observation==null)throw new IOException("The connected agent did not provide a startup report. Check the link or use Install agent over ENET.");
-                if(session.bluetooth!=connection)throw new IOException("Bluetooth changed while reading startup.");
-                return saveStartupCheck(check,observation,remember,original,true);
-            },null);
-        }else if(EnetWorkspace.connected()){
-            session.checkStartupOnBluetooth=false;
-            hu().readStartup(observation->postCurrent(current->{
-                try{
-                    current.screen.showMessage(saveStartupCheck(check,observation,remember,original,false));
-                    current.renderSession();
-                }catch(IOException error){current.showFailure(safeMessage(error));}
-            }));
-        }else if(!remember&&session.lease!=null&&!session.lease.expired()){
-            session.checkStartupOnBluetooth=true;
-            screen.showMessage("Waiting for the saved HU over Bluetooth. If it does not respond, reconnect ENET and check again.");
-            onCheckBluetooth();
-        }else {
-            screen.showMessage("Connect to the HU before "+(remember?"remembering its current boot.":"checking startup."));
-        }
-    }
-
-    private String saveStartupCheck(ColdStartCheck check,ColdStartCheck.Observation observation,boolean remember,
-                                    ColdStartCheck.Baseline original,boolean bluetooth)throws IOException{
-        String result;
-        if(remember){
-            check.remember(observation);
-            result="Current HU boot saved. Unplug ENET, let the car fully shut down, then check after restarting.";
-        }else result=check.record(original,observation,bluetooth);
-        session.sessionLog.record("STARTUP",remember?"Baseline saved":"Startup result",(bluetooth?"Bluetooth":"ENET")+"\n"+result);
-        return result;
-    }
-
     private HuOverview readBluetoothOverview(BluetoothCompanion connection,CompanionClient.Status status)throws Exception{
         return connection.call(()->{
             try{return HuOverview.parse(connection.client().manageAgent("details").message());}
@@ -973,8 +919,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(connection!=session.bluetooth)return;
             current.renderSession();
             if(!connection.storeOnly())current.confirmAgentUpdate(connection);
-            if(session.checkStartupOnBluetooth && !session.taskBusy)current.readColdStart(false);
-            else current.refreshVisibleBluetoothData(connection);
+            current.refreshVisibleBluetoothData(connection);
         });
     }
 
@@ -1125,7 +1070,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         postCurrent(current->{current.renderSession();current.showFailure(message+" The previous HU snapshot is stale.");});
     }
 
-    @Override public void onDownload(String appId) {
+    @Override public void onDownload(String appId) { prepareCatalog(appId,false); }
+    private void prepareCatalog(String appId,boolean install) {
+        BluetoothCompanion link=session.bluetooth;
+        if(install && (link==null || !link.isConnected() || link.storeOnly())){
+            screen.showMessage("Connect an owner phone over Bluetooth to install plugins.");return;
+        }
         if(session.taskBusy)return;
         CatalogRelease release=null; for(CatalogRelease candidate:session.releases)if(candidate.id.equals(appId)){release=candidate;break;}
         if(release==null){screen.showMessage("This release is no longer in the current catalog. Refresh before downloading.");return;}
@@ -1135,15 +1085,31 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             File cache=new File(getFilesDir(),"catalog-cache");
             if(!cache.isDirectory()&&!cache.mkdirs())throw new IOException("Cannot create private catalog cache");
             CatalogPackage verified=session.catalog.download(selected,cache,session.cancelDownload::get,n->session.task.message("Downloading "+selected.name+": "+n+" / "+selected.assetSize+" bytes"));
+            byte[] player=null;
+            if(CatalogInstaller.needsPlayer(verified)){
+                session.task.message("Verifying kombi-player");
+                player=session.catalog.player(verified,cache,session.cancelDownload::get);
+            }
+            if(session.cancelDownload.get())throw new IOException("Download cancelled");
+            if(install){
+                File converted=File.createTempFile("catalog-", ".nbtpkg",cache);
+                try{
+                    CatalogInstaller.write(verified,player,converted);
+                    NbtpkgArchive.Verified plan=NbtpkgArchive.verify(new FileInputStream(converted),new File(getFilesDir(),"nbtpkg-cache"));
+                    if(session.cancelDownload.get())throw new IOException("Download cancelled");
+                    session.catalogInstall=plan;
+                    session.catalogLink=link;
+                }finally{converted.delete();}
+            }
             session.downloads.put(verified.release.id,verified.packageVersion);
             main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setDownloaded(verified.release.id,verified.packageVersion);});
             session.sessionLog.record("CATALOG","Package downloaded and verified",verified.release.id+" "+verified.packageVersion+"\nAsset SHA-256: "+verified.release.assetDigest+"\nBytes: "+verified.release.assetSize+"\nKind: "+verified.kind);
-            return "Downloaded "+verified.release.name+" "+verified.packageVersion+". Verified and saved on this phone. Installation on the head unit is not available yet.";
+            return install?null:"Downloaded "+verified.release.name+" "+verified.packageVersion+". Verified and saved on this phone.";
             }catch(Exception error){if(session.cancelDownload.get())return "Download cancelled. Previous verified downloads are kept. No vehicle operation was involved.";throw error;}finally{session.downloading=false;}
         },null);
     }
 
-    @Override public void onInstall(String appId) { screen.showMessage("HU plugin installation is unavailable until a reviewed native transaction adapter is connected. You can download and verify the package first."); }
+    @Override public void onInstall(String appId){prepareCatalog(appId,true);}
     @Override public void onUpdate(String appId) { onInstall(appId); }
     @Override public void onRemove(String appId) { onManagePlugins(); }
 
@@ -1154,11 +1120,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         try{startActivityForResult(picker,PICK_NBTPKG);}catch(Exception e){screen.showMessage("Could not open a document picker: "+safeMessage(e));}
     }
 
-    @Override public void onInstallNbtpkg(){
+    @Override public void onInstallNbtpkg(){installPackage(session.nbtpkg);}
+    private void installPackage(NbtpkgArchive.Verified pkg){
         if(session.bluetooth!=null && session.bluetooth.storeOnly()){screen.showMessage("Local packages require owner access.");return;}
         if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){screen.showMessage("A store operation is unresolved. Resolve it first. No nbtpkg bytes were sent.");return;}
         if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
-        NbtpkgArchive.Verified pkg=session.nbtpkg;
         BluetoothCompanion connection=session.bluetooth;
         if(pkg==null){screen.showMessage("Choose and verify a .nbtpkg first.");return;}
         if(pkg.manifest.laterFormat){screen.showMessage("This package declares later-format fields. Install is refused.");return;}
@@ -1234,7 +1200,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         boolean saved=completed.save(prefs());
                         session.sessionLog.record("NBTPKG","Bluetooth commit response",offer.operation()+"\nHU state: "+reply+"\nPhone receipt saved: "+saved);
                         if(!saved)throw new IOException("HU returned a commit response, but phone receipt could not be updated. Query operation; do not retry.");
-                        return "HU replied to the single nbtpkg commit: "+reply;
+                        if(saved && completed.phase.equals("COMPLETE"))session.refreshPluginsAfterCommit=true;
+                        return reply;
                     },()->markBluetoothFailure("nbtpkg commit response was not confirmed. Reconnect and query operation state; do not retry."));
                 }).show();
     }
@@ -1609,6 +1576,20 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.afterKitReady=null;
             if(!task.failed() && session.storeBundle!=null)postCurrent(action);
         }
+        if(!task.busy() && session.refreshPluginsAfterCommit){
+            session.refreshPluginsAfterCommit=false;
+            if(!task.failed())postCurrent(CompanionActivity::onRefreshInventory);
+        }
+        if(!task.busy() && session.catalogInstall!=null){
+            NbtpkgArchive.Verified plan=session.catalogInstall;
+            BluetoothCompanion original=session.catalogLink;
+            session.catalogInstall=null;
+            session.catalogLink=null;
+            if(!task.failed())postCurrent(current->{
+                if(session.bluetooth==original && original.isConnected())current.installPackage(plan);
+                else current.screen.showMessage("Connection changed. Select Install again.");
+            });
+        }
         if(!task.busy()&&session.openVerifiedPackage){
             session.openVerifiedPackage=false;
             if(!task.failed())screen.openLocalPackage();
@@ -1657,13 +1638,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         StoreActionSummary lastLifecycle=new StoreLifecycleJournal(this).latest(enet==null?"":enet.lifecycleTarget);
         screen.setStoreOperation(StoreActionSummary.latest(installJournal.summary(operation),lastLifecycle));
         screen.setRemovalReadiness(wired&&enet!=null?enet.removalReadiness:"");
-        ColdStartCheck check=new ColdStartCheck(this);
-        boolean saved=check.baseline()!=null;
-        String coldStart=check.result();
-        if(coldStart.isEmpty())coldStart=saved?
-                "Current boot saved. Unplug ENET and let the car fully shut down. Check again after restarting.":
-                "Remember the current HU boot while connected to it.";
-        screen.setColdStartCheck(saved,coldStart);
         renderLinkDetails(wired,connected);
         HuOverview overview=wired?currentWiredOverview():connected?session.bluetoothOverview:HuOverview.empty();
         boolean installedHere=wired && enet!=null && (enet.installedResult || enet.alreadyInstalledResult) &&

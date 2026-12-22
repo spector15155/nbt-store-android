@@ -53,7 +53,7 @@ public final class CatalogRepository {
         return slash>0 && tag.indexOf('/',slash+1)<0 && ID.matcher(tag.substring(0,slash)).matches() && version(tag.substring(slash+2));
     }
     private static String hex(byte[] bytes) { StringBuilder b=new StringBuilder(); for(byte v:bytes)b.append(String.format(Locale.ROOT,"%02x",v&255)); return b.toString(); }
-    private static String sha256(byte[] bytes) { try{return hex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(NoSuchAlgorithmException e){throw new AssertionError(e);} }
+    static String sha256(byte[] bytes) { try{return hex(MessageDigest.getInstance("SHA-256").digest(bytes));}catch(NoSuchAlgorithmException e){throw new AssertionError(e);} }
 
     private Response get(String url) throws IOException {return get(url,null);}
     private Response get(String url,java.util.function.BooleanSupplier cancel) throws IOException {
@@ -195,6 +195,25 @@ public final class CatalogRepository {
     }
 
     /** Downloads the exact release asset to cache, then verifies digest and package.npm. */
+    // Published before the catalog ZIP included the companion cluster renderer.
+    static final String PLAYER_133="42ee09f5bd98b5ba58a1fc153a8b4663c2be300763e1d5e700c91d38150f48d9";
+    byte[] player(CatalogPackage pkg,File cache,java.util.function.BooleanSupplier cancel)throws IOException{
+        if(!"1.9.133".equals(pkg.packageVersion))throw bad("Release does not include kombi-player");
+        File cached=new File(cache,"kombi-player-"+PLAYER_133);
+        if(cached.length()==519943){
+            byte[] data=Files.readAllBytes(cached.toPath());
+            if(sha256(data).equals(PLAYER_133))return data;
+        }
+        File part=File.createTempFile("player-",".part",cache);
+        try(Response r=get("https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/releases/download/v1.9.133/kombi-player",cancel)){
+            verifyAsset(r.body().byteStream(),part,519943,PLAYER_133);
+            if(cancel.getAsBoolean())throw bad("Download cancelled");
+            byte[] data=Files.readAllBytes(part.toPath());
+            Files.move(part.toPath(),cached.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return data;
+        }finally{downloadCall=null;part.delete();}
+    }
+
     public CatalogPackage download(CatalogRelease release, File cacheDir) throws IOException {return download(release,cacheDir,()->false,n->{});}
     public CatalogPackage download(CatalogRelease release,File cacheDir,java.util.function.BooleanSupplier cancel,java.util.function.LongConsumer progress)throws IOException {
         if(release==null || !repository.equals(release.repository) || !release.assetDigest.matches("[0-9a-f]{64}")) throw bad("Release does not belong to this catalog");
@@ -202,7 +221,10 @@ public final class CatalogRepository {
         String expectedUrl="https://github.com/"+repository+"/releases/download/"+expectedTag+"/"+release.id+".zip";
         if(!release.tag.equals(expectedTag) || !release.assetName.equals(release.id+".zip") || !release.downloadUrl.equals(expectedUrl)) throw bad("Release metadata does not match the pinned catalog");
         if(!cacheDir.isDirectory() && !cacheDir.mkdirs()) throw bad("Cannot create package cache");
-        File temp=File.createTempFile("catalog-", ".part",cacheDir), target=new File(cacheDir,release.id+"-"+release.version+".zip");
+        File target=new File(cacheDir,release.id+"-"+release.version+".zip");
+        if(target.isFile() && target.length()==release.assetSize && sha256(Files.readAllBytes(target.toPath())).equals(release.assetDigest))
+            return inspect(release,target);
+        File temp=File.createTempFile("catalog-", ".part",cacheDir);
         try {
             try(Response response=get(release.downloadUrl,cancel)) {
                 InputStream stream=new FilterInputStream(response.body().byteStream()) {long count,last;@Override public int read(byte[] b,int off,int len)throws IOException{if(cancel.getAsBoolean())throw bad("Download cancelled");int n=super.read(b,off,len);if(n>0){count+=n;if(count-last>=65536||count==release.assetSize){progress.accept(count);last=count;}}return n;}};
@@ -257,6 +279,7 @@ public final class CatalogRepository {
         if(release.id.equals("aa")) {
             if(!id.equals("NbtAad") || !kind.equals("android-auto")) throw bad("aa release must contain the Android Auto package");
             classification=CatalogPackage.Kind.ANDROID_AUTO; expected.add("nbt-aad");
+            if(records.containsKey("kombi-player"))expected.add("kombi-player");
         } else if(release.id.equals("aa-tile")) {
             if(!id.equals("aa-tile") || !kind.equals("program")) throw bad("aa-tile release must contain its deferred program package");
             classification=CatalogPackage.Kind.AA_TILE_PROGRAM; expected.add("aa-tile");

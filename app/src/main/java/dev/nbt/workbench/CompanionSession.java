@@ -65,8 +65,9 @@ final class CompanionSession {
     ManagerBundle.ImportedBundle storeBundle;
     File storeArchive;
     String storeVersion;
-    NbtpkgArchive.Verified nbtpkg;
+    NbtpkgArchive.Verified nbtpkg,catalogInstall;
+    BluetoothCompanion catalogLink;
+    boolean refreshPluginsAfterCommit;
     volatile boolean openVerifiedPackage;
-    boolean checkStartupOnBluetooth;
 
 }

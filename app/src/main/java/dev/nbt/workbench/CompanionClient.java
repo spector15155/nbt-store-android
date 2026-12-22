@@ -96,7 +96,7 @@ final class CompanionClient implements AutoCloseable {
         if(!exporting){status();if(storeOnly)throw new IOException("Owner access not confirmed");}
     }
     AgentState manageAgent(String action)throws IOException{
-        if(!action.matches("status|enable|disable|remove|details|startup"))throw new IllegalArgumentException("Unknown agent action");
+        if(!action.matches("status|enable|disable|remove|details"))throw new IllegalArgumentException("Unknown agent action");
         var r=request(CompanionProtocol.AGENT_MANAGE,new CompanionProtocol.Fields().text(action));boolean installed=r.count(1)==1,autostart=r.count(1)==1;String message=r.message(8192);r.end();
         if(autostart&&!installed)throw new IOException("Invalid agent state");return new AgentState(installed,autostart,message);
     }

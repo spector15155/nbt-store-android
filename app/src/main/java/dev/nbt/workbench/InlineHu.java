@@ -245,24 +245,6 @@ final class InlineHu {
         },()->{if(result[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(result[0]);});
     }
 
-    void readStartup(Consumer<ColdStartCheck.Observation> ready){
-        if(session.busy||!ssh.isEthernetConnection())return;
-        long generation=ssh.generation();
-        ColdStartCheck.Observation[] observation={null};
-        run("Reading HU startup over ENET",()->{
-            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
-            if(node.exitCode()!=0)throw new IOException("Cannot identify SSH node");
-            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
-            SshClient.Result reply=ssh.execute(CompanionRamTarget.installedControl(remote,"startup"),null,30000);
-            if(reply.exitCode()==52||reply.stderr().contains("Unknown agent action"))
-                throw new IOException("Install / connect the bundled Bluetooth agent over ENET before checking startup.");
-            if(reply.exitCode()!=0)throw new IOException("The HU could not provide a startup report. Open diagnostics for details.");
-            observation[0]=ColdStartCheck.Observation.parse(reply.output());
-            if(generation!=ssh.generation()||!ssh.isEthernetConnection())throw new IOException("ENET changed while reading startup.");
-            return null;
-        },()->{if(observation[0]!=null&&generation==ssh.generation()&&ssh.isEthernetConnection())ready.accept(observation[0]);});
-    }
-
     void operationStatus(){
         if(session.busy||!ssh.isConnected()){show("Connect SSH over ENET first.");return;}
         run("Last operation status",()->QnxDiagnostics.run(ssh,Commands.STATUS),null);

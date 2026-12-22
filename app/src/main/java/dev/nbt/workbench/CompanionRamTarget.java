@@ -49,7 +49,7 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
     static String installedControl(boolean remote,String action){return installedControl(remote,action,"");}
     static String installedControl(boolean remote,String action,String restartSession){
         if(!restartSession.isEmpty() && (!action.equals("start-installed")||!restartSession.matches("[0-9a-f]{32}")))throw new IllegalArgumentException("Invalid restart");
-        if(!action.matches("status|enable|disable|remove|start-installed|details|startup"))throw new IllegalArgumentException("Agent action");
+        if(!action.matches("status|enable|disable|remove|start-installed|details"))throw new IllegalArgumentException("Agent action");
         String executable="/fs/sda1/opt/nbtpm-bt/agent";
         CompanionRamTarget dummy=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
         String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then printf 'NBTPM-BT-MANAGE-1\\ninstalled=0\\nautostart=0\\nEND-NBTPM-BT-MANAGE\\n'; exit 0; fi\n":"";

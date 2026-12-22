@@ -19,7 +19,9 @@ See the [Bluetooth setup guide](docs/BLUETOOTH_AGENT.md) for agent requirements 
 
 ## Install a plugin
 
-Open **Store**, select a plugin and download its release. The app checks the archive before offering installation. For a local `.nbtpkg`, tap **+** in **Store** and choose the file.
+Connect an owner phone over Bluetooth, open **Store** and select **Install** or **Update**. The app verifies the download and shows the destination files before transfer. Confirm the installation after the head unit verifies the package. For a local `.nbtpkg`, tap **+** in **Store** and choose the file.
+
+Android Auto includes the matching `kombi-player` for cluster graphics. Choose **Reinstall** to add it to an existing 1.9.133 installation. The original 1.9.133 ZIP requires a separate download of the player on first use. The tile package installs the `aa-tile` executable only and leaves boot scripts unchanged.
 
 A catalog entry can appear even when the head unit cannot install that package. If the install action is unavailable, check the Bluetooth connection and refresh the installed plugin list before downloading the file again.
 
