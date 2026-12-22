@@ -135,7 +135,7 @@ final class NativeRelease {
                 throw new IOException("Unexpected release download address.");
             Request.Builder request=new Request.Builder().url(target);
             if(binary && target.host().equals("api.github.com"))request.header("Accept","application/octet-stream");
-            try(Response response=HTTP.newCall(request.build()).execute()){
+            try(Response response=InternetProxy.client(HTTP).newCall(request.build()).execute()){
                 if(response.isRedirect()){
                     String next=response.header("Location");
                     target=next==null?null:target.resolve(next);

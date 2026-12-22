@@ -42,7 +42,43 @@ public class CatalogRepositoryTest {
         System.out.println("Android update channel and version tests passed");
     }
 
+    private static void proxyRouting()throws Exception{
+        okhttp3.OkHttpClient base=new okhttp3.OkHttpClient();
+        java.net.ProxySelector original=java.net.ProxySelector.getDefault();
+        try(java.net.ServerSocket local=new java.net.ServerSocket(0,1,java.net.InetAddress.getByName("127.0.0.1"))){
+            local.setSoTimeout(4000);
+            InternetProxy.configure("127.0.0.1",Integer.toString(local.getLocalPort()),true);
+            assert java.net.ProxySelector.getDefault()==original;
+            assert base.proxy()==null;
+            for(String host:new String[]{"api.github.com","github.com","release-assets.githubusercontent.com"}){
+                okhttp3.Request request=new okhttp3.Request.Builder().url("https://"+host+"/").build();
+                okhttp3.Call call=InternetProxy.client(base).newCall(request);
+                java.util.concurrent.CompletableFuture<Void> task=java.util.concurrent.CompletableFuture.runAsync(()->{
+                    try(okhttp3.Response ignored=call.execute()){throw new AssertionError();}
+                    catch(IOException expected){}
+                });
+                try(java.net.Socket socket=local.accept()){
+                    socket.setSoTimeout(3000);
+                    BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.US_ASCII));
+                    assert ("CONNECT "+host+":443 HTTP/1.1").equals(input.readLine());
+                    socket.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                }
+                task.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            }
+            for(String bad:new String[]{"0","65536","-1","abc"}){
+                try{InternetProxy.validate("localhost",bad);throw new AssertionError(bad);}
+                catch(IllegalArgumentException expected){}
+            }
+        }finally{
+            InternetProxy.configure("","",false);
+            base.connectionPool().evictAll();
+        }
+        assert InternetProxy.client(base)==base;
+        System.out.println("HTTP proxy routing, validation and direct-mode tests passed");
+    }
+
     public static void main(String[] args)throws Exception{
+        proxyRouting();
         androidChannels();
         File dir=new File(args[0]);
         CatalogRepository repo=new CatalogRepository();

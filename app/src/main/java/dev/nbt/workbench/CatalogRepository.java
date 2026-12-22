@@ -86,7 +86,7 @@ final class CatalogRepository {
                 request.header("Accept","application/octet-stream");
             if(!etag.isEmpty())request.header("If-None-Match",etag);
             if(preview)request.header("Range","bytes=0-262143");
-            Call call=client.newCall(request.build());
+            Call call=InternetProxy.client(client).newCall(request.build());
             if(cancel!=null){
                 downloadCall=call;
                 if(cancel.getAsBoolean())throw bad("Download cancelled");

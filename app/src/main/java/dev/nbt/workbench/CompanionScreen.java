@@ -13,7 +13,7 @@ import java.util.*;
 public final class CompanionScreen {
     private static final int INK=0xfff1f3f5,MUTED=0xffa7b1bb,ACCENT=0xff8cd7c5,BG=0xff101417,SURFACE=0xff1a2025,FIELD=0xff252d34,LINE=0xff354049,AMBER=0xffffcf93,DANGER=0xffffa9a3;
     public interface Listener {
-        void onConnectHu();void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
+        void onConnectHu();default void onSaveProxy(String host,String port,boolean enabled){}void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStoreAutostart(boolean enabled);void onRemoveStoreFiles();
         void onCheckBluetooth();default void onStopStore(){}default void onManagePlugins(){}void onUpdateStore();
         void onInstallAgent();default void onStartAgent(){}default void onRestartAgent(){}void onAgentAutostart(boolean enabled);void onRemoveAgent();void onStartSsh();
@@ -70,7 +70,8 @@ public final class CompanionScreen {
     private String enetLabel="ENET not connected";
     private final Button getLatest,downloadRelease;
     private final Button storeTab,installTab,labTab,debugTab,tetherSettings,connectHu,installStore,startStore,advancedToggle,checkBluetooth,pluginsButton,logButton;
-    private final EditText proxyHost,proxyPort;
+    private String proxyAddress="",proxyNumber="";
+    private boolean proxyEnabled;
     private boolean manualStartAllowed=true;
     private String localPackageSummary="";
     private boolean localPackageSupported;
@@ -158,12 +159,9 @@ public final class CompanionScreen {
         store.addView(storeScroll,new LinearLayout.LayoutParams(-1,0,1));
 
         installScroll=new RefreshScroll(a,()->!busy,listener::onRefreshComponents,null);installScroll.setFillViewport(true);body.addView(installScroll,new FrameLayout.LayoutParams(-1,-1));installPage=column();installPage.setPadding(dp(20),0,dp(20),dp(24));installScroll.addView(installPage);
-        LinearLayout connection=section(installPage,"CONNECTION","Head unit");
-        enetLine=text("ENET: not detected",14,MUTED);space(connection,enetLine,8);
-        sshLine=text("SSH: not connected",14,MUTED);space(connection,sshLine,4);
-        bluetoothLine=text("Bluetooth: disconnected",14,MUTED);space(connection,bluetoothLine,4);
-        tetherSettings=button("Ethernet settings",false);tetherSettings.setOnClickListener(v->listener.onOpenTetherSettings());
-        connectHu=button("Connect",true);connectHu.setOnClickListener(v->listener.onConnectHu());LinearLayout enetActions=row();twoButtons(enetActions,tetherSettings,connectHu);space(connection,enetActions,16);
+        enetLine=text("ENET: not detected",14,MUTED);
+        sshLine=text("SSH: not connected",14,MUTED);
+        bluetoothLine=text("Bluetooth: disconnected",14,MUTED);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
         managerInstalled=text("Version unknown",14,MUTED);space(installation,managerInstalled,6);
         installKitState=text("Store components",13,MUTED);
@@ -181,13 +179,38 @@ public final class CompanionScreen {
         pluginsButton.setOnClickListener(v->listener.onManagePlugins());
         removalReadiness=text("",13,MUTED);removalReadiness.setVisibility(View.GONE);space(installation,removalReadiness,8);
         labScroll=new ScrollView(a);labScroll.setFillViewport(false);body.addView(labScroll,new FrameLayout.LayoutParams(-1,-1));labPage=column();labPage.setPadding(dp(20),0,dp(20),dp(24));labScroll.addView(labPage);
-        installPage.removeView(connection);labPage.addView(connection);
-        LinearLayout bluetooth=section(labPage,"BLUETOOTH","Connect to the paired HU");
-        agentState=text("No Bluetooth agent",13,MUTED);space(bluetooth,agentState,8);
-        bluetoothStage=text("Choose the paired head unit to connect.",13,MUTED);space(bluetooth,bluetoothStage,6);
-        checkBluetooth=button("Check Bluetooth connection",false);checkBluetooth.setOnClickListener(v->listener.onCheckBluetooth());space(bluetooth,checkBluetooth,16);
-        chooseHeadUnit=button("Choose paired HU",false);chooseHeadUnit.setOnClickListener(v->listener.onChooseBluetoothHeadUnit());space(bluetooth,chooseHeadUnit,8);
-        startSsh=button("Start stock SSH",true);startSsh.setOnClickListener(v->listener.onStartSsh());space(bluetooth,startSsh,8);
+        LinearLayout vehicle=row();
+        vehicle.setGravity(Gravity.CENTER_VERTICAL);
+        vehicle.setPadding(0,dp(16),0,dp(14));
+        ImageView car=icon(StoreIcon.CAR,ACCENT,30);
+        car.setPadding(dp(11),dp(11),dp(11),dp(11));car.setBackground(shape(0xff203d38,14));
+        vehicle.addView(car,new LinearLayout.LayoutParams(dp(54),dp(54)));
+        LinearLayout identity=column();identity.setPadding(dp(14),0,0,0);
+        chooseHeadUnit=button("Select vehicle",false);
+        chooseHeadUnit.setTextSize(20);chooseHeadUnit.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        chooseHeadUnit.setSingleLine(true);chooseHeadUnit.setEllipsize(TextUtils.TruncateAt.END);
+        chooseHeadUnit.setMinHeight(0);chooseHeadUnit.setMinimumHeight(0);chooseHeadUnit.setPadding(0,0,0,0);
+        chooseHeadUnit.setBackground(null);
+        chooseHeadUnit.setOnClickListener(v->listener.onChooseBluetoothHeadUnit());
+        identity.addView(chooseHeadUnit,new LinearLayout.LayoutParams(-1,dp(34)));
+        agentState=text("Disconnected",14,MUTED);identity.addView(agentState);
+        vehicle.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        vehicle.addView(icon(StoreIcon.CHEVRON,MUTED,20),new LinearLayout.LayoutParams(dp(24),dp(24)));
+        vehicle.setBackground(interactive(BG,10));
+        vehicle.setOnClickListener(v->{if(chooseHeadUnit.isEnabled())chooseHeadUnit.performClick();});
+        labPage.addView(vehicle);
+        connectHu=button("Connect",true);connectHu.setOnClickListener(v->listener.onConnectHu());
+        space(labPage,connectHu,8);
+        bluetoothStage=text("",14,MUTED);space(labPage,bluetoothStage,12);
+        checkBluetooth=button("Check Bluetooth connection",false);
+        checkBluetooth.setOnClickListener(v->listener.onCheckBluetooth());space(labPage,checkBluetooth,8);
+        LinearLayout status=flatSection(labPage,"Connection details",StoreIcon.CABLE);
+        space(status,bluetoothLine,12);space(status,enetLine,10);space(status,sshLine,10);
+        startSsh=button("Start SSH",false);startSsh.setOnClickListener(v->listener.onStartSsh());
+        space(status,startSsh,12);
+        tetherSettings=button("Ethernet settings",false);
+        tetherSettings.setOnClickListener(v->listener.onOpenTetherSettings());space(status,tetherSettings,10);
+        animateChanges(status);
 
         LinearLayout installedService=flatSection(installPage,"Bluetooth agent",StoreIcon.BLUETOOTH);
         agentVersion=text("Version unknown",14,MUTED);space(installedService,agentVersion,6);
@@ -269,19 +292,11 @@ public final class CompanionScreen {
         LinearLayout keyActions=row();twoButtons(keyActions,exportKey,importKey);space(keys,keyActions,12);
         LinearLayout lastAction=column();space(installPage,lastAction,0);lastAction.setVisibility(View.GONE);
         operationState=text("No store action recorded.",13,MUTED);space(lastAction,operationState,8);
-        advancedToggle=button("SSH proxy",false);space(debugPage,advancedToggle,16);
-        LinearLayout advanced=column();advanced.setVisibility(View.GONE);
-        advancedToggle.setOnClickListener(v->{boolean open=advanced.getVisibility()!=View.VISIBLE;advanced.setVisibility(open?View.VISIBLE:View.GONE);advancedToggle.setText(open?"Hide SSH proxy":"SSH proxy");});
-        note(advanced,"Optional HTTP proxy for enabling SSH. The car connection stays direct.");
-        proxyHost=field(advanced,"HTTP proxy host","Empty for a direct connection");
-        proxyPort=field(advanced,"HTTP proxy port","8080");proxyPort.setInputType(InputType.TYPE_CLASS_NUMBER);
-        debugPage.addView(advanced);
+        LinearLayout network=flatSection(debugPage,"Network",StoreIcon.CABLE);
+        advancedToggle=button("Proxy settings",false);
+        space(network,advancedToggle,10);
+        advancedToggle.setOnClickListener(v->proxySettings());
 
-        LinearLayout details=flatSection(debugPage,"Connection details",StoreIcon.CABLE);
-        for(TextView line:new TextView[]{enetLine,sshLine,bluetoothLine}){
-            connection.removeView(line);
-            space(details,line,6);
-        }
         String version="";try{version=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception ignored){}
         TextView about=text("NBT Store  "+version,12,MUTED);about.setGravity(Gravity.CENTER);space(debugPage,about,18);
 
@@ -298,9 +313,33 @@ public final class CompanionScreen {
     public int selectedTab(){return tab;}
     boolean needsInventory(){return tab==0 && (filter!=0 || detailId!=null);}
     public void setDownloadCancelable(boolean cancelable){cancelDownload.setVisibility(cancelable?View.VISIBLE:View.GONE);}
-    public void setProxy(String host,String port){proxyHost.setText(host==null?"":host);proxyPort.setText(port==null?"":port);}
-    public String proxyHost(){return proxyHost.getText().toString().trim();}
-    public String proxyPort(){return proxyPort.getText().toString().trim();}
+    public void setProxy(String host,String port,boolean enabled){
+        proxyAddress=host;proxyNumber=port;proxyEnabled=enabled;
+        advancedToggle.setText(enabled?"Proxy settings  \u00b7  On":"Proxy settings");
+    }
+    public String proxyHost(){return proxyEnabled?proxyAddress:"";}
+    public String proxyPort(){return proxyEnabled?proxyNumber:"";}
+    private void proxySettings(){
+        LinearLayout box=column();box.setBackgroundColor(BG);box.setPadding(dp(20),dp(12),dp(20),dp(18));
+        Switch enabled=new Switch(activity);enabled.setText("Use HTTP proxy");enabled.setTextColor(INK);
+        enabled.setChecked(proxyEnabled);enabled.setMinHeight(dp(48));box.addView(enabled);
+        EditText host=field(box,"Server","Host or IP address");
+        EditText port=field(box,"Port","8080");
+        host.setSingleLine();port.setSingleLine();port.setInputType(InputType.TYPE_CLASS_NUMBER);
+        host.setText(proxyAddress);port.setText(proxyNumber.isEmpty()?"8080":proxyNumber);
+        note(box,"Applies to internet requests. Bluetooth and ENET always connect directly to the car.");
+        ScrollView scroll=new ScrollView(activity);scroll.addView(box);
+        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle("Proxy settings").setView(scroll)
+                .setPositiveButton("Save",null).setNegativeButton("Cancel",null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String address=host.getText().toString().trim(),number=port.getText().toString().trim();
+            if(enabled.isChecked()){
+                try{InternetProxy.validate(address,number);}
+                catch(IllegalArgumentException ex){host.setError(ex.getMessage());return;}
+            }
+            listener.onSaveProxy(address,number,enabled.isChecked());dialog.dismiss();
+        });
+    }
     public void setManualStartAllowed(boolean allowed){manualStartAllowed=allowed;updateEnabled();}
     void setInstalledStoreVersion(String version){installedStoreVersion=version;updateEnabled();}
     public void setOperationReviewRequired(boolean required,boolean bluetooth){
@@ -344,7 +383,7 @@ public final class CompanionScreen {
         store.setVisibility(at==0&&!detail?View.VISIBLE:View.GONE);
         detailScroll.setVisibility(detail?View.VISIBLE:View.GONE);
         back.setVisibility(detail?View.VISIBLE:View.GONE);
-        subtitle.setVisibility(at==2&&!compact?View.VISIBLE:View.GONE);
+        subtitle.setVisibility(View.GONE);
         installScroll.setVisibility(at==1?View.VISIBLE:View.GONE);
         labScroll.setVisibility(at==2?View.VISIBLE:View.GONE);
         debugScroll.setVisibility(at==3?View.VISIBLE:View.GONE);
@@ -359,7 +398,11 @@ public final class CompanionScreen {
         keyboard.hideSoftInputFromWindow(root.getWindowToken(),0);
     }
     public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}if(detailId!=null){closeDetails();return true;}return false;}
-    public void setHeadUnit(String name){selectedName=name==null?"":name;}
+    public void setHeadUnit(String name){
+        selectedName=name==null?"":name.trim();
+        chooseHeadUnit.setText(selectedName.isEmpty()?"Select vehicle":selectedName);
+        chooseHeadUnit.setContentDescription(selectedName.isEmpty()?"Select paired vehicle":selectedName+", change paired vehicle");
+    }
     public void androidUpdate(String version,boolean previews,String note,AndroidRelease release){
         bindSwitch(androidChannel,previews);
         androidStatus.setText("Installed "+version+(note.isEmpty()?"":"\n"+note));
@@ -398,15 +441,22 @@ public final class CompanionScreen {
         if(!ssh.contentEquals(sshLine.getText()))sshLine.setText(ssh);
         if(!bluetooth.contentEquals(bluetoothLine.getText()))bluetoothLine.setText(bluetooth);
     }
-    public void setBluetoothProgress(String text){if(!text.contentEquals(bluetoothStage.getText()))bluetoothStage.setText(text);}
-    public void setBluetoothAction(String action){if(!action.contentEquals(checkBluetooth.getText()))checkBluetooth.setText(action);}
+    public void setBluetoothProgress(String text){
+        String hint=selectedName.isEmpty()&&!listening?"Pair your phone in iDrive, then select your vehicle.":text;
+        if(!hint.contentEquals(bluetoothStage.getText()))bluetoothStage.setText(hint);
+        bluetoothStage.setVisibility(huLinked()||connectingEnet||ethernet||hint.isEmpty()?View.GONE:View.VISIBLE);
+    }
+    public void setBluetoothAction(String action){
+        String label=connected?"Check Bluetooth connection":"Connect via Bluetooth";
+        if(!label.contentEquals(checkBluetooth.getText()))checkBluetooth.setText(label);
+    }
     public void setRemovalReadiness(String readiness){
         removalReadiness.setText(readiness);removalReadiness.setVisibility(readiness.isEmpty()?View.GONE:View.VISIBLE);
     }
     public void setHuOverview(String installed,String bundledStore,String bundledAgent,HuOverview info,
                               boolean observed,boolean stopped,boolean running){
         agentPid=info.agentPid();agentStopped=stopped;
-        if(stopped)agentState.setText("Bluetooth agent stopped");
+
         storeRunning=running;
         storeUnknown=installedStoreVersion.isEmpty() && (!observed || info.storeKit().isEmpty() && !info.storeAbsent());
         storeNewer=HuOverview.compare(installed,bundledStore)==HuOverview.Version.NEWER;
@@ -488,7 +538,7 @@ public final class CompanionScreen {
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){releases=available==null?Collections.emptyList():new ArrayList<>(available);installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null && live && connected && !stale;catalogLoading=false;catalogLoaded=true;catalogError="";updateConnectionCard();renderRows();updateEnabled();}
     public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;updateConnectionCard();renderRows();updateEnabled();}
     public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;updateConnectionCard();updateEnabled();renderRows();}
-    public void setAgentState(boolean valid,String expiry){agentValid=valid;agentState.setText(storeOnly?(connected?"Connected \u00b7 Store access":"Store access"):valid?(expiry.isEmpty()?"Installed Bluetooth agent":"Bluetooth agent until "+expiry)+(connected?" \u00b7 connected":" \u00b7 waiting for the car"):"Choose a paired head unit");agentState.setTextColor(valid?ACCENT:MUTED);updateEnabled();}
+    public void setAgentState(boolean valid,String expiry){agentValid=valid;updateEnabled();}
     public void setInstalledAgent(boolean remembered,CompanionClient.AgentState state){
         enrolled=state!=null?state.installed():remembered;
     }
@@ -840,6 +890,11 @@ public final class CompanionScreen {
         if(exportKey!=null){exportKey.setEnabled(connected&&!busy&&!storeOnly);importKey.setEnabled(connected&&!busy&&storeOnly);}
         if(catalogRows==null)return;
         tetherSettings.setEnabled(!busy);
+        agentState.setText(enetConnected?"Connected \u00b7 ENET":connected?
+                (storeOnly?"Bluetooth \u00b7 Store access":"Connected \u00b7 Bluetooth"):
+                connectingEnet||listening?"Connecting\u2026":"Disconnected");
+        agentState.setTextColor(huLinked()?ACCENT:MUTED);
+        bluetoothStage.setVisibility(huLinked()||connectingEnet||ethernet||bluetoothStage.length()==0?View.GONE:View.VISIBLE);
         connectHu.setEnabled(!busy||connectingEnet);
         connectHu.setText(connectingEnet?"Cancel":enetConnected?"Disconnect ENET":ethernet?"Connect ENET":
                 connected?"Disconnect":listening?"Cancel":"Connect");
@@ -862,13 +917,13 @@ public final class CompanionScreen {
         startStore.setText(canStop?"Stop":"Start");
         startStore.setEnabled(!busy&&(canStop || enetConnected&&manualStartAllowed&&!absent&&!storeUnknown&&!storeRunning&&!storeNewer));
         storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&storePresent&&!absent&&!storeUnknown);
-        proxyHost.setEnabled(!busy&&!enetConnected);proxyPort.setEnabled(!busy&&!enetConnected);
+        advancedToggle.setEnabled(!busy);
         addPackage.setEnabled(!busy);
         pluginsButton.setVisibility(connected?View.VISIBLE:View.GONE);
         pluginsButton.setEnabled(!busy&&connected);
         checkBluetooth.setVisibility(connected || enetConnected || !listening && agentValid && ethernet?View.VISIBLE:View.GONE);
         checkBluetooth.setEnabled(!busy && !listening);
-        chooseHeadUnit.setEnabled(!busy);
+        chooseHeadUnit.setEnabled(!busy&&!connectingEnet);
         startSsh.setEnabled(!busy&&connected&&!storeOnly);
         installAgent.setVisibility(!huLinked()||storeOnly||agentCurrent&&enrolled||agentNewer?View.GONE:View.VISIBLE);
         installStore.setVisibility(installAvailable&&(!installed&&!storeNewer||reviewRequired)?View.VISIBLE:View.GONE);
@@ -909,7 +964,7 @@ public final class CompanionScreen {
         routeBadge.setTextColor(huLinked()?ACCENT:INK);
         routeBadge.setBackground(interactive(huLinked()?0xff203d38:FIELD,18));
         routeBadge.setContentDescription(routeBadge.getText()+". Open Connect");
-        routeBadge.setVisibility(tab!=0&&compact?View.GONE:View.VISIBLE);
+        routeBadge.setVisibility(tab==2 || tab!=0&&compact?View.GONE:View.VISIBLE);
     }
     private void tabAppearance(Button b,boolean selected,int icon){if(b==null)return;b.setBackground(interactive(selected?0xff293b38:SURFACE,8));b.setTextColor(selected?ACCENT:MUTED);StoreIcon drawable=new StoreIcon(icon,selected?ACCENT:MUTED);drawable.setBounds(0,0,dp(22),dp(22));b.setCompoundDrawables(null,compact?null:drawable,null,null);b.setCompoundDrawablePadding(dp(4));b.setSelected(selected);}
     private LinearLayout card(LinearLayout parent){LinearLayout c=column();int padding=dp(compact?12:16);c.setPadding(padding,padding,padding,padding);GradientDrawable bg=shape(SURFACE,12);bg.setStroke(dp(1),LINE);c.setBackground(bg);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(compact?8:12);parent.addView(c,p);return c;}

@@ -17,6 +17,12 @@ NBT Store lets you browse plugins on your phone and manage them on an NBT Evo he
 
 See the [Bluetooth setup guide](docs/BLUETOOTH_AGENT.md) for agent requirements and access restrictions.
 
+## Connection and proxy settings
+
+On **Connect**, tap the vehicle name to change the paired head unit. With no saved selection, tap **Select vehicle**. The app remembers your choice. The primary button uses ENET when Ethernet is present and Bluetooth otherwise.
+
+Open **Tools → Proxy settings** to set an HTTP proxy for catalog and release requests, downloads, Android updates and the external activation service. Enter the host without a URL scheme and a port from 1 to 65535. Turn the switch off to retain the address for later. The setting does not affect direct Bluetooth, ENET or SSH connections to the car, other apps or links opened in a browser.
+
 ## Update the Android app
 
 Open **Tools → NBT Store for Android → Check for updates**. Stable releases are selected by default. Turn on **Include unstable releases** in this section to include public GitHub pre-releases. The head unit kit and plugin subscriptions have separate settings.

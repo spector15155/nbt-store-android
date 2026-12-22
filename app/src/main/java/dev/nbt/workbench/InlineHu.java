@@ -364,7 +364,6 @@ final class InlineHu {
         if(activity instanceof CompanionActivity){CompanionActivity companion=(CompanionActivity)activity;host=companion.proxyHost();portText=companion.proxyPort();}
         else{android.content.SharedPreferences saved=activity.getPreferences(Activity.MODE_PRIVATE);host=saved.getString("relay_proxy_host","");portText=saved.getString("relay_proxy_port","");if(host==null)host="";if(portText==null)portText="";}
         host=host.trim();portText=portText.trim();
-        activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("relay_proxy_host",host).putString("relay_proxy_port",portText).apply();
         if(host.isEmpty()&&portText.isEmpty())return new String[]{"","0"};
         if(host.isEmpty()||portText.isEmpty())throw new IOException("Enter both the HTTP proxy host and port, or leave both empty");
         if(!host.matches("[A-Za-z0-9.-]{1,253}"))throw new IOException("The HTTP proxy host must be a hostname or IPv4 address, without http://");

@@ -124,7 +124,7 @@ final class CompanionUiCheck {
             test.runOnMainSync(()->{ScrollView scroll=(ScrollView)field(screen,"installScroll");scroll.scrollTo(0,scroll.getChildAt(0).getHeight());});save(test,screen,directory,"install-remove");
             test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");
                 Button ssh=button(screen.getView(),"Start stock SSH");require(!ssh.isEnabled(),"SSH start requires Bluetooth");screen.setConnection("Fixture Bluetooth",true,false);require(ssh.isEnabled(),"SSH start unavailable over Bluetooth");ssh.performClick();require(calls.getOrDefault("onStartSsh",0)==1,"SSH callback is not wired");
-                Button choose=button(screen.getView(),"Choose paired HU");require(choose.isShown(),"Paired HU selection is hidden");choose.performClick();
+                Button choose=(Button)field(screen,"chooseHeadUnit");require(choose.isShown(),"Paired HU selection is hidden");choose.performClick();
                 screen.showInstall();
                 require(field(screen,"installScroll") instanceof RefreshScroll,"Manage HU must support pull to refresh");
                 HuOverview active=new HuOverview("a".repeat(64),"on","0.2.21-dev","on",true);

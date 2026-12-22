@@ -61,7 +61,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
         screen.setConnection("Bluetooth is not connected",false,true);
-        screen.setProxy(getPreferences(MODE_PRIVATE).getString("relay_proxy_host",""),getPreferences(MODE_PRIVATE).getString("relay_proxy_port",""));
+        restoreInternetProxy();
         if(state!=null){int tab=state.getInt("store_tab",0);if(tab==1)screen.showInstall();else if(tab==2)screen.showLab();else if(tab==3)screen.showDebug();}
         prepareEnet();
         screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
@@ -430,7 +430,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(InlineHu.connecting(wired)){hu().disconnect();return;}
         if(wired!=null && wired.busy)return;
         if(EnetWorkspace.connected()){hu().disconnect();renderSession();return;}
-        if(hasEthernet()){session.userDisconnected=false;saveProxy();hu().connect();return;}
+        if(hasEthernet()){session.userDisconnected=false;hu().connect();return;}
         if(session.listening.get() || session.bluetooth!=null && session.bluetooth.isConnected()){cancelBluetooth();return;}
         if(session.agentStopped){screen.showMessage("Connect ENET to start the agent.");return;}
         onCheckBluetooth();
@@ -522,7 +522,27 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->send.run()).show();
     }
     @Override public void onStartInstalledStore(){if(!session.taskBusy&&prepareKit(CompanionActivity::onStartInstalledStore))hu().startInstalled(session.storeBundle);}
-    private void saveProxy(){getPreferences(MODE_PRIVATE).edit().putString("relay_proxy_host",screen.proxyHost()).putString("relay_proxy_port",screen.proxyPort()).apply();}
+    private void restoreInternetProxy(){
+        SharedPreferences saved=getPreferences(MODE_PRIVATE);
+        String host=saved.getString("relay_proxy_host","").trim();
+        String port=saved.getString("relay_proxy_port","").trim();
+        boolean enabled=saved.getBoolean("internet_proxy_enabled",!host.isEmpty());
+        try{InternetProxy.configure(host,port,enabled);}
+        catch(IllegalArgumentException invalid){
+            enabled=false;
+            InternetProxy.configure("","",false);
+            screen.showMessage("Proxy settings are invalid. Review them in Tools.");
+        }
+        screen.setProxy(host,port,enabled);
+    }
+
+    @Override public void onSaveProxy(String host,String port,boolean enabled){
+        InternetProxy.configure(host,port,enabled);
+        getPreferences(MODE_PRIVATE).edit().putString("relay_proxy_host",host)
+                .putString("relay_proxy_port",port).putBoolean("internet_proxy_enabled",enabled).apply();
+        screen.setProxy(host,port,enabled);
+        screen.showMessage(enabled?"HTTP proxy enabled for internet requests.":"HTTP proxy disabled.");
+    }
     private void openTetherSettings(){
         if(session.taskBusy)return;
         String[] actions={"android.settings.TETHER_SETTINGS","com.android.settings.TETHER_SETTINGS",android.provider.Settings.ACTION_WIRELESS_SETTINGS,android.provider.Settings.ACTION_SETTINGS};
@@ -751,7 +771,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(devices.isEmpty()){showPairingProblem("Pair the head unit in Android Bluetooth settings first.");return;}
             String[] labels=new String[devices.size()];
             for(int i=0;i<labels.length;i++)labels[i]=devices.get(i).name()+"  ("+devices.get(i).address()+")";
-            new AlertDialog.Builder(this).setTitle("Select your paired head unit")
+            new AlertDialog.Builder(this).setTitle("Select paired vehicle")
                 .setItems(labels,(d,index)->{
                     session.selectedAddress=devices.get(index).address();
                     session.bluetoothPairingProblem=false;session.bluetoothNeedsAttention=false;
