@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 
 /** Explicit unload-only experiment. Never issues permission, retries or reloads. */
 final class StoreUnloadProbe {
-    record Result(String summary,String report,boolean observationConfirmed) {}
+    record Result(String summary,String report,boolean observationConfirmed,boolean unmapped) {}
     private static final String[] KEYS={"hmi_pid","hmi_start_time_ns","hmi_after_pid","hmi_after_start_time_ns","kit_digest","library_sha256","mapping_before","mapping_after","observations","observation_seconds","observation_status"};
     private StoreUnloadProbe() {}
     static Result collect(SshClient ssh,TransportProbeBinary.Verified binary,String operation,Consumer<String> progress)throws Exception {
@@ -24,9 +24,9 @@ final class StoreUnloadProbe {
             check(ssh,generation);claimed=true;SshClient.Result created=ssh.execute(target.create(),null,15000);
             if(created.exitCode()!=0 || !created.output().trim().equals("NBTPM-RAM-CLAIMED-1"))throw new IOException("RAM claim unconfirmed");
             ssh.uploadTransportProbe(binary.bytes(),target);check(ssh,generation);
-            progress.accept("Checking the loaded store first. If allowed, one unload is sent and HMI is observed for 20 seconds. No reload or restart. Keep ENET connected.");
+            progress.accept("Stopping Store and checking HMI for 20 seconds. Keep ENET connected.");
             executed=true;result=ssh.execute(target.runUnload(pid),null,120000);check(ssh,generation);
-            if(result.exitCode()!=0)throw new IOException("Unload helper exited with "+result.exitCode());
+            if(result.exitCode()!=0)throw new IOException(StoreInstaller.nativeFailure(result.stderr(),"Unload helper exited with "+result.exitCode()));
             fields=parse(result.output());
             if(!fields.get("hmi_pid").equals("0") && !fields.get("hmi_pid").equals(Integer.toString(pid)))throw new IOException("Unloaded a different process than selected");
         }catch(Exception error){failed=error;}
@@ -46,7 +46,7 @@ final class StoreUnloadProbe {
         String report="NBT live unload test\nOperation: "+operation+"\nSelected HMI PID: "+pid+"\nHelper SHA-256: "+binary.sha256()+"\n"+
                 (result==null?"No confirmed native result":("Exit: "+result.exitCode()+"\n"+result.output()+"\nSTDERR:\n"+result.stderr()))+"\n"+summary;
         boolean confirmed=failed==null && fields.get("status").equals("complete") && fields.get("observation_status").matches("unmapped|still_mapped");
-        return new Result(summary,report,confirmed);
+        return new Result(summary,report,confirmed,confirmed && fields.get("observation_status").equals("unmapped"));
     }
     static Map<String,String> parse(String raw)throws IOException {
         if(raw==null || raw.length()>12000)throw new IOException("Oversized or absent unload frame");

@@ -117,15 +117,28 @@ final class InlineHu {
         StoreLifecycle.RemovalCheck[] result={null};
         session.removalReadiness="";
         run("Checking store removal readiness",()->{
-            result[0]=StoreLifecycle.checkRemoval(ssh,lifecycleAsset(),ManagerSetup.newOperation(),this::recordLifecycle);
+            TransportProbeBinary.Verified lifecycle=lifecycleAsset();
+            result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
+            if(interactive && result[0].detail().startsWith("PM036: Store is loaded.")){
+                if(generation!=ssh.generation() || !target.equals(target()))
+                    throw new IOException("ENET changed before stopping Store.");
+                TransportProbeBinary.Verified unload=TransportProbeBinary.load(
+                        NativeRelease.open("store-unload/unload.bin"),NativeRelease.open("store-unload/metadata.properties"));
+                StoreUnloadProbe.Result stopped=StoreUnloadProbe.collect(ssh,unload,ManagerSetup.newOperation(),this::show);
+                recordLifecycle(stopped.report());
+                if(!stopped.unmapped())throw new IOException(stopped.summary());
+                if(generation!=ssh.generation() || !target.equals(target()))
+                    throw new IOException("ENET changed after stopping Store. Check the HU again.");
+                result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
+            }
             session.removalReadiness=result[0].detail();
             return result[0].detail();
         },()->{
             if(!interactive || generation!=ssh.generation() || !target.equals(target()) || result[0]==null)return;
             if(!result[0].ready()){
                 if(result[0].detail().contains("Disable store autostart"))new AlertDialog.Builder(activity)
-                    .setTitle("Turn off store autostart").setMessage(result[0].detail())
-                    .setNegativeButton("Close",null).setPositiveButton("Disable autostart",(d,w)->lifecycle("disable",generation,target,SystemClock.elapsedRealtime()+60_000)).show();
+                    .setTitle("Turn off Store autostart?").setMessage("Switch to a standard iDrive screen. Store will stop before you confirm file deletion.")
+                    .setNegativeButton("Close",null).setPositiveButton("Disable and continue",(d,w)->lifecycle("disable",generation,target,SystemClock.elapsedRealtime()+60_000)).show();
                 return;
             }
             long expires=SystemClock.elapsedRealtime()+60_000;
@@ -184,7 +197,7 @@ final class InlineHu {
             StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,removalKit,this::show,this::recordLifecycle);
             finishLifecycle(target,pending,result);
             return result.summary();
-        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(false);else afterChange.run();});
+        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(true);else afterChange.run();});
     }
 
     void startAgent(String enrollment,boolean restart,Runnable ready){

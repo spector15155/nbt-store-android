@@ -2,7 +2,7 @@ package dev.nbt.workbench;
 import java.util.*;
 /** Exact approved predecessors, paired with native store_baseline.hpp. Never accepts generic files. */
 final class StoreBaseline {
-    static final Map<String,String> HASHES, RECENT, RELEASE_018, RELEASE_019, RELEASE_0110, RELEASE_0111, RELEASE_0112, RELEASE_0113, RELEASE_0114;
+    static final Map<String,String> HASHES, RECENT, RELEASE_018, RELEASE_019, RELEASE_0110, RELEASE_0111, RELEASE_0112, RELEASE_0113, RELEASE_0114, RELEASE_0115, RELEASE_0116;
     static final List<Map<String,String>> PREDECESSORS;
     static {Map<String,String> m=new LinkedHashMap<>();
         m.put("libNpmManager.so","5e1c76788e4d2ed76b9178e43d1a778e653ad9efd908d127c657de98ee7593d0");
@@ -101,7 +101,27 @@ final class StoreBaseline {
             "nbtpm-inspect","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd",
             "nbtpm-boot-guard","50ddb8224c964aacee770907e50e99ba8d4336c51ffd2c2d2b1d007c3070cfc4",
             "bootstrap.npm","8e614a16765e0b6a757d41a48362bdf82842de3ffe62b787303e788838486ac2");
-        PREDECESSORS=List.of(HASHES,RECENT,RELEASE_018,RELEASE_019,RELEASE_0110,RELEASE_0111,RELEASE_0112,RELEASE_0113,RELEASE_0114);
+        RELEASE_0115=Map.of(
+            "libNpmManager.so","46e2167e91e6cd5b1d66b3f535f6a91c15262ac04c2c4cbdc241b33640bfba2b",
+            "NpmManager.manifest","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094",
+            "NpmManager.xml","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608",
+            "NpmManager_ALL_Texts.zip","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166",
+            "NpmManager_ALL_Images.zip","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945",
+            "nbtpm","0349a697ea8638d149ef59b6c0ebea5d63ccbc17ea5e53b62234e7dbd3ab782e",
+            "nbtpm-inspect","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd",
+            "nbtpm-boot-guard","71086be71701aca0bee6723fd8b105a08c0efb7d6d7eb48d7bf2eab8620704ea",
+            "bootstrap.npm","d6b240ac518dc7d4ca831daed53f69c7bfe759abaaeedde886d1ef19d830c0dc");
+        RELEASE_0116=Map.of(
+            "libNpmManager.so","eb4486b5529bff54735a633df3675e3138d9c2aad6f8800311688ed10e0d0eee",
+            "NpmManager.manifest","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094",
+            "NpmManager.xml","25b54b9e47e877e54739827f581046d4f44a8447f53c7a4809055e9425f9a608",
+            "NpmManager_ALL_Texts.zip","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166",
+            "NpmManager_ALL_Images.zip","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945",
+            "nbtpm","5a695e09726b711b68d09e76f94fc3f35b781e053b9b72a125bbc41544073945",
+            "nbtpm-inspect","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd",
+            "nbtpm-boot-guard","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107",
+            "bootstrap.npm","9b9dce9d368ed034ae069286794d4bfdeac605e4224e0d43fddbb1c32447ec99");
+        PREDECESSORS=List.of(HASHES,RECENT,RELEASE_018,RELEASE_019,RELEASE_0110,RELEASE_0111,RELEASE_0112,RELEASE_0113,RELEASE_0114,RELEASE_0115,RELEASE_0116);
     }
     static boolean containsKit(String kit){return PREDECESSORS.stream().anyMatch(candidate->candidate.get("bootstrap.npm").equals(kit));}
     static Map<String,String> forTrial(String trial,String fp){
