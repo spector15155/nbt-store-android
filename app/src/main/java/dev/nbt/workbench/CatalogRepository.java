@@ -76,7 +76,7 @@ final class CatalogRepository {
         return "https://api.github.com/repos/"+repo+"/releases/assets/"+asset.getLong("id");
     }
 
-    private Response request(String url,String etag,BooleanSupplier cancel,boolean preview)throws IOException{
+    Response request(String url,String etag,BooleanSupplier cancel,boolean preview)throws IOException{
         URI uri=URI.create(url);
         for(int i=0;i<6;i++){
             if(!"https".equals(uri.getScheme()) || uri.getUserInfo()!=null || uri.getPort()!=-1 ||
@@ -104,7 +104,7 @@ final class CatalogRepository {
         throw bad("Too many redirects");
     }
 
-    private static byte[] read(InputStream input,int limit)throws IOException{
+    static byte[] read(InputStream input,int limit)throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         byte[] buffer=new byte[16384];
         for(int n;(n=input.read(buffer))!=-1;){

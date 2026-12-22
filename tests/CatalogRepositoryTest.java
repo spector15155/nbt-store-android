@@ -18,7 +18,32 @@ public class CatalogRepositoryTest {
             .put("url",URL).put("size",100).put("sha256",SHA);
     }
 
+    private static JSONObject apk(String version,boolean preview)throws Exception{
+        String name="nbt-store-"+version+".apk";
+        JSONObject asset=new JSONObject().put("name",name).put("size",123).put("id",42)
+                .put("digest","sha256:"+SHA).put("browser_download_url","https://github.com/"+AndroidRelease.REPO+
+                        "/releases/download/v"+version+"/"+name);
+        return new JSONObject().put("tag_name","v"+version).put("draft",false).put("prerelease",preview)
+                .put("assets",new JSONArray().put(asset));
+    }
+
+    private static void androidChannels()throws Exception{
+        JSONArray rows=new JSONArray().put(apk("0.1.0-beta.2",true)).put(apk("0.1.0-beta.10",false));
+        assert AndroidRelease.select(rows,false)==null;
+        assert AndroidRelease.select(rows,true).version.equals("0.1.0-beta.10");
+        rows.put(apk("0.1.0",false)).put(apk("0.2.0",true)).put(apk("0.3.0",false).put("draft",true));
+        JSONObject bad=apk("1.0.0",false);
+        bad.getJSONArray("assets").getJSONObject(0).put("digest","invalid");
+        rows.put(bad);
+        assert AndroidRelease.select(rows,false).version.equals("0.1.0");
+        assert AndroidRelease.select(rows,true).version.equals("0.2.0");
+        assert AndroidRelease.compare("0.1.0","0.1.0-rc.2")>0;
+        assert AndroidRelease.compare("0.1.0-beta.2","0.1.0-beta.2")==0;
+        System.out.println("Android update channel and version tests passed");
+    }
+
     public static void main(String[] args)throws Exception{
+        androidChannels();
         File dir=new File(args[0]);
         CatalogRepository repo=new CatalogRepository();
         try{

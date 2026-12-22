@@ -51,6 +51,9 @@ final class CompanionSession {
     String selectionError="";
     final ExecutorService catalogWorker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"store-catalog-reader");t.setDaemon(true);return t;});
     volatile boolean catalogBusy;
+    volatile AndroidRelease androidRelease;
+    volatile String androidNote="";
+    volatile boolean openInstaller;
     CatalogRepository catalog;
     volatile String catalogRefresh;
     SessionLog sessionLog;

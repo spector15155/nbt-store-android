@@ -19,6 +19,7 @@ public final class CompanionScreen {
         void onInstallAgent();default void onStartAgent(){}default void onRestartAgent(){}void onAgentAutostart(boolean enabled);void onRemoveAgent();void onStartSsh();
         void onPickNbtpkg();void onInstallNbtpkg();
         default void onOwnerKey(boolean export){}
+        default void onAndroidChannel(boolean enabled){} default void onAndroidCheck(){} default void onAndroidInstall(){}
         default void onUnstable(boolean enabled){} default void onManageOpened(){} default void onImportRelease(){} default void onDownloadRelease(){} default void onPreviousRelease(){}
         void onOpenLog();void onCheckStore();void onOperationStatus();
         void onCancelDownload();
@@ -42,7 +43,9 @@ public final class CompanionScreen {
     private final Runnable hideNotice=this::clearNotice;
     private final Button installAgent,removeAgent,startSsh,startAgent;
     private final TextView installedAgentState;
-    private final TextView routeBadge;
+    private final TextView routeBadge,androidStatus;
+    private final CheckBox androidChannel;
+    private final Button androidCheck,androidInstall;
     private final TextView sshLine,bluetoothLine,bluetoothStage,managerInstalled,agentVersion,operationState;
     private final Button readOverview,chooseHeadUnit,addPackage;
     private final TextView removalReadiness;
@@ -206,7 +209,20 @@ public final class CompanionScreen {
         Button repositories=button("Repositories",false);
         repositories.setOnClickListener(v->listener.onRepositories());
         space(sources,repositories,8);
-        LinearLayout updates=section(debugPage,"UPDATES","Store and agent");
+        LinearLayout phone=section(debugPage,"UPDATES","NBT Store for Android");
+        androidStatus=text("",14,MUTED);
+        space(phone,androidStatus,8);
+        androidChannel=autostartCheck("Include unstable releases",listener::onAndroidChannel);
+        androidChannel.setText("Include unstable releases");
+        space(phone,androidChannel,8);
+        androidCheck=button("Check for updates",false);
+        androidCheck.setOnClickListener(v->listener.onAndroidCheck());
+        space(phone,androidCheck,8);
+        androidInstall=button("Update",true);
+        androidInstall.setVisibility(View.GONE);
+        androidInstall.setOnClickListener(v->listener.onAndroidInstall());
+        space(phone,androidInstall,8);
+        LinearLayout updates=section(debugPage,"HEAD UNIT","Store and agent");
         unstable=autostartCheck("Include unstable releases",listener::onUnstable);
         unstable.setText("Include unstable releases");
         space(updates,unstable,8);
@@ -313,6 +329,16 @@ public final class CompanionScreen {
     }
     public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}return false;}
     public void setHeadUnit(String name){selectedName=name==null?"":name;}
+    public void androidUpdate(String version,boolean previews,String note,AndroidRelease release){
+        androidChannel.setChecked(previews);
+        androidStatus.setText("Installed "+version+(note.isEmpty()?"":"\n"+note));
+        androidInstall.setVisibility(release==null?View.GONE:View.VISIBLE);
+        if(release!=null)androidInstall.setText("Update to "+release.version);
+        androidChannel.setEnabled(!busy);
+        androidCheck.setEnabled(!busy);
+        androidInstall.setEnabled(!busy);
+    }
+
     public void setUnstable(boolean enabled){unstable.setChecked(enabled);}
     public void setLatest(NativeRelease latest){
         NativeRelease current=NativeRelease.current();
@@ -418,6 +444,9 @@ public final class CompanionScreen {
     public void setBusy(boolean value,String message){
         boolean changed=busy!=value;
         busy=value;
+        androidCheck.setEnabled(!value);
+        androidInstall.setEnabled(!value);
+        androidChannel.setEnabled(!value);
         progress.setVisibility(value?View.VISIBLE:View.GONE);
         if(value && changed)activeError=null;
         if(value && message!=null && message.startsWith("Transfer \u00b7 ") && message.contains("%")){

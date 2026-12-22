@@ -90,6 +90,78 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(state!=null&&!reattached)screen.restoreNavigation(state.getBundle("navigation"));
     }
 
+    private static final int INSTALL_PERMISSION=620;
+    private static final String ANDROID_CHANNEL="android_previews";
+    private boolean androidPreviews(){return prefs().getBoolean(ANDROID_CHANNEL,false);}
+    private String phoneVersion;
+    private void renderAndroidUpdate(){
+        if(phoneVersion==null)phoneVersion=appVersion();
+        screen.androidUpdate(phoneVersion,androidPreviews(),session.androidNote,session.androidRelease);
+    }
+
+    @Override public void onAndroidChannel(boolean enabled){
+        if(!session.taskBusy){
+            prefs().edit().putBoolean(ANDROID_CHANNEL,enabled).apply();
+            session.androidRelease=null;
+            session.androidNote="";
+        }
+        renderAndroidUpdate();
+    }
+
+    @Override public void onAndroidCheck(){
+        if(session.taskBusy)return;
+        boolean previews=androidPreviews();
+        String installed=appVersion().replaceFirst("-dev$","");
+        session.androidRelease=null;
+        session.androidNote="Checking GitHub...";
+        runWorker("Checking Android updates",()->{
+            try{
+                AndroidRelease next=AndroidRelease.check(session.catalog,previews);
+                if(next==null)session.androidNote=previews?"No Android releases available.":"No stable release yet.";
+                else if(AndroidRelease.compare(next.version,installed)<=0)
+                    session.androidNote="No newer "+(previews?"":"stable ")+"version available.";
+                else{
+                    session.androidRelease=next;
+                    session.androidNote=(next.preview?"Pre-release ":"Stable ")+next.version+" available.";
+                }
+                return session.androidNote;
+            }catch(Exception e){session.androidNote="Could not check GitHub. Try again.";throw e;}
+        },null);
+    }
+
+    @Override public void onAndroidInstall(){
+        AndroidRelease next=session.androidRelease;
+        if(next==null || session.taskBusy || next.preview&&!androidPreviews())return;
+        if(!getPackageManager().canRequestPackageInstalls()){
+            try{
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:"+getPackageName())),INSTALL_PERMISSION);
+            }catch(RuntimeException e){screen.showMessage("Allow installation from NBT Store in Android settings.");}
+            return;
+        }
+        session.androidNote="Downloading "+next.version+"...";
+        runWorker("Downloading Android update",()->{
+            File part=File.createTempFile("update-",".apk",getCacheDir());
+            try{
+                next.download(session.catalog,part);
+                UpdateProvider.verify(this,part,next);
+                java.nio.file.Files.move(part.toPath(),UpdateProvider.apk(this).toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                session.androidNote="Verified "+next.version+". Confirm installation in Android.";
+                session.openInstaller=true;
+                return session.androidNote;
+            }catch(Exception e){session.androidNote="Update failed. "+safeMessage(e);throw e;}
+            finally{part.delete();}
+        },null);
+    }
+
+    private void showAndroidInstaller(){
+        Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.uri(this),UpdateProvider.MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivity(intent);}
+        catch(RuntimeException e){screen.showMessage("Android could not open the package installer.");}
+    }
+
     private boolean unstable(){return prefs().getBoolean("unstable_releases",false);}
     private String previewKey(NativeRelease release){return "pre_release_"+release.hash;}
     private void markChannel(NativeRelease release,boolean preview){
@@ -268,7 +340,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try{
                 List<CatalogRelease> latest=session.catalog.load(new File(getFilesDir(),"repository-cache"),repositories(),refresh);
                 session.sessionLog.record("CATALOG","Release catalog refreshed",session.catalog.refreshSummary());
-                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools → Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
+                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools в†’ Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
                 session.downloads.clear();
                 for(CatalogRelease release:latest){File cached=new File(getFilesDir(),"catalog-cache/"+release.cacheName());if(cached.isFile()&&cached.length()==release.assetSize&&sha256(cached).equals(release.assetDigest))session.downloads.put(release.key(),release.version);}
             }catch(Exception error){
@@ -741,6 +813,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     @Override public void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==INSTALL_PERMISSION){
+            if(getPackageManager().canRequestPackageInstalls())onAndroidInstall();
+            else screen.showMessage("Enable installation from NBT Store to update this app.");
+            return;
+        }
         if(requestCode==PICK_RELEASE){
             if(resultCode==RESULT_OK && data!=null && data.getData()!=null)
                 downloadRelease(false,null,data.getData());
@@ -1622,6 +1699,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.refreshPluginsAfterCommit=false;
             if(!task.failed())postCurrent(CompanionActivity::onRefreshInventory);
         }
+        if(!task.busy() && session.openInstaller){
+            session.openInstaller=false;
+            if(!task.failed())postCurrent(CompanionActivity::showAndroidInstaller);
+        }
         if(!task.busy() && session.catalogInstall!=null){
             NbtpkgArchive.Verified plan=session.catalogInstall;
             BluetoothCompanion original=session.catalogLink;
@@ -1638,6 +1719,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
     }
     private void renderSession(){
+        renderAndroidUpdate();
         WorkbenchSession enet=EnetWorkspace.peek();
         if(enet!=null){
             if(session.enetRevision!=enet.connectionRevision){
