@@ -163,7 +163,9 @@ final class BluetoothCompanion implements AutoCloseable {
                     if(note!=null)note.accept("sent readiness signal over RFCOMM");
                     if(accepting.get())progress.accept(Stage.WAITING);
                     Thread.sleep(1300);
-                    return;
+                    // A successful write can arrive while the HU is releasing the previous
+                    // session. Keep this SDP registration and retry once if no callback came.
+                    if(!accepting.get())return;
                 }
             }catch(InterruptedException ended){
                 Thread.currentThread().interrupt();return;

@@ -182,10 +182,20 @@ public class ListenerDriver {
    while(wrong.isConnected() && System.nanoTime()<ignoredBy)Thread.sleep(5);
    ok(!wrong.isConnected()&&!returning.isDone(),"unselected peer was accepted");
    persistent.offer(new BluetoothSocket());returning.get(2,TimeUnit.SECONDS).close();
+   BluetoothCompanion.stopListening();
+   ok(persistent.closed,"manual disconnect left old listener open");
+   BluetoothServerSocket reopened=BluetoothCompanion.prepareListening(context);
+   ok(reopened!=persistent,"manual reconnect reused a closed listener");
+   Future<BluetoothCompanion> reconnectAttempt=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
+   ok(knock.equals(BluetoothDevice.written.poll(2,TimeUnit.SECONDS)),"manual reconnect did not signal");
+   // HU is still releasing the old link and ignores the first successful write.
+   ok(knock.equals(BluetoothDevice.written.poll(8,TimeUnit.SECONDS)),"missing bounded second readiness signal");
+   reopened.offer(new BluetoothSocket());
+   try(BluetoothCompanion link=reconnectAttempt.get(2,TimeUnit.SECONDS)){ok(link.isConnected(),"second connection failed");}
    BluetoothSocket.refuseSerial=true;
    Future<BluetoothCompanion> fallback=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
    ok(BluetoothSocket.sdp.await(2,TimeUnit.SECONDS),"Missing SDP refresh after serial refusal");
-   persistent.offer(new BluetoothSocket());
+   reopened.offer(new BluetoothSocket());
    try(BluetoothCompanion link=fallback.get(2,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
@@ -207,7 +217,7 @@ class BluetoothListenerTests(unittest.TestCase):
             subprocess.run(["javac", "--release", "17", "-d", directory,
                             str(JAVA / "BluetoothCompanion.java"), *sources], check=True, timeout=30)
             subprocess.run(["java", "-cp", directory, "dev.nbt.workbench.ListenerDriver"],
-                           check=True, timeout=10)
+                           check=True, timeout=22)
 
 
 if __name__ == "__main__":

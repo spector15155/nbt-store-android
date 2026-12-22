@@ -20,6 +20,7 @@ public final class CompanionScreen {
         void onConnectHu();default void onSaveProxy(String host,String port,boolean enabled){}void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStoreAutostart(boolean enabled);void onRemoveStoreFiles();
         void onCheckBluetooth();default void onStopStore(){}default void onRestartStore(){}default void onManagePlugins(){}void onUpdateStore();
+        default void onBluetoothUpgrade(boolean agent){}
         void onInstallAgent();default void onStartAgent(){}default void onRestartAgent(){}void onAgentAutostart(boolean enabled);void onRemoveAgent();void onStartSsh();
         void onPickNbtpkg();void onInstallNbtpkg();
         default void onOwnerKey(boolean export){}
@@ -66,6 +67,8 @@ public final class CompanionScreen {
     private final TextView removalReadiness;
     private String installedStoreVersion="";
     private boolean supportsAgentUpdate;
+    private String observedAgent="",observedStore="";
+    private boolean upgradeAgent,upgradeStore;
     private boolean storePresent,agentPresent,agentCurrent,agentAbsent;
     private boolean storeUnknown=true,agentUnknown=true,agentNewer,storeNewer,agentStopped,storeRunning;
     private String activeError;
@@ -155,7 +158,7 @@ public final class CompanionScreen {
         space(store,filterRow,4);
         storeScroll=new RefreshScroll(a,()->!busy&&!catalogLoading,()->{
             listener.onRefreshCatalog();
-            if(connected&&!stale)listener.onRefreshInventory();
+            if(connected)listener.onRefreshInventory();
         },delta->selectFilter(Math.min(2,Math.max(0,filter+delta))));
         catalogRows=new RecyclerView(a);
         catalogRows.setLayoutManager(new LinearLayoutManager(a));
@@ -174,7 +177,7 @@ public final class CompanionScreen {
         managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
         installKitState=text("Store components",13,MUTED);
         getLatest=button("Download components",false);
-        getLatest.setOnClickListener(v->listener.onDownloadRelease());
+        getLatest.setOnClickListener(v->{dismissComponent();listener.onDownloadRelease();});
         getLatest.setVisibility(View.GONE);
         installStore=button("Install / update store",true);installStore.setOnClickListener(v->requestStoreInstall());
         installHint=text("Connect to the HU to install or update the store.",13,MUTED);space(installation,installHint,8);
@@ -224,6 +227,7 @@ public final class CompanionScreen {
         installedAgentState=text("",13,MUTED);
         installAgent=button("Install",true);
         installAgent.setOnClickListener(v->{
+            if(upgradeAgent){listener.onBluetoothUpgrade(true);return;}
             if(NativeRelease.current()==null){listener.onInstallAgent();return;}
             if(agentUnknown){listener.onReadHuOverview();return;}
             if(agentNewer)return;
@@ -278,9 +282,9 @@ public final class CompanionScreen {
         updates.addView(kit);
         unstable=autostartCheck("Include unstable releases",listener::onUnstable);
         unstable.setText("Include unstable releases");
-        space(updates,unstable,0);
-        kitNotice=text("",13,MUTED);kitNotice.setVisibility(View.GONE);space(updates,kitNotice,4);
-        space(updates,getLatest,6);
+        space(installPage,unstable,4);
+        kitNotice=text("",13,MUTED);kitNotice.setVisibility(View.GONE);space(installPage,kitNotice,4);
+        space(installPage,getLatest,6);
         downloadRelease=button("Choose version",false);
         downloadRelease.setOnClickListener(v->{dismissComponent();listener.onVersions();});
         space(updates,downloadRelease,6);
@@ -439,16 +443,28 @@ public final class CompanionScreen {
             getLatest.setVisibility(View.GONE);
         }
     }
-    public void setLatest(NativeRelease latest){
+    public void setLatest(NativeRelease latest,boolean standardKit){
         NativeRelease current=NativeRelease.current();
         boolean switchBack=current!=null && current.preview && !unstable.isChecked();
-        boolean available=latest!=null && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
+        boolean available=latest!=null && !reviewRequired && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
         getLatest.setVisibility(available&&kitNotice.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
         if(!huLinked() && latest!=null){
             managerInstalled.setText("Available "+latest.store);
             agentVersion.setText("Available "+latest.agent);
         }
-        if(available)getLatest.setText((latest.preview?"Pre-release ":"Stable ")+latest.version+" \u00b7 Download");
+        if(available)getLatest.setText("Download "+(latest.preview?"pre-release ":"release ")+latest.version);
+        boolean remote=standardKit && connected && !enetConnected && !reviewRequired &&
+                latest!=null && latest.newerThan(current) && (!latest.preview || unstable.isChecked());
+        // Keep a selected offline upgrade usable. Offer a newer channel release if the
+        // saved kit matches the HU, is older than it, or has not been downloaded yet.
+        upgradeAgent=remote && !storeOnly && enrolled && (current==null || agentCurrent || agentNewer) &&
+                HuOverview.compare(observedAgent,latest.agent)==HuOverview.Version.OLDER &&
+                HuOverview.compare(observedAgent,"0.2.18-dev")!=HuOverview.Version.OLDER;
+        upgradeStore=remote && (current==null || !installedStoreVersion.isEmpty() || storeNewer) &&
+                HuOverview.compare(observedStore,latest.store)==HuOverview.Version.OLDER;
+        if(upgradeStore)storeSummary.setText(observedStore+" \u2192 "+latest.store);
+        if(upgradeAgent)agentSummary.setText(observedAgent+" \u2192 "+latest.agent);
+        updateEnabled();
     }
     public void setStoreKit(String summary){installKitState.setText(summary);}
     public void setLinkDetails(String ethernet,String ssh,String bluetooth){
@@ -471,6 +487,8 @@ public final class CompanionScreen {
     public void setHuOverview(String installed,String bundledStore,String bundledAgent,HuOverview info,
                               boolean observed,boolean stopped,boolean running){
         agentPid=info.agentPid();agentStopped=stopped;
+        observedAgent=observed?info.agentVersion():"";
+        observedStore=observed?installed:"";
 
         storeRunning=running;
         HuOverview.Version agentSupport=HuOverview.compare(info.agentVersion(),"0.2.33-dev");
@@ -579,7 +597,8 @@ public final class CompanionScreen {
     }
     public void setAgentState(boolean valid,String expiry){agentValid=valid;updateEnabled();}
     public void setInstalledAgent(boolean remembered,CompanionClient.AgentState state){
-        enrolled=state!=null?state.installed():remembered;
+        // An ENET probe can describe a different connection. Bluetooth uses its live lease.
+        enrolled=connected&&!enetConnected?remembered:state!=null?state.installed():remembered;
     }
     public void setBusy(String message){setBusy(message!=null&&!message.isEmpty(),message);}
     public void setBusy(boolean value,String message){
@@ -834,12 +853,15 @@ public final class CompanionScreen {
         if(busy||catalogLoading)return;
         AppSupport value=support.get(r.id);
         if(value!=null&&!value.install){showMessage(value.reason);return;}
-        if(!connected||stale||storeOnly){
+        if(connected && storeOnly){
+            showMessage("This phone has Store access. Import the owner key in Tools to install plugins.");
+            return;
+        }
+        if(!connected){
             new StoreSheet(activity).setTitle("Install "+r.name+"?")
                 .setMessage("Connect an owner phone over Bluetooth to install version "+r.version+".")
                 .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,w)->{
-                    if(detailId==null)appDetails(r);
-                    showLab();
+                    if(connected)requestInstall(r);else showLab();
                 }).show();
             return;
         }
@@ -857,7 +879,6 @@ public final class CompanionScreen {
 
         detailId=r.id;chosen.put(r.id,r.key());
         renderDetails();select(0);detailScroll.scrollTo(0,0);
-        if(connected&&!stale&&!snapshot&&!busy)listener.onRefreshInventory();
     }
     private void closeDetails(){
         detailId=null;select(0);
@@ -912,7 +933,7 @@ public final class CompanionScreen {
         install.setOnClickListener(v->requestInstall(r));space(details,install,10);
         CompanionClient.Plugin plugin=snapshot?listener.pluginState(r.huId):null;
         if(plugin!=null)pluginControls(plugin);
-        else if(connected&&!stale&&!snapshot){
+        else if(connected&&!snapshot){
             Button refresh=button("Check installed version",false);
             refresh.setEnabled(!busy);refresh.setOnClickListener(v->listener.onRefreshInventory());space(details,refresh,10);
         }
@@ -1010,6 +1031,7 @@ public final class CompanionScreen {
     }
     AlertDialog requestStoreInstall(){
         if(busy)return null;
+        if(upgradeStore){listener.onBluetoothUpgrade(false);return null;}
         if(!reviewRequired && storeUnknown){listener.onReadHuOverview();return null;}
         if(!reviewRequired && storeNewer)return null;
         if(reviewRequired && reviewOverBluetooth && canInstallBluetooth())listener.onUpdateStore();
@@ -1036,18 +1058,24 @@ public final class CompanionScreen {
         connectHu.setEnabled(!busy||connectingEnet);
         connectHu.setText(connectingEnet?"Cancel":enetConnected?"Disconnect ENET":ethernet?"Connect ENET":
                 connected?"Disconnect":listening?"Cancel":"Connect");
+        boolean remote=connected&&!enetConnected&&!reviewRequired;
+        boolean fetchStore=remote&&upgradeStore,fetchAgent=remote&&upgradeAgent&&!storeOnly&&enrolled;
         boolean installAvailable=enetConnected||canInstallBluetooth();
         boolean installed=installAvailable&&!reviewRequired&&!installedStoreVersion.isEmpty();
-        installStore.setText(reviewRequired?"Resume":installed?"Installed":storeUnknown?"Refresh":
+        installStore.setText(fetchStore?"Update":reviewRequired?"Resume":installed?"Installed":storeUnknown?"Refresh":
                 storeNewer?"Newer version":storePresent?"Update":"Install");
         startAgent.setVisibility(!storeOnly && enetConnected && (agentCurrent || agentNewer) && enrolled?View.VISIBLE:View.GONE);
         startAgent.setText(enetConnected && agentPid>0 && enrolled?"Restart":"Start");
         startAgent.setEnabled(!busy && !storeOnly && enetConnected);
-        installAgent.setText(NativeRelease.current()==null?"Install":agentUnknown?"Refresh":agentNewer?"Newer version":agentCurrent && enrolled?"Installed":
+        installAgent.setText(fetchAgent?"Update":NativeRelease.current()==null?"Install":agentUnknown?"Refresh":agentNewer?"Newer version":agentCurrent && enrolled?"Installed":
                 agentCurrent?"Connect":agentPresent?(enetConnected||supportsAgentUpdate?"Update":"Use ENET"):"Install");
-        installStore.setEnabled(!busy && installAvailable && !installed && (!storeNewer || reviewRequired));
+        installStore.setEnabled(!busy && (fetchStore || installAvailable && !installed && (!storeNewer || reviewRequired)));
         String installNote=reviewRequired?"Recovery required. Resume checks the last operation first.":
                 !installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
+        if(connected&&!enetConnected&&storeOnly)installNote="Store access only. Import the owner key in Tools to update the agent.";
+        else if(connected&&!enetConnected&&agentPresent&&!agentUnknown&&!agentCurrent&&!agentNewer&&
+                NativeRelease.current()!=null && (!supportsAgentUpdate||!enrolled))
+            installNote="This agent needs its first update over ENET.";
         installHint.setText(installNote);
         installHint.setVisibility(installNote.isEmpty()?View.GONE:View.VISIBLE);
         boolean absent=!storePresent && !storeUnknown && !installed;
@@ -1064,15 +1092,16 @@ public final class CompanionScreen {
         checkBluetooth.setEnabled(!busy && !listening);
         chooseHeadUnit.setEnabled(!busy&&!connectingEnet);
         startSsh.setEnabled(!busy&&connected&&!storeOnly);
-        installAgent.setVisibility(!huLinked()||storeOnly||agentCurrent&&enrolled||agentNewer?View.GONE:View.VISIBLE);
-        installStore.setVisibility(installAvailable&&(!installed&&!storeNewer||reviewRequired)?View.VISIBLE:View.GONE);
+        installStore.setVisibility(fetchStore||installAvailable&&(!installed&&!storeNewer||reviewRequired)?View.VISIBLE:View.GONE);
         storeAutostart.setVisibility(huLinked()&&storePresent&&storeAutostartKnown?View.VISIBLE:View.GONE);
-        installAgent.setEnabled(!busy && !storeOnly && (NativeRelease.current()==null && (enetConnected || connected && enrolled && !reviewRequired) || (agentUnknown?huLinked():(enetConnected || connected && enrolled && supportsAgentUpdate && !reviewRequired) && !agentNewer && !(agentCurrent&&enrolled))));
+        boolean agentRoute=enetConnected || connected && enrolled && !reviewRequired &&
+                (NativeRelease.current()==null || supportsAgentUpdate);
+        installAgent.setEnabled(!busy && (fetchAgent || !storeOnly && (agentUnknown?huLinked():agentRoute) &&
+                !agentNewer && !(agentCurrent&&enrolled)));
         agentAutostart.setVisibility(!storeOnly&&enetConnected&&agentPresent&&agentAutostartKnown?View.VISIBLE:View.GONE);
         agentAutostart.setEnabled(!busy&&!storeOnly&&enetConnected&&agentAutostartKnown);
         removeAgent.setEnabled(!busy&&!storeOnly&&!agentAbsent&&!agentUnknown&&enetConnected);
-        installStore.setVisibility(huLinked()&&!installed?View.VISIBLE:View.GONE);
-        installAgent.setVisibility(huLinked()&&!storeOnly&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
+        installAgent.setVisibility(fetchAgent||huLinked()&&!storeOnly&&!agentNewer&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
         startStore.setVisibility(restart || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);
         getLatest.setEnabled(!busy);
@@ -1176,6 +1205,8 @@ public final class CompanionScreen {
             if(remove.isEnabled())sheetAction(panel,agent?"Remove agent":"Remove Store",()->{if(remove.isEnabled())remove.performClick();},true);
             space(panel,text("Shared release",14,ACCENT),20);
         }
+        if(getLatest.getVisibility()==View.VISIBLE)
+            sheetAction(panel,getLatest.getText().toString(),listener::onDownloadRelease,false);
         space(panel,releaseSettings,8);
         ScrollView scroll=new ScrollView(activity);scroll.addView(panel);dialog.setContentView(scroll);
         Window window=dialog.getWindow();

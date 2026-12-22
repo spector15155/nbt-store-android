@@ -43,13 +43,16 @@ final class CompanionUiCheck {
         Activity host=test.startActivitySync(new Intent(test.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             CompanionScreen[] screens=new CompanionScreen[1];
+            java.util.List<String> events=new java.util.ArrayList<>();
             java.util.List<CatalogRelease> apps=new java.util.ArrayList<>();
             CatalogSource source=new CatalogSource("Fixture","fixture/catalog",true,false);
             for(int i=0;i<200;i++)apps.add(new CatalogRelease(source,"app"+i,"App "+i,"1.2.0","v1.2.0",10,
                     String.join("",Collections.nCopies(64,"a")),"https://example.invalid/fixture","",false,"hu"+i));
             test.runOnMainSync(()->{
                 CompanionScreen.Listener listener=(CompanionScreen.Listener)Proxy.newProxyInstance(CompanionScreen.Listener.class.getClassLoader(),
-                        new Class<?>[]{CompanionScreen.Listener.class},(p,m,a)->null);
+                        new Class<?>[]{CompanionScreen.Listener.class},(p,m,a)->{
+                            events.add(m.getName()+(m.getName().equals("onBluetoothUpgrade")?a[0]:""));return null;
+                        });
                 CompanionScreen screen=screens[0]=new CompanionScreen(host,listener);
                 host.setContentView(screen.getView());
                 screen.setConnection("Fixture",true,false);
@@ -58,6 +61,13 @@ final class CompanionUiCheck {
             CompanionScreen screen=screens[0];
             androidx.recyclerview.widget.RecyclerView list=(androidx.recyclerview.widget.RecyclerView)field(screen,"catalogRows");
             await(test,()->list.getAdapter().getItemCount()==200 && button(list,"Install")!=null);
+            test.runOnMainSync(()->{
+                screen.setConnection("Bluetooth",true,true);
+                screen.showInventory(null,false);
+                button(list,"Install").performClick();
+                require(events.contains("onInstall") && screen.selectedTab()==0,"Missing inventory redirected an owner to Connect");
+                screen.setConnection("Bluetooth",true,false);
+            });
             java.util.concurrent.atomic.AtomicInteger changes=new java.util.concurrent.atomic.AtomicInteger();
             test.runOnMainSync(()->{
                 require(list.getChildCount()<30,"Off-screen rows inflated");
@@ -75,7 +85,36 @@ final class CompanionUiCheck {
             await(test,()->button(list,"Update")!=null);
             test.runOnMainSync(()->screen.setConnection("",false,true));
             await(test,()->button(list,"Update")==null && button(list,"Install")!=null);
-            result.putString("result","PASS: 200 apps, one row changed, recycling, offline state");
+            File kit=new File(host.getExternalFilesDir(null),"upgrade-test.nbtkit");
+            if(kit.exists()){
+                NativeRelease target;
+                try(java.io.DataInputStream input=new java.io.DataInputStream(new java.io.FileInputStream(kit))){
+                    byte[] manifest=new byte[input.readUnsignedShort()],signature=new byte[256];
+                    input.readFully(manifest);input.readFully(signature);
+                    var constructor=NativeRelease.class.getDeclaredConstructor(byte[].class,byte[].class);
+                    constructor.setAccessible(true);
+                    target=constructor.newInstance(manifest,signature);
+                }
+                target.preview=true;
+                test.runOnMainSync(()->{
+                    screen.showInstall();
+                    screen.setConnection("Bluetooth",true,false);
+                    screen.setInstalledAgent(true,null);
+                    screen.setUnstable(true);
+                    screen.setHuOverview("0.1.19-dev","","",new HuOverview("a".repeat(64),"on","0.2.32-dev","on",true),true,false,true);
+                    screen.setLatest(target,true);
+                    for(String id:new String[]{"installStore","installAgent"}){
+                        Button action=(Button)field(screen,id);
+                        require(action.isEnabled() && action.getVisibility()==View.VISIBLE && "Update".contentEquals(action.getText()),id+" unavailable");
+                        action.performClick();
+                    }
+                    require(events.contains("onBluetoothUpgradetrue") && events.contains("onBluetoothUpgradefalse"),"Wrong upgrade route");
+                    screen.setStoreOnly(true);
+                    screen.setLatest(target,true);
+                    require(field(screen,"installAgent").getVisibility()==View.GONE,"Limited phone offered agent update");
+                });
+            }
+            result.putString("result","PASS: 200 apps, recycling, owner install without inventory, offline state, signed update fixture="+kit.exists());
             code=Activity.RESULT_OK;
         }catch(Throwable failure){result.putString("result","FAIL: "+failure);}
         finally{test.runOnMainSync(host::finish);}

@@ -279,6 +279,36 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     @Override public void onDownloadRelease(){downloadRelease(null,null,null,null);}
+    @Override public void onBluetoothUpgrade(boolean agent){
+        NativeRelease target=session.latestRelease;
+        BluetoothCompanion link=session.bluetooth;
+        if(target==null || (target.preview&&!unstable()) || !target.newerThan(NativeRelease.current()) ||
+                link==null || !link.isConnected() || EnetWorkspace.connected() || pendingInstall() ||
+                session.deferredArchive!=null || session.taskBusy || session.task.snapshot().busy()){
+            screen.showMessage("Refresh Manage HU before updating.");return;
+        }
+        if(agent && (link.storeOnly() || session.lease==null || !session.lease.persistent())){
+            screen.showMessage("Agent updates require a permanent owner connection.");return;
+        }
+        BluetoothCompanion.Lease lease=session.lease;
+        int revision=session.channelRevision;
+        session.afterRelease=current->{
+            NativeRelease saved=NativeRelease.current();
+            current.showRelease(saved,true);
+            current.renderSession();
+            if(saved==null || !target.hash.equals(saved.hash) || revision!=session.channelRevision ||
+                    link!=session.bluetooth || !link.isConnected() || session.lease!=lease ||
+                    EnetWorkspace.connected() || current.pendingInstall()){
+                current.screen.showMessage("Connection or release changed. Check Manage HU before updating.");return;
+            }
+            if(agent)current.updateBluetoothAgent();else current.onUpdateStore();
+        };
+        runWorker("Downloading "+target.version,()->{
+            NativeRelease saved=NativeRelease.fetch(getFilesDir(),target,false);
+            markChannel(saved,target.preview);
+            return null;
+        },null);
+    }
     private boolean pendingInstall(){
         PendingReceipt receipt=PendingReceipt.read(prefs());
         return receipt!=null&&!"COMPLETE".equals(receipt.phase)
@@ -399,6 +429,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         long generation=wired==null?-1:wired.ssh.generation();
         BluetoothCompanion link=session.bluetooth;
         session.afterRelease=current->{
+            current.session.deferredArchive=null;
             current.showRelease(NativeRelease.current(),true);
             current.renderSession();
             if(resume==null)return;
@@ -455,7 +486,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         WorkbenchSession current=EnetWorkspace.peek();
         String host=current!=null&&EnetWorkspace.connected()?current.ssh.verifiedFingerprint():"";
         boolean saved=prefs().edit().putString("lease_host",host).putString("lease_session",value.session()).putString("lease_pin",value.serverCertificateSha256())
-                .putLong("lease_expiry",value.expiresUtcMillis()).putBoolean("lease_readiness",true).commit();
+                .putLong("lease_expiry",value.expiresUtcMillis()).commit();
         screen.setAgentState(saved&&!value.expired(),leaseExpiry(value));
         session.sessionLog.record("COMPANION","Bluetooth enrollment",saved?(value.persistent()?"Installed agent enrollment retained across HU boots":"Session expires UTC "+leaseExpiry(value)):"Phone could not save enrollment receipt");
         return saved;
@@ -529,6 +560,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return false;
     }
     private void cancelBluetooth(){
+        foregroundRevision++;
+        session.automaticBluetooth=false;
         session.userDisconnected=true;
         session.listenerRevision++;session.restartRequested=false;session.bluetoothAttempts=0;
         session.bluetoothNeedsAttention=true;session.bluetoothPhase=null;session.bluetoothStage="";
@@ -542,7 +575,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(wired!=null && wired.busy)return;
         if(EnetWorkspace.connected()){session.userDisconnected=true;hu().disconnect();renderSession();return;}
         if(hasEthernet()){session.userDisconnected=false;hu().connect();return;}
-        if(session.listening.get() || session.bluetooth!=null && session.bluetooth.isConnected()){cancelBluetooth();return;}
+        if((session.listening.get() && !session.userDisconnected) ||
+                (session.bluetooth!=null && session.bluetooth.isConnected())){cancelBluetooth();return;}
         if(session.agentStopped){screen.showMessage("Connect ENET to start the agent.");return;}
         onCheckBluetooth();
     }
@@ -706,17 +740,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));return;
             }
             session.bluetoothPairingProblem=false;session.bluetoothNeedsAttention=false;
-            if(session.lease==null || prefs().getBoolean("lease_readiness",false)){
-                if(session.selectedAddress==null)chooseBluetoothHeadUnit();
-                else{
-                    session.lastBluetoothProgress=null;session.bluetoothPhase=null;
-                    bluetoothProgress("Retrying the paired head unit");
-                    restartBluetoothListener();
-                }
-            }
+            if(session.selectedAddress==null)chooseBluetoothHeadUnit();
             else{
-                screen.showMessage("Connect over ENET and select Install agent to update Bluetooth on the HU.");
-                ensureListening();
+                session.lastBluetoothProgress=null;session.bluetoothPhase=null;
+                bluetoothProgress("Connecting to the paired head unit");
+                restartBluetoothListener();
             }
             return;
         }
@@ -759,7 +787,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private void updateBluetoothAgent(){
         BluetoothCompanion link=session.bluetooth;
         BluetoothCompanion.Lease lease=session.lease;
-        if(link==null || !link.isConnected() || link.storeOnly() || lease==null || !lease.persistent() || !session.bluetoothOverviewRead){
+        if(link!=null && link.isConnected() && !session.bluetoothOverviewRead){
+            requestBluetoothOverview(link);
+            return;
+        }
+        if(link==null || !link.isConnected() || link.storeOnly() || lease==null || !lease.persistent()){
             screen.showMessage("Connect and refresh HU details first.");
             return;
         }
@@ -895,6 +927,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.userDisconnected=false;
         session.listenerRevision++;
         session.bluetoothAttempts=2;
+        session.bluetoothNeedsAttention=false;
         session.restartRequested=session.listening.get();
         BluetoothCompanion.stopListening();
         ensureListening();
@@ -1222,6 +1255,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return connection.call(()->{
             try{return HuOverview.parse(connection.client().manageAgent("details").message());}
             catch(IOException unsupported){
+                session.sessionLog.record("BLUETOOTH","HU details unavailable",safeMessage(unsupported));
                 try{
                     CompanionClient.AgentState state=connection.client().manageAgent("status");
                     return new HuOverview(status.storeDigest(),"unknown",state.installed()?"Unreported":"Absent",
@@ -1302,10 +1336,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 screen.setConnection("Connected",true,false);
                 screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed);
                 screen.showMessage(fresh.omitted()==0?"Installed plugins: "+fresh.plugins().size()+"."+(current.storeMapping()==1?(current.mutationsAvailable()?" The store will unload during an update.":" The store is loaded. Close it and check HU details before updating."):current.storeMapping()==2?" Store mapping is unknown; Bluetooth store updates are disabled.":""):
-                        "HU inventory response omitted "+fresh.omitted()+" rows; the snapshot is incomplete and package actions remain disabled.");
+                        "HU inventory response omitted "+fresh.omitted()+" rows; installed versions are incomplete. You can still install from the catalog.");
             });
             return null;
-        },()->markBluetoothFailure("Bluetooth disconnected while reading plugins."));
+        },()->{
+            if(connection!=session.bluetooth)return;
+            session.inventoryConfirmed=false;
+            session.inventory=Map.of();
+            if(!connection.isConnected())markBluetoothFailure("Bluetooth disconnected while reading plugins.");
+            else renderSession();
+        });
     }
 
     private static String pluginName(CompanionClient.Plugin plugin){
@@ -1438,7 +1478,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onDownload(String appId) { prepareCatalog(appId,false); }
     private void prepareCatalog(String appId,boolean install) {
         BluetoothCompanion link=session.bluetooth;
-        if(install && (link==null || !link.isConnected() || link.storeOnly())){
+        if(install && link!=null && link.isConnected() && link.storeOnly()){
+            screen.showMessage("Import the owner key in Tools to install plugins.");return;
+        }
+        if(install && (link==null || !link.isConnected())){
             screen.showMessage("Connect an owner phone over Bluetooth to install plugins.");return;
         }
         if(session.taskBusy)return;
@@ -2007,10 +2050,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         screen.setManualStartAllowed(operation.allowsManualStart());
         boolean connected=session.bluetooth!=null&&session.bluetooth.isConnected();
         screen.setStoreOnly(storeAccessOnly());
-        screen.setConnection(connected?"Bluetooth connected":"Bluetooth disconnected",connected,!session.inventoryConfirmed);
+        // Inventory can be absent or partial on a healthy, authenticated link.
+        screen.setConnection(connected?"Bluetooth connected":"Bluetooth disconnected",connected,!connected);
         screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
         screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
-        screen.setInstalledAgent(session.lease!=null&&session.lease.persistent(),session.agentState);
+
         if(session.catalogBusy)screen.setCatalogLoading();
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
         if(session.catalogFailed)screen.showCatalogError(githubMessage("Could not refresh apps. Check your connection."));
@@ -2023,6 +2067,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(wired)session.lastHost=enet.ssh.verifiedFingerprint();
         session.renderedRoute=wired?enet.ssh.generation():-1;
         screen.setEnetStatus(wired,wired?"ENET connected - "+EnetWorkspace.peek().ssh.verifiedEndpoint():"ENET not connected");
+        screen.setInstalledAgent(session.lease!=null&&session.lease.persistent(),wired?session.agentState:null);
         if(wired&&enet!=null){
             String target=enet.ssh.verifiedEndpoint()+"|"+enet.ssh.verifiedFingerprint();
             if(!target.equals(enet.lifecycleTarget)){enet.lifecycleTarget=target;enet.removalReadiness="";}
@@ -2042,11 +2087,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean selectedInstalled=wired?wiredCurrent:bluetoothCurrent;
         screen.setInstalledStoreVersion(selectedInstalled&&!operation.blocksInstall()&&!pendingBluetooth?
                 session.storeVersion:"");
+        if(!wired && connected && session.status!=null && overview.storeKit().isEmpty() &&
+                !session.status.storeDigest().isEmpty() && !overview.storeAbsent()){
+            overview=new HuOverview(session.status.storeDigest(),overview.storeAutostart(),overview.agentVersion(),
+                    overview.agentAutostart(),overview.bootObserved(),false,overview.agentPid(),overview.managerState(),overview.omapSsh());
+        }
         boolean observed=wired?session.wiredOverviewGeneration==enet.ssh.generation():connected && session.bluetoothOverviewRead;
         boolean running=wired?overview.managerState().equals("running"):connected && session.status!=null && session.status.storeMapping()==1;
         screen.setHuOverview(HuOverview.storeVersion(overview.storeKit(),session.bundledDigest,session.bundledVersion),
                 session.bundledVersion,session.bundledAgentVersion,overview,observed,session.agentStopped,running);
-        screen.setLatest(session.latestRelease);
+        screen.setLatest(session.latestRelease,session.deferredArchive==null);
         renderAutostartState();
         if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
         screen.syncDownloads(session.downloads);
@@ -2198,7 +2248,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     private void renderLinkDetails(boolean wired,boolean bluetooth){
         boolean ethernet=wired||hasEthernet();
-        screen.setRouteAction(InlineHu.connecting(EnetWorkspace.peek()),session.listening.get(),ethernet,
+        screen.setRouteAction(InlineHu.connecting(EnetWorkspace.peek()),session.listening.get()&&!session.userDisconnected,ethernet,
                 getPreferences(MODE_PRIVATE).getString("last_route",""));
         screen.setLinkDetails(ethernet?"ENET: detected":"ENET: not detected",
                 wired?"SSH: connected":"SSH: not connected",
