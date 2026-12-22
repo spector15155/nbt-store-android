@@ -16,9 +16,20 @@ final class ReleaseChannel {
         this.preview=preview;
     }
 
+    private static byte[] cached;
+    private static long checked;
+    private static synchronized byte[] listing()throws IOException{
+        long age=System.nanoTime()-checked;
+        if(cached==null||age<0||age>=GitHubLimit.REFRESH_MS*1_000_000L){
+            cached=NativeRelease.download(API,4*1024*1024);
+            checked=System.nanoTime();
+        }
+        return cached;
+    }
+
     static ReleaseChannel resolve(boolean unstable)throws IOException{
         if(!unstable)return new ReleaseChannel("latest",false);
-        byte[] response=NativeRelease.download(API,4*1024*1024);
+        byte[] response=listing();
         try(JsonReader in=new JsonReader(new InputStreamReader(new ByteArrayInputStream(response),StandardCharsets.UTF_8))){
             return parse(in);
         }catch(IllegalStateException bad){
@@ -27,7 +38,20 @@ final class ReleaseChannel {
     }
 
     static ReleaseChannel parse(JsonReader in)throws IOException{
-        ReleaseChannel best=null;
+        List<ReleaseChannel> all=readAll(in,true);
+        if(all.isEmpty())throw new IOException("No complete public Store release found.");
+        return all.get(0);
+    }
+
+    static List<ReleaseChannel> versions(boolean unstable)throws IOException{
+        byte[] response=listing();
+        try(JsonReader in=new JsonReader(new InputStreamReader(new ByteArrayInputStream(response),StandardCharsets.UTF_8))){
+            return readAll(in,unstable);
+        }catch(IllegalStateException bad){throw new IOException("Invalid GitHub release list.",bad);}
+    }
+
+    private static List<ReleaseChannel> readAll(JsonReader in,boolean unstable)throws IOException{
+        List<ReleaseChannel> versions=new ArrayList<>();
         in.beginArray();
         while(in.hasNext()){
             String tag="";
@@ -63,11 +87,10 @@ final class ReleaseChannel {
             in.endObject();
             if(draft || preview==null || !tag.matches("v(?:0|[1-9][0-9]{0,3})(?:\\.(?:0|[1-9][0-9]{0,3})){2}"))continue;
             if(!files.containsAll(Arrays.asList("manifest.json","manifest.sig","components.zip")))continue;
-            if(best==null || NativeRelease.compare(tag.substring(1),best.tag.substring(1))>0)
-                best=new ReleaseChannel(tag,preview);
+            if(unstable||!preview)versions.add(new ReleaseChannel(tag,preview));
         }
         in.endArray();
-        if(best==null)throw new IOException("No complete public Store release found.");
-        return best;
+        versions.sort((a,b)->NativeRelease.compare(b.tag.substring(1),a.tag.substring(1)));
+        return versions;
     }
 }

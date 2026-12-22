@@ -135,7 +135,9 @@ final class NativeRelease {
                 throw new IOException("Unexpected release download address.");
             Request.Builder request=new Request.Builder().url(target);
             if(binary && target.host().equals("api.github.com"))request.header("Accept","application/octet-stream");
+            GitHubLimit.check(target.host());
             try(Response response=InternetProxy.client(HTTP).newCall(request.build()).execute()){
+                GitHubLimit.observe(response);
                 if(response.isRedirect()){
                     String next=response.header("Location");
                     target=next==null?null:target.resolve(next);
@@ -197,6 +199,40 @@ final class NativeRelease {
         return active=release;
     }
 
+    static NativeRelease header(File file)throws IOException{
+        try(DataInputStream in=new DataInputStream(new FileInputStream(file))){
+            int length=in.readUnsignedShort();
+            if(length>2048)throw new IOException("Damaged release manifest.");
+            byte[] manifest=new byte[length], signature=new byte[256];
+            in.readFully(manifest);in.readFully(signature);
+            return new NativeRelease(manifest,signature);
+        }
+    }
+
+    static synchronized boolean isSelected(File file){
+        return active!=null && file.toPath().equals(slot(file.getParentFile(),selected));
+    }
+
+    static synchronized void remove(File file)throws IOException{
+        if(isSelected(file)){
+            Files.deleteIfExists(slot(file.getParentFile(),2));
+            active=null;
+        }
+        Files.deleteIfExists(file.toPath());
+    }
+
+    static synchronized NativeRelease choose(File file)throws IOException{
+        File dir=file.getParentFile();
+        for(int i=0;i<2;i++)if(file.toPath().equals(slot(dir,i)))return select(dir,i,load(file.toPath()));
+        try(InputStream in=new FileInputStream(file)){
+            return importKit(dir,in);
+        }
+    }
+
+    static void pin(File dir,NativeRelease release)throws IOException{
+        new File(dir,"keep-"+release.hash).createNewFile();
+    }
+
     static synchronized NativeRelease previous(File dir)throws IOException{
         if(active==null || !Files.exists(slot(dir,1-selected)))throw new IOException("No previous download on this phone.");
         return select(dir,1-selected,load(slot(dir,1-selected)));
@@ -205,14 +241,23 @@ final class NativeRelease {
     boolean preview;
     private byte[] signedManifest, signedSignature;
 
-    static NativeRelease latest(String tag,boolean preview)throws IOException{
+    private static String lastTag;
+    private static byte[] lastManifest,lastSignature;
+    private static long checkedAt;
+
+    static synchronized NativeRelease latest(String tag,boolean preview)throws IOException{
         String base=BASE+(tag.equals("latest")?"latest/download/":"download/"+tag+"/");
-        byte[] manifest=download(base+"manifest.json",2048);
-        byte[] signature=download(base+"manifest.sig",256);
+        long age=System.nanoTime()-checkedAt;
+        boolean reuse=tag.equals(lastTag)&&age>=0&&age<GitHubLimit.REFRESH_MS*1_000_000L;
+        byte[] manifest=reuse?lastManifest:download(base+"manifest.json",2048);
+        byte[] signature=reuse?lastSignature:download(base+"manifest.sig",256);
         NativeRelease release=new NativeRelease(manifest,signature);
         if(!tag.equals("latest") && !tag.equals("v"+release.version))
             throw new IOException("Release tag differs from the signed version.");
         release.preview=preview;
+        if(!reuse){
+            lastTag=tag;lastManifest=manifest;lastSignature=signature;checkedAt=System.nanoTime();
+        }
         release.signedManifest=manifest;
         release.signedSignature=signature;
         return release;
@@ -240,6 +285,10 @@ final class NativeRelease {
                 compare(release.version,active.version)<0;
         if(!release.newerThan(active) && !stableSwitch)
             throw new IOException("Older or conflicting release. Keep the saved download.");
+        return fetchSelected(dir,release);
+    }
+
+    static synchronized NativeRelease fetchSelected(File dir,NativeRelease release)throws IOException{
         byte[] archive=download(BASE+"download/v"+release.version+"/components.zip",release.size);
         NativeRelease selected=save(dir,release.signedManifest,release.signedSignature,archive);
         selected.preview=release.preview;
@@ -253,7 +302,17 @@ final class NativeRelease {
         try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(tmp))){
             out.writeShort(manifest.length);out.write(manifest);out.write(signature);out.write(archive);
         }
+        Path old=slot(dir,next);
+        if(Files.exists(old)){
+            NativeRelease prior=null;
+            try{prior=header(old.toFile());}catch(IOException damaged){/* Reuse damaged slot. */}
+            if(prior!=null && new File(dir,"keep-"+prior.hash).exists())
+                Files.move(old,new File(dir,"kit-"+prior.hash+".nbtkit").toPath(),StandardCopyOption.REPLACE_EXISTING);
+        }
         Files.move(tmp,slot(dir,next),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-        return select(dir,next,release);
+        NativeRelease result=select(dir,next,release);
+        // Selecting a previously archived version must not leave a second copy.
+        Files.deleteIfExists(new File(dir,"kit-"+result.hash+".nbtkit").toPath());
+        return result;
     }
 }

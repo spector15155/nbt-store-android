@@ -77,7 +77,28 @@ public class CatalogRepositoryTest {
         System.out.println("HTTP proxy routing, validation and direct-mode tests passed");
     }
 
+    private static okhttp3.Response response(String host,int status,String reason,String... headers){
+        return new okhttp3.Response.Builder().request(new okhttp3.Request.Builder().url("https://"+host+"/").build())
+                .protocol(okhttp3.Protocol.HTTP_1_1).code(status).message("test").headers(okhttp3.Headers.of(headers))
+                .body(okhttp3.ResponseBody.create(null,reason)).build();
+    }
+
+    private static void limits()throws Exception{
+        try(var r=response("permissions.test",403,"Forbidden")){GitHubLimit.observe(r);}
+        GitHubLimit.check("permissions.test");
+        for(var r:List.of(response("primary.test",403,"","X-RateLimit-Remaining","0","X-RateLimit-Reset",Long.toString(System.currentTimeMillis()/1000+3600)),
+                response("secondary.test",403,"Secondary rate limit"),response("retry.test",429,"","Retry-After","120"))){
+            try(r){GitHubLimit.observe(r);throw new AssertionError("Limit missed");}
+            catch(IOException expected){assert expected.getMessage().contains("Try again after");}
+            try{GitHubLimit.check(r.request().url().host());throw new AssertionError("Request sent during pause");}
+            catch(IOException expected){assert expected.getMessage().contains("Try again after");}
+        }
+        GitHubLimit.check("github.com");
+        System.out.println("GitHub 403, 429 and host isolation tests passed");
+    }
+
     public static void main(String[] args)throws Exception{
+        limits();
         proxyRouting();
         androidChannels();
         File dir=new File(args[0]);
@@ -104,7 +125,8 @@ public class CatalogRepositoryTest {
                 .put(entry("4.0.0").put("draft",true)).put(entry("5.0.0").put("sha256","bad")).put(entry("2.0.0"));
         String json=new JSONObject().put("format",1).put("packages",list).toString();
         cache(dir,link,json);cache(dir,other.location,json);
-        var results=repo.load(dir,List.of(source,other),"");
+        var results=repo.load(dir,List.of(source,other),"*");
+        assert !repo.refreshSummary().startsWith("Offline cache:");
         assert results.size()==4 && results.get(0).version.equals("2.0.0");
         assert !results.get(0).key().equals(results.get(2).key());
         assert repo.hasRejectedReleases();

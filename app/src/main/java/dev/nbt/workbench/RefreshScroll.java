@@ -18,7 +18,7 @@ final class RefreshScroll extends ScrollView {
     private final Runnable refresh;
     private final IntConsumer swipe;
     private float x,y,offset;
-    private boolean atTop,armed,refreshing,done,success;
+    private boolean atTop,armed,refreshing,finishing,done,success;
     private int gesture;
     private long started;
     private ValueAnimator spring;
@@ -87,10 +87,10 @@ final class RefreshScroll extends ScrollView {
     }
 
     void finish(boolean ok){
-        if(!refreshing)return;
-        refreshing=false;success=ok;
+        if(!refreshing||finishing)return;
+        finishing=true;
         postDelayed(()->{
-            done=true;invalidate();postDelayed(settle,ok?280:180);
+            refreshing=false;finishing=false;success=ok;done=true;invalidate();postDelayed(settle,ok?280:180);
         },Math.max(0,420-(SystemClock.uptimeMillis()-started)));
     }
 

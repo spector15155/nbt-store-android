@@ -29,9 +29,14 @@ def main():
         assert hashlib.sha256(jar.read_bytes()).hexdigest() == "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed"
         cp = os.pathsep.join(map(str, (tmp, jar, dependency("com.squareup.okhttp3","okhttp","3.14.9"),
                                         dependency("com.squareup.okio","okio","1.17.2"))))
-        sources = [JAVA/(name+".java") for name in ("InternetProxy","CatalogSource","CatalogRelease","CatalogRepository","AndroidRelease",
+        sources = [JAVA/(name+".java") for name in ("InternetProxy","GitHubLimit","NativeRelease","CatalogSource","CatalogRelease","CatalogRepository","AndroidRelease",
                     "NbtpkgManifest","NbtpkgArchive","NbtpkgFormatException")]
-        subprocess.run(["javac","-encoding","UTF-8","-cp",cp,"-d",tmp,*sources,ROOT/"tests/CatalogRepositoryTest.java"],check=True)
+        subprocess.run(["javac","-encoding","UTF-8","-cp",cp,"-d",tmp,*sources,ROOT/"tests/CatalogRepositoryTest.java",ROOT/"tests/OfflineKitsTest.java"],check=True)
+        if "--kits" in sys.argv:
+            kits = sys.argv[sys.argv.index("--kits")+1:]
+            if len(kits) != 3:
+                raise ValueError("--kits requires three distinct signed .nbtkit files")
+            subprocess.run(["java","-ea","-cp",cp,"dev.nbt.workbench.OfflineKitsTest",tmp/"kits",*kits],check=True)
         subprocess.run(["java","-ea","-cp",cp,"dev.nbt.workbench.CatalogRepositoryTest",tmp,*sys.argv[1:]],check=True)
 
 

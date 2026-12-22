@@ -13,6 +13,19 @@ import java.util.Arrays;
 public final class UpdateProvider extends ContentProvider {
     static final String MIME="application/vnd.android.package-archive";
     static File apk(Context context){return new File(context.getCacheDir(),"android-update.apk");}
+    @SuppressWarnings("deprecation")
+    static void cleanupInstalled(Context context){
+        File file=apk(context);
+        if(!file.isFile())return;
+        try{
+            PackageManager pm=context.getPackageManager();
+            PackageInfo cached=pm.getPackageArchiveInfo(file.getPath(),0);
+            PackageInfo installed=pm.getPackageInfo(context.getPackageName(),0);
+            if(cached==null||!installed.packageName.equals(cached.packageName))return;
+            if(Build.VERSION.SDK_INT>=28?cached.getLongVersionCode()<=installed.getLongVersionCode():
+                    cached.versionCode<=installed.versionCode)java.nio.file.Files.deleteIfExists(file.toPath());
+        }catch(Exception ignored){/* Storage also offers manual removal. */}
+    }
     static Uri uri(Context context){return Uri.parse("content://"+context.getPackageName()+".update/android-update.apk");}
 
     @SuppressWarnings("deprecation")

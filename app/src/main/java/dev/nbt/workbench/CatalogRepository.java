@@ -91,7 +91,10 @@ final class CatalogRepository {
                 downloadCall=call;
                 if(cancel.getAsBoolean())throw bad("Download cancelled");
             }else call.timeout().timeout(15,TimeUnit.SECONDS);
+            GitHubLimit.check(uri.getHost());
             Response response=call.execute();
+            try{GitHubLimit.observe(response);}
+            catch(IOException limit){response.close();throw limit;}
             if(response.code()==304 && !etag.isEmpty())return response;
             if(response.isRedirect()){
                 String next=response.header("Location");response.close();
@@ -128,7 +131,7 @@ final class CatalogRepository {
     private String page(File dir,String url,boolean force,boolean index,boolean[] stale)throws Exception{
         File file=new File(dir,hash(url)+".json"),tag=new File(dir,file.getName()+".etag");
         long age=System.currentTimeMillis()-file.lastModified();
-        if(file.isFile() && (!force && age>=0 && age<3600000 || stale[0]))return cached(file);
+        if(file.isFile() && (age>=0 && age<(force?GitHubLimit.REFRESH_MS:3600000) || stale[0]))return cached(file);
         String etag=file.isFile()&&tag.isFile()?cached(tag):"";
         try(Response r=get(url,etag,null,false)){
             if(r.code()==304){file.setLastModified(System.currentTimeMillis());return cached(file);}

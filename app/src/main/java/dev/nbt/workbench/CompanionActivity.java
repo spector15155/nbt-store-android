@@ -61,6 +61,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
         screen.setConnection("Bluetooth is not connected",false,true);
+        SharedPreferences settings=prefs();
+        GitHubLimit.restore(settings.getLong("github_api_reset",0L),
+                until->settings.edit().putLong("github_api_reset",until).apply());
         restoreInternetProxy();
         if(state!=null){int tab=state.getInt("store_tab",0);if(tab==1)screen.showInstall();else if(tab==2)screen.showLab();else if(tab==3)screen.showDebug();}
         prepareEnet();
@@ -72,6 +75,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(savedArchive!=null && state.getBoolean("local_store",false))session.deferredArchive=savedArchive;
             worker.execute(()->{
                 try{
+                    UpdateProvider.cleanupInstalled(this);
                     NativeRelease cached=NativeRelease.restore(getFilesDir());
                     if(cached!=null)postCurrent(current->{
                         if(cached==NativeRelease.current()){
@@ -191,13 +195,18 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void showRelease(NativeRelease release,boolean reset){
-        release.preview=prefs().getBoolean(previewKey(release),false);
+        if(release!=null)release.preview=prefs().getBoolean(previewKey(release),false);
         if(reset){
             session.storeBundle=null;
             session.storeArchive=null;
             session.selectionError="";
             WorkbenchSession wired=EnetWorkspace.peek();
             if(wired!=null){wired.managerBundle=null;wired.selectedArchive=null;}
+        }
+        if(release==null){
+            session.bundledVersion=session.bundledAgentVersion=session.bundledDigest="";
+            session.storeVersion=session.deferredArchive==null?"":"Local ZIP";
+            return;
         }
         session.bundledVersion=release.store;
         session.bundledAgentVersion=release.agent;
@@ -210,7 +219,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(session.bundledDigest.isEmpty())showRelease(NativeRelease.current(),false);
             return false;
         }
-        if(!session.taskBusy)downloadRelease(false,resume);
+        if(!session.taskBusy)downloadRelease(null,resume,null,null);
         return true;
     }
 
@@ -225,6 +234,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         checkKitRelease();
         if(EnetWorkspace.connected() || session.bluetooth!=null&&session.bluetooth.isConnected())onReadHuOverview();
         waitForRefresh(true);
+    }
+
+    private static String githubMessage(String fallback){
+        String limit=GitHubLimit.notice("api.github.com");
+        return limit.isEmpty()?fallback:limit;
     }
 
     private void checkKitRelease(){
@@ -255,7 +269,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         session.releaseChecked=false;
                         boolean noStable=!includePreviews&&"No public Store release found.".equals(unavailable.getMessage());
                         session.kitCheckFailed=!noStable;
-                        current.screen.setKitNotice(noStable?"No stable release yet. Enable unstable releases to see pre-releases.":"Could not check releases. Pull down to retry.");
+                        current.screen.setKitNotice(noStable?"No stable release yet. Enable unstable releases to see pre-releases.":githubMessage("Could not check releases. Pull down to retry."));
                     }
                 });
             }finally{
@@ -264,8 +278,107 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         });
     }
 
-    @Override public void onDownloadRelease(){downloadRelease(false,null);}
-    @Override public void onPreviousRelease(){downloadRelease(true,null);}
+    @Override public void onDownloadRelease(){downloadRelease(null,null,null,null);}
+    private boolean pendingInstall(){
+        PendingReceipt receipt=PendingReceipt.read(prefs());
+        return receipt!=null&&!"COMPLETE".equals(receipt.phase)
+                ||new StoreOperationJournal(getApplicationContext()).read().blocksInstall();
+    }
+
+    private boolean storageLocked(){
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(session.taskBusy||session.task.snapshot().busy()||session.catalogBusy||(wired!=null&&wired.busy)){
+            screen.showMessage("Wait for the current task to finish.");return true;
+        }
+        if(pendingInstall()){
+            screen.showMessage("Finish the pending installation before removing downloads.");return true;
+        }
+        return false;
+    }
+
+    @Override public void onVersions(){
+        boolean previews=unstable();
+        DownloadDialog dialog=new DownloadDialog(this,"Store and agent","Import .nbtkit",this::onImportRelease);
+        TextView status=dialog.note("Checking releases\u2026");
+        worker.execute(()->{
+            List<DownloadStorage.Item> kits=DownloadStorage.kits(getFilesDir());
+            main.post(()->{
+                if(isDestroyed()||!dialog.dialog.isShowing())return;
+                for(DownloadStorage.Item item:kits){
+                    if(item.kit==null)continue;
+                    NativeRelease kit=item.kit;
+                    dialog.row(kit.version+(item.selected()?" \u2713":""),
+                            "Store "+kit.store+" \u00b7 Agent "+kit.agent+"\nOffline \u00b7 "+item.size(this),
+                            ()->downloadRelease(item.files.get(0),null,null,null),"Delete",()->confirmRemoval(java.util.Collections.singletonList(item),false));
+                }
+            });
+            session.catalogWorker.execute(()->{
+                List<ReleaseChannel> remote=new ArrayList<>();
+                try{remote.addAll(ReleaseChannel.versions(previews));}
+                catch(IOException error){session.sessionLog.record("RELEASE","Cannot list versions",safeMessage(error));
+                    main.post(()->status.setText(githubMessage("GitHub unavailable. Showing saved versions.")));return;}
+                main.post(()->{
+                    if(isDestroyed()||!dialog.dialog.isShowing())return;
+                    status.setText(remote.isEmpty()?(previews?"No releases available.":"No stable releases. Enable unstable releases to see previews."):"Tap a version to use it for the next install.");
+                    for(ReleaseChannel version:remote){
+                        if(kits.stream().anyMatch(i->i.kit!=null&&version.tag.equals("v"+i.kit.version)))continue;
+                        Runnable choose=()->downloadRelease(null,null,null,version);
+                        dialog.row(version.tag.substring(1),version.preview?"Pre-release":"Stable",choose,"Download",choose);
+                    }
+                });
+            });
+        });
+    }
+
+    @Override public void onStorage(){showDownloads(null);}
+    @Override public void onDeleteDownload(String key){showDownloads(key.substring(key.lastIndexOf('|')+1));}
+
+    private void showDownloads(String digest){
+        worker.execute(()->{
+            List<DownloadStorage.Item> items=DownloadStorage.scan(this);
+            main.post(()->{
+                if(isDestroyed()||isFinishing())return;
+                if(digest!=null){
+                    items.removeIf(i->!i.key.equals(digest));
+                    if(items.isEmpty()){forgetDownload(digest);renderSession();return;}
+                    confirmRemoval(items,false);return;
+                }
+                long total=0;for(DownloadStorage.Item item:items)total+=item.bytes();
+                DownloadDialog dialog=new DownloadDialog(this,"Storage","Clear downloads",
+                        items.isEmpty()?null:()->confirmRemoval(items,true));
+                dialog.note(items.isEmpty()?"No downloads on this phone.":android.text.format.Formatter.formatFileSize(this,total)+" on this phone");
+                String group="";
+                for(DownloadStorage.Item item:items){
+                    if(!group.equals(item.group)){group=item.group;dialog.note(group).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);}
+                    dialog.row(item.label,item.size(this)+(item.selected()?" \u00b7 Selected":""),null,"Delete",
+                            ()->confirmRemoval(java.util.Collections.singletonList(item),true));
+                }
+            });
+        });
+    }
+
+    private void forgetDownload(String digest){
+        session.downloads.keySet().removeIf(k->k.endsWith("|"+digest));
+        if(session.nbtpkg!=null&&session.nbtpkg.sha256.equals(digest))session.nbtpkg=null;
+    }
+
+    private void confirmRemoval(List<DownloadStorage.Item> items,boolean storage){
+        if(storageLocked())return;
+        new AlertDialog.Builder(this).setTitle(items.size()==1?"Delete "+items.get(0).label+"?":"Clear downloads?")
+                .setMessage("Only copies on this phone will be removed. Nothing changes on the HU.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,i)->{
+                    if(storageLocked())return;
+                    NativeRelease before=NativeRelease.current();
+                    try{
+                        for(DownloadStorage.Item item:items){
+                            item.delete(prefs());forgetDownload(item.key);
+                        }
+                    }catch(IOException error){screen.showFailure("Could not remove all files. Check Storage.");}
+                    if(before!=NativeRelease.current())showRelease(NativeRelease.current(),true);
+                    renderSession();
+                    if(storage)onStorage();
+                }).show();
+    }
 
     @Override public void onImportRelease(){
         if(session.taskBusy)return;
@@ -276,14 +389,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         catch(android.content.ActivityNotFoundException e){screen.showMessage("No file picker available.");}
     }
 
-    private void downloadRelease(boolean previous,java.util.function.Consumer<CompanionActivity> resume){
-        downloadRelease(previous,resume,null);
-    }
-
-    private void downloadRelease(boolean previous,java.util.function.Consumer<CompanionActivity> resume,Uri local){
+    private void downloadRelease(File saved,Consumer<CompanionActivity> resume,Uri local,ReleaseChannel requested){
         WorkbenchSession wired=EnetWorkspace.peek();
         if(session.taskBusy || session.task.snapshot().busy() || (wired!=null&&wired.busy))return;
-        if(resume==null && new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){
+        if(resume==null && pendingInstall()){
             screen.showMessage("Finish the pending installation before changing versions.");
             return;
         }
@@ -300,25 +409,27 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             resume.accept(current);
         };
         final boolean includePreviews=unstable();
-        runWorker(local!=null?"Verifying test release":previous?"Checking previous download":"Getting Store components",()->{
+        runWorker(local!=null?"Verifying test release":saved!=null?"Checking saved download":"Getting Store components",()->{
             File dir=getFilesDir();
             if(local!=null){
                 try(InputStream input=getContentResolver().openInputStream(local)){
                     if(input==null)throw new IOException("Cannot read the selected file.");
                     NativeRelease test=NativeRelease.importKit(dir,input);
+                    NativeRelease.pin(dir,test);
                     return "Test kit "+test.version+" ready. Open Manage HU to install.";
                 }
             }
             NativeRelease release=resume==null?null:NativeRelease.current();
             if(release==null){
-                if(previous)release=NativeRelease.previous(dir);
+                if(saved!=null)release=NativeRelease.choose(saved);
                 else{
-                    ReleaseChannel candidate=ReleaseChannel.resolve(includePreviews);
+                    ReleaseChannel candidate=requested!=null?requested:ReleaseChannel.resolve(includePreviews);
                     NativeRelease latest=NativeRelease.latest(candidate.tag,candidate.preview);
-                    release=NativeRelease.fetch(dir,latest,!includePreviews && resume==null);
+                    release=requested!=null?NativeRelease.fetchSelected(dir,latest):NativeRelease.fetch(dir,latest,!includePreviews && resume==null);
                     markChannel(release,latest.preview);
                 }
             }
+            if(resume==null)NativeRelease.pin(dir,release);
             return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline \u00b7 ")+release.version+" \u00b7 Store "+release.store+" \u00b7 Agent "+release.agent:null;
         },null);
     }
@@ -893,7 +1004,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         if(requestCode==PICK_RELEASE){
             if(resultCode==RESULT_OK && data!=null && data.getData()!=null)
-                downloadRelease(false,null,data.getData());
+                downloadRelease(null,null,data.getData(),null);
             return;
         }
         if(requestCode==EXPORT_OWNER || requestCode==IMPORT_OWNER){
@@ -933,6 +1044,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try(InputStream in=getContentResolver().openInputStream(uri)){
                 if(in==null)throw new IOException("Cannot open selected document");
                 NbtpkgArchive.Verified verified=NbtpkgArchive.verify(in,dir);
+                prefs().edit().remove("auto_"+verified.sha256).apply();
                 session.nbtpkg=verified;
                 session.sessionLog.record("NBTPKG","Local package verified",verified.summary());
                 session.openVerifiedPackage=true;
@@ -1320,6 +1432,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         runWorker("Downloading and verifying "+selected.name,()->{try{
             File cache=new File(getFilesDir(),"catalog-cache");
             if(!cache.isDirectory()&&!cache.mkdirs())throw new IOException("Cannot create private catalog cache");
+            boolean existed=new File(cache,selected.cacheName()).exists()||new File(getFilesDir(),"nbtpkg-cache/nbtpkg-"+selected.assetDigest+".nbtpkg").exists();
             File asset=session.catalog.downloadAsset(selected,cache,session.cancelDownload::get,
                     n->session.task.message("Downloading "+selected.name+": "+n+" / "+selected.assetSize+" bytes"));
             if(session.cancelDownload.get())throw new IOException("Download cancelled");
@@ -1332,6 +1445,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(install){
                 session.catalogInstall=plan;
                 session.catalogLink=link;
+            }
+            DownloadStorage.remember(prefs(),selected,install,existed);
+            if(install&&!pendingInstall()){
+                for(String digest:DownloadStorage.prune(this,prefs(),selected.id,selected.assetDigest))forgetDownload(digest);
             }
             session.downloads.put(selected.key(),selected.version);
             main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setDownloaded(selected.key(),selected.version);});
@@ -1842,7 +1959,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             }
             if(enet.managerBundle!=null&&enet.selectedArchive!=null){session.storeBundle=enet.managerBundle;session.storeArchive=enet.selectedArchive;session.storeVersion=enet.localArchive?"local-"+enet.managerBundle.digest().substring(0,12):enet.selectedKitName;session.selectionError="";}
         }
-        screen.setCatalogNote(session.catalogNote);
+        boolean incomplete=session.catalog.missingSource()||session.catalog.refreshSummary().startsWith("Offline cache:")
+                ||session.catalog.hasRejectedReleases();
+        screen.setCatalogNote(incomplete?githubMessage(session.catalogNote):session.catalogNote);
         StoreOperationJournal installJournal=new StoreOperationJournal(getApplicationContext());
         StoreOperationState operation=installJournal.read();
         PendingReceipt pending=PendingReceipt.read(prefs());
@@ -1858,7 +1977,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         screen.setInstalledAgent(session.lease!=null&&session.lease.persistent(),session.agentState);
         if(session.catalogBusy)screen.setCatalogLoading();
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
-        if(session.catalogFailed)screen.showCatalogError();
+        if(session.catalogFailed)screen.showCatalogError(githubMessage("Could not refresh apps. Check your connection."));
         NativeRelease savedKit=NativeRelease.current();
         screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"No saved release":
                 (savedKit.preview?"Pre-release ":"Stable ")+savedKit.version+" \u00b7 Saved offline");

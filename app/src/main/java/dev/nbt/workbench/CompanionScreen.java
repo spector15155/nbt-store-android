@@ -20,7 +20,7 @@ public final class CompanionScreen {
         void onPickNbtpkg();void onInstallNbtpkg();
         default void onOwnerKey(boolean export){}
         default void onAndroidChannel(boolean enabled){} default void onAndroidCheck(){} default void onAndroidInstall(){}
-        default void onUnstable(boolean enabled){} default void onManageOpened(){} default void onRefreshComponents(){} default void onImportRelease(){} default void onDownloadRelease(){} default void onPreviousRelease(){}
+        default void onUnstable(boolean enabled){} default void onManageOpened(){} default void onRefreshComponents(){} default void onImportRelease(){} default void onDownloadRelease(){} default void onVersions(){} default void onStorage(){} default void onDeleteDownload(String key){}
         void onOpenLog();void onCheckStore();void onOperationStatus();
         void onCancelDownload();
         default void onChooseBluetoothHeadUnit(){}
@@ -264,14 +264,12 @@ public final class CompanionScreen {
         space(updates,unstable,0);
         kitNotice=text("",13,MUTED);kitNotice.setVisibility(View.GONE);space(updates,kitNotice,4);
         space(updates,getLatest,6);
-        downloadRelease=button("Download for offline use",false);
-        downloadRelease.setOnClickListener(v->listener.onDownloadRelease());
+        downloadRelease=button("Choose version",false);
+        downloadRelease.setOnClickListener(v->listener.onVersions());
         space(updates,downloadRelease,6);
         kitMenu.setOnClickListener(v->{
             PopupMenu popup=new PopupMenu(activity,v);
             popup.getMenu().add("Refresh").setOnMenuItemClickListener(item->{listener.onRefreshComponents();return true;});
-            popup.getMenu().add("Import .nbtkit").setOnMenuItemClickListener(item->{listener.onImportRelease();return true;});
-            popup.getMenu().add("Use previous download").setOnMenuItemClickListener(item->{listener.onPreviousRelease();return true;});
             if(enetConnected){
                 popup.getMenu().add("Check installed store").setOnMenuItemClickListener(item->{listener.onCheckStore();return true;});
                 popup.getMenu().add("Last operation status").setOnMenuItemClickListener(item->{listener.onOperationStatus();return true;});
@@ -279,6 +277,9 @@ public final class CompanionScreen {
             popup.show();
         });
         animateChanges(updates);
+        LinearLayout storage=flatSection(debugPage,"Storage",StoreIcon.DOWNLOAD);
+        Button files=button("Manage downloads",false);
+        files.setOnClickListener(v->listener.onStorage());space(storage,files,8);
         LinearLayout diagnostics=flatSection(debugPage,"Diagnostics",StoreIcon.LOG);
         logButton=button("Session log",false);logButton.setOnClickListener(v->listener.onOpenLog());space(diagnostics,logButton,16);
 
@@ -418,17 +419,14 @@ public final class CompanionScreen {
         kitNotice.setText(message);
         kitNotice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
         if(!message.isEmpty()){
-            downloadRelease.setVisibility(View.GONE);
             getLatest.setVisibility(View.GONE);
         }
     }
     public void setLatest(NativeRelease latest){
         NativeRelease current=NativeRelease.current();
         boolean switchBack=current!=null && current.preview && !unstable.isChecked();
-        downloadRelease.setText(switchBack?"Download stable release":"Download for offline use");
         boolean available=latest!=null && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
         getLatest.setVisibility(available&&kitNotice.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
-        downloadRelease.setVisibility(available || kitNotice.getVisibility()==View.VISIBLE || current!=null&&!switchBack?View.GONE:View.VISIBLE);
         if(!huLinked() && latest!=null){
             managerInstalled.setText("Available "+latest.store);
             agentVersion.setText("Available "+latest.agent);
@@ -533,7 +531,7 @@ public final class CompanionScreen {
     }
     public void setCatalogNote(String note){catalogNote=note==null?"":note;}
     public void setCatalogLoading(){catalogLoading=true;catalogError="";renderRows();updateEnabled();}
-    public void showCatalogError(){catalogLoading=false;catalogError="Could not refresh apps. Check the phone's Internet connection and try again.";renderRows();updateEnabled();}
+    public void showCatalogError(String message){catalogLoading=false;catalogError=message;renderRows();updateEnabled();}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions){showCatalog(available,versions,false);}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){releases=available==null?Collections.emptyList():new ArrayList<>(available);installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null && live && connected && !stale;catalogLoading=false;catalogLoaded=true;catalogError="";updateConnectionCard();renderRows();updateEnabled();}
     public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;updateConnectionCard();renderRows();updateEnabled();}
@@ -616,6 +614,9 @@ public final class CompanionScreen {
         if(filter!=0&&!snapshot){if(connected)empty("Installed list unavailable","Refresh to get a complete, current list. Missing or partial responses do not count as an empty list.","Refresh installed apps",listener::onRefreshInventory);else empty("Head unit is not connected","Installed versions appear after a Bluetooth session.","Open Bluetooth",this::showLab);return;}
         if(!catalogError.isEmpty()){TextView warning=text(catalogError,13,AMBER);space(catalogRows,warning,8);}
         if(filter==0&&catalogLoading&&releases.isEmpty()){empty("Checking for apps","The catalog downloads over your phone's Internet connection.",null,null);return;}
+        if(filter==0&&query.isEmpty()&&releases.isEmpty()&&!catalogNote.isEmpty()){
+            empty("Catalog unavailable",catalogNote,"Refresh",listener::onRefreshCatalog);return;
+        }
         if(!catalogNote.isEmpty())note(catalogRows,catalogNote);
         int shown=0;
         Set<String> catalogIds=new HashSet<>();
@@ -749,18 +750,17 @@ public final class CompanionScreen {
         detailId=null;select(0);storeScroll.post(()->storeScroll.scrollTo(0,listOffset));
     }
     private void chooseVersion(List<CatalogRelease> options,CatalogRelease selected){
-        String[] labels=new String[options.size()];int active=0;
+        DownloadDialog dialog=new DownloadDialog(activity,"Select version",null,null);
         Set<String> seen=new HashSet<>();
-        for(int i=0;i<options.size();i++){
-            CatalogRelease r=options.get(i);
-            if(r.key().equals(selected.key()))active=i;
-            labels[i]=r.version+" \u00b7 "+r.sourceName+(seen.add(r.repository)?" \u00b7 Latest":"")+
-                (r.prerelease?" \u00b7 Pre-release":"")+(snapshot&&r.version.equals(installed.get(r.huId))?" \u00b7 Installed":"")+
-                (downloads.containsKey(r.key())?" \u00b7 Offline":"");
+        for(CatalogRelease r:options){
+            boolean saved=downloads.containsKey(r.key());
+            String detail=r.sourceName+(seen.add(r.repository)?" \u00b7 Latest":"")+
+                    (r.prerelease?" \u00b7 Pre-release":"")+(snapshot&&r.version.equals(installed.get(r.huId))?" \u00b7 Installed":"")+
+                    (saved?" \u00b7 Offline":"");
+            dialog.row(r.version+(r.key().equals(selected.key())?" \u2713":""),detail,
+                    ()->{chosen.put(selected.id,r.key());renderDetails();},saved?"Delete":"Download",
+                    ()->{if(saved)listener.onDeleteDownload(r.key());else listener.onDownload(r.key());});
         }
-        new AlertDialog.Builder(activity).setTitle("Select version").setSingleChoiceItems(labels,active,(dialog,i)->{
-            dialog.dismiss();chosen.put(selected.id,options.get(i).key());renderDetails();
-        }).setNegativeButton("Cancel",null).show();
     }
 
     private void renderDetails(){
@@ -828,9 +828,10 @@ public final class CompanionScreen {
             catch(android.content.ActivityNotFoundException e){showMessage("No browser available.");}
         });
         space(details,source,0);
-        Button download=button(downloads.containsKey(r.key())?"Saved for offline use":"Download for offline use",false);
-        download.setEnabled(!busy&&!catalogLoading&&!downloads.containsKey(r.key()));
-        download.setOnClickListener(v->listener.onDownload(r.key()));space(details,download,12);
+        boolean saved=downloads.containsKey(r.key());
+        Button download=button(saved?"Delete download":"Download for offline use",false);
+        download.setEnabled(!busy&&!catalogLoading);
+        download.setOnClickListener(v->{if(saved)listener.onDeleteDownload(r.key());else listener.onDownload(r.key());});space(details,download,12);
         if(plugin!=null)removePluginButton(plugin);
     }
 
