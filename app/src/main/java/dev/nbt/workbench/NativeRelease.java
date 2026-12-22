@@ -99,13 +99,43 @@ final class NativeRelease {
     }
 
     static byte[] download(String url,int limit)throws IOException{
+        try{return request(url,limit,false);}
+        catch(IOException direct){
+            if(!url.startsWith(BASE))throw direct;
+            String api="https://api.github.com/repos/spector15155/nbt-plugin-manager/releases/";
+            String path=url.substring(BASE.length());
+            String[] parts=path.split("/");
+            if(parts.length!=3)throw direct;
+            String endpoint;
+            if(path.startsWith("latest/download/"))endpoint="latest";
+            else if(parts[0].equals("download")&&parts[1].matches("v[0-9.]+"))endpoint="tags/"+parts[1];
+            else throw direct;
+            byte[] data=request(api+endpoint,1024*1024,false);
+            try{
+                org.json.JSONObject release=new org.json.JSONObject(new String(data,StandardCharsets.UTF_8));
+                if(release.optBoolean("draft",true)||endpoint.equals("latest")&&release.optBoolean("prerelease",true))
+                    throw direct;
+                org.json.JSONArray assets=release.getJSONArray("assets");
+                for(int i=0;i<assets.length();i++){
+                    org.json.JSONObject asset=assets.getJSONObject(i);
+                    if(parts[2].equals(asset.getString("name")) && asset.getLong("size")<=limit && asset.getLong("id")>0)
+                        return request(api+"assets/"+asset.getLong("id"),limit,true);
+                }
+            }catch(org.json.JSONException error){throw new IOException("Invalid GitHub release information.",error);}
+            throw direct;
+        }
+    }
+
+    private static byte[] request(String url,int limit,boolean binary)throws IOException{
         HttpUrl target=HttpUrl.parse(url);
         for(int count=0;count<5;count++){
             if(target==null || !target.isHttps() || target.port()!=443 ||
                     !Arrays.asList("github.com","api.github.com","release-assets.githubusercontent.com","objects.githubusercontent.com",
                             "github-releases.githubusercontent.com").contains(target.host()))
                 throw new IOException("Unexpected release download address.");
-            try(Response response=HTTP.newCall(new Request.Builder().url(target).build()).execute()){
+            Request.Builder request=new Request.Builder().url(target);
+            if(binary && target.host().equals("api.github.com"))request.header("Accept","application/octet-stream");
+            try(Response response=HTTP.newCall(request.build()).execute()){
                 if(response.isRedirect()){
                     String next=response.header("Location");
                     target=next==null?null:target.resolve(next);

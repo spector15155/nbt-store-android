@@ -43,7 +43,7 @@ final class RepositoryDialog {
         box.setPadding(pad,pad/2,pad,pad/2);
         EditText name=field(box,"Name",old==null?"":old.name);
         EditText address=field(box,"owner/repo or GitHub index.json URL",old==null?"":old.location);
-        CheckBox enabled=new CheckBox(activity),unstable=new CheckBox(activity);
+        Switch enabled=new Switch(activity),unstable=new Switch(activity);
         enabled.setText("Enabled");enabled.setChecked(old==null||old.enabled);
         unstable.setText("Include pre-releases");unstable.setChecked(old!=null&&old.unstable);
         box.addView(enabled);box.addView(unstable);

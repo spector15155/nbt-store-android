@@ -52,11 +52,11 @@ final class CompanionUiCheck {
             CompanionScreen screen=screens[0];save(test,screen,directory,"store-empty");
             CatalogRelease app=new CatalogRelease(new CatalogSource("Fixture","fixture/catalog",true,false),"aa","Android Auto","1.2.0","v1.2.0",10,String.join("",Collections.nCopies(64,"a")),"https://example.invalid/fixture","",false,"NbtAad");
             test.runOnMainSync(()->{
-                require(field(screen,"addPackage").isShown(),"Store header is missing the plus action");
+                require(field(screen,"addPackage").isShown(),"Search is missing the package import action");
                 android.app.AlertDialog add=screen.openLocalPackage();
                 require(add!=null&&add.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText().toString().contains(".nbtpkg"),"Package chooser missing");
                 add.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-                screen.setStoreKit("Bundled store 0.1.9-dev");screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
+                screen.setStoreKit("Bundled store 0.1.9-dev");screen.setEnetStatus(true,"ENET connected \u00b7 fixture");
                 screen.setAppSupport("aa",false,false,"Installing this app on the head unit is not available yet.");screen.showCatalog(Collections.singletonList(app),null,false);
                 require(button(field(screen,"catalogRows"),"Install")==null,"ENET alone must not offer app installation");
                 screen.setConnection("Fixture Bluetooth",true,false);screen.showInventory(Collections.singletonMap("NbtAad","1.1.0"),true);
@@ -76,10 +76,10 @@ final class CompanionUiCheck {
             });
             save(test,screen,directory,"install-disconnected");
             test.runOnMainSync(()->{
-                screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
+                screen.setEnetStatus(true,"ENET connected \u00b7 fixture");
                 Button install=button(screen.getView(),"Install / update store");
                 require(install.isEnabled(),"Install must stay accessible with ENET");
-                android.widget.CheckBox store=(android.widget.CheckBox)field(screen,"storeAutostart");
+                android.widget.Switch store=(android.widget.Switch)field(screen,"storeAutostart");
                 require(!store.isEnabled()&&store.getText().toString().contains("Unverified"),"Unknown store state must be explicit");
                 screen.setAutostartState(new HuOverview("","off","","unknown",false),HuOverview.empty());
                 require(store.isEnabled()&&!store.isChecked(),"Store checkbox must reflect the HU state");
@@ -107,7 +107,7 @@ final class CompanionUiCheck {
                 require(store.isEnabled()&&store.isChecked(),"Store autostart should be available over Bluetooth");
                 install.performClick();
                 require(calls.getOrDefault("onUpdateStore",0)==1,"Bluetooth-only install did not dispatch");
-                screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
+                screen.setEnetStatus(true,"ENET connected \u00b7 fixture");
                 android.app.AlertDialog route=screen.requestStoreInstall();
                 require(route!=null&&route.getListView().getCount()==2,"Both connections should be offered");
                 route.dismiss();
@@ -125,9 +125,8 @@ final class CompanionUiCheck {
             test.runOnMainSync(()->{screen.showLab();Button check=button(screen.getView(),"Check Bluetooth connection");require(check.isEnabled(),"Bluetooth check is unavailable");check.performClick();require(calls.getOrDefault("onCheckBluetooth",0)==1,"Bluetooth check is not wired");
                 Button ssh=button(screen.getView(),"Start stock SSH");require(!ssh.isEnabled(),"SSH start requires Bluetooth");screen.setConnection("Fixture Bluetooth",true,false);require(ssh.isEnabled(),"SSH start unavailable over Bluetooth");ssh.performClick();require(calls.getOrDefault("onStartSsh",0)==1,"SSH callback is not wired");
                 Button choose=button(screen.getView(),"Choose paired HU");require(choose.isShown(),"Paired HU selection is hidden");choose.performClick();
-                Button overview=button(screen.getView(),"Refresh HU details");
                 screen.showInstall();
-                require(overview.isShown()&&overview.isEnabled(),"HU overview action is unavailable");overview.performClick();
+                require(field(screen,"installScroll") instanceof RefreshScroll,"Manage HU must support pull to refresh");
                 HuOverview active=new HuOverview("a".repeat(64),"on","0.2.21-dev","on",true);
                 screen.setHuOverview("0.1.14-dev","0.1.14-dev","0.2.21-dev",active,true,false,true);
                 screen.setAutostartState(active,active);
@@ -144,7 +143,7 @@ final class CompanionUiCheck {
             test.runOnMainSync(screen::showLab);save(test,screen,directory,"bluetooth");
             test.runOnMainSync(()->{screen.showInstall();View action=(View)field(screen,"installAgent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
             test.runOnMainSync(screen::showDebug);save(test,screen,directory,"tools");
-            test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto Р В РІР‚в„ўР вЂ™Р’В· 42%");require(button(field(screen,"catalogRows"),"Download")==null,"Offline downloads belong in details");});
+            test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto \u00b7 42%");require(button(field(screen,"catalogRows"),"Download")==null,"Offline downloads belong in details");});
             save(test,screen,directory,"store-busy");
             require(calls.getOrDefault("onSaveDiagnostics",0)==1,"Diagnostics export callback is not wired");
             require(calls.getOrDefault("onPickNbtpkg",0)==1,"Package callback missing");

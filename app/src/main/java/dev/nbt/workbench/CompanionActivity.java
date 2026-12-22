@@ -88,6 +88,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         else{renderSession();if(session.navigation!=null)screen.restoreNavigation(session.navigation);}
         if(state!=null&&!reattached)screen.restoreNavigation(state.getBundle("navigation"));
+        if(state==null&&!reattached&&Intent.ACTION_VIEW.equals(getIntent().getAction())){
+            Uri incoming=getIntent().getData();
+            if(incoming!=null&&"content".equals(incoming.getScheme())&&incoming.getAuthority()!=null
+                    && !incoming.getAuthority().equals(getPackageName()+".update")){
+                verifyLocalPackage(incoming,true);
+            }
+        }
     }
 
     private static final int INSTALL_PERMISSION=620;
@@ -177,6 +184,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.latestRelease=null;
         screen.setUnstable(enabled);
         renderSession();
+        checkKitRelease();
         NativeRelease current=NativeRelease.current();
         screen.showMessage(enabled?"Stable and pre-release builds enabled.":
                 current!=null && current.preview?"Stable only. Download stable to replace the saved pre-release.":"Stable releases only.");
@@ -208,7 +216,22 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     @Override public void onManageOpened(){
         if(session.releaseChecked || (EnetWorkspace.connected() && NativeRelease.current()==null))return;
+        checkKitRelease();
+    }
+
+    @Override public void onRefreshComponents(){
+        refreshFailed=false;
+        session.channelRevision++;
+        checkKitRelease();
+        if(EnetWorkspace.connected() || session.bluetooth!=null&&session.bluetooth.isConnected())onReadHuOverview();
+        waitForRefresh(true);
+    }
+
+    private void checkKitRelease(){
         session.releaseChecked=true;
+        session.kitChecking=true;
+        session.kitCheckFailed=false;
+        screen.setKitNotice("Checking releases...");
         final boolean includePreviews=unstable();
         final int revision=session.channelRevision;
         session.catalogWorker.execute(()->{
@@ -222,10 +245,21 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         markChannel(active,latest.preview);
                     }
                     session.latestRelease=latest;
+                    current.screen.setKitNotice("");
                     current.renderSession();
                 });
             }catch(IOException unavailable){
                 session.sessionLog.record("RELEASE","Update check unavailable",safeMessage(unavailable));
+                postCurrent(current->{
+                    if(revision==session.channelRevision){
+                        session.releaseChecked=false;
+                        boolean noStable=!includePreviews&&"No public Store release found.".equals(unavailable.getMessage());
+                        session.kitCheckFailed=!noStable;
+                        current.screen.setKitNotice(noStable?"No stable release yet. Enable unstable releases to see pre-releases.":"Could not check releases. Pull down to retry.");
+                    }
+                });
+            }finally{
+                postCurrent(current->{if(revision==session.channelRevision)session.kitChecking=false;});
             }
         });
     }
@@ -340,7 +374,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try{
                 List<CatalogRelease> latest=session.catalog.load(new File(getFilesDir(),"repository-cache"),repositories(),refresh);
                 session.sessionLog.record("CATALOG","Release catalog refreshed",session.catalog.refreshSummary());
-                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools РІвЂ вЂ™ Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
+                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools \u2192 Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
                 session.downloads.clear();
                 for(CatalogRelease release:latest){File cached=new File(getFilesDir(),"catalog-cache/"+release.cacheName());if(cached.isFile()&&cached.length()==release.assetSize&&sha256(cached).equals(release.assetDigest))session.downloads.put(release.key(),release.version);}
             }catch(Exception error){
@@ -357,7 +391,22 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         });
     }
 
-    @Override public void onRefreshCatalog() { refreshCatalog(true); }
+    @Override public void onRefreshCatalog() { refreshFailed=false;refreshCatalog(true);waitForRefresh(false); }
+
+    private boolean refreshFailed;
+    private void waitForRefresh(boolean manage){
+        main.postDelayed(()->{
+            if(isFinishing()||isDestroyed())return;
+            WorkbenchSession wired=EnetWorkspace.peek();
+            if((manage?session.kitChecking:session.catalogBusy) || session.taskBusy ||
+                    session.task.snapshot().busy() || wired!=null&&wired.busy){
+                waitForRefresh(manage);return;
+            }
+            boolean failed=manage?session.kitCheckFailed:session.catalogFailed||session.catalog.missingSource()
+                    ||session.catalog.refreshSummary().startsWith("Offline cache:");
+            screen.finishRefresh(manage,!failed&&!refreshFailed);
+        },100);
+    }
 
     @Override public void onOpenTetherSettings(){openTetherSettings();}
     private boolean hasEthernet(){
@@ -414,7 +463,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return false;
     }
 
-    @Override public void onInstallStore(){
+    @Override public void onInstallStore(){installStore(false);}
+    @Override public void onReinstallStore(){installStore(true);}
+    private void installStore(boolean reinstall){
+        if(reinstall&&(!EnetWorkspace.connected()||!matchesSelection(currentWiredOverview().storeKit())))return;
         if(!prepareKit(CompanionActivity::onInstallStore))return;
         if(session.taskBusy)return;
         PendingReceipt receipt=PendingReceipt.read(prefs());
@@ -422,7 +474,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             screen.showMessage("Reconnect over Bluetooth to check the previous store installation.");
             return;
         }
-        if(!new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
+        if(!reinstall && !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                 matchesSelection(currentWiredOverview().storeKit())){
             screen.showMessage("Installed \u00b7 "+session.storeVersion);
             return;
@@ -802,6 +854,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         enet.ssh.observeCommands((label,result)->{if(enet.sessionLog!=null)enet.sessionLog.record("SSH",label,"Exit: "+result.exitCode()+"\nSTDOUT:\n"+result.output()+"\nSTDERR:\n"+result.stderr());});
         enet.task.attach(session.enetOwner,snap->{
             enet.busy=snap.busy();if(!snap.busy())enet.unlocking=false;
+            if(snap.failed())refreshFailed=true;
             if(snap.busy()||!session.task.snapshot().busy())screen.setBusy(snap.busy(),snap.busy()?progressLabel(snap):"");
             if(!snap.busy() && snap.message()!=null&&!snap.message().isEmpty()){
                 if(snap.failed())showFailure(snap.message());else screen.showMessage(snap.message());
@@ -840,20 +893,33 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
         if(requestCode==PICK_NBTPKG){
             if(resultCode!=RESULT_OK||data==null||data.getData()==null){screen.showMessage("No .nbtpkg selected.");return;}
-            Uri uri=data.getData();
-            runWorker("Verifying .nbtpkg",()->{
-                File dir=new File(getFilesDir(),"nbtpkg-cache");
-                try(InputStream in=getContentResolver().openInputStream(uri)){
-                    if(in==null)throw new IOException("Cannot open selected document");
-                    NbtpkgArchive.Verified verified=NbtpkgArchive.verify(in,dir);
-                    session.nbtpkg=verified;
-                    session.sessionLog.record("NBTPKG","Local package verified",verified.summary());
-                    session.openVerifiedPackage=true;
-                    if(verified.manifest.laterFormat) return "Package verified with later-format fields. Install is blocked until those fields are supported.\n"+verified.summary();
-                    return "Package verified.\n"+verified.summary();
-                }
-            },null);
+            verifyLocalPackage(data.getData(),false);
         }
+    }
+
+    private void verifyLocalPackage(Uri uri,boolean external){
+        runWorker("Verifying .nbtpkg",()->{
+            if(external){
+                String column=android.provider.OpenableColumns.DISPLAY_NAME;
+                String name=uri.getLastPathSegment();
+                try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{column},null,null,null)){
+                    if(cursor!=null&&cursor.moveToFirst()&&cursor.getColumnIndex(column)>=0)
+                        name=cursor.getString(cursor.getColumnIndexOrThrow(column));
+                }
+                if(name==null||!name.toLowerCase(Locale.ROOT).endsWith(".nbtpkg"))
+                    throw new IOException("Choose a .nbtpkg file to open in NBT Store.");
+            }
+            File dir=new File(getFilesDir(),"nbtpkg-cache");
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                if(in==null)throw new IOException("Cannot open selected document");
+                NbtpkgArchive.Verified verified=NbtpkgArchive.verify(in,dir);
+                session.nbtpkg=verified;
+                session.sessionLog.record("NBTPKG","Local package verified",verified.summary());
+                session.openVerifiedPackage=true;
+                if(verified.manifest.laterFormat) return "Package verified with later-format fields. Install is blocked until those fields are supported.\n"+verified.summary();
+                return "Package verified.\n"+verified.summary();
+            }
+        },null);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults) {
@@ -1701,6 +1767,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return message!=null && (message.startsWith("Transfer \u00b7 ")||message.startsWith("Installing \u00b7 "))?message:task.label();
     }
     private void renderTask(RetainedTask.Snapshot task){
+        if(task.failed())refreshFailed=true;
         session.taskBusy=task.busy();screen.setBusy(task.busy(),progressLabel(task));
         screen.setDownloadCancelable(task.busy()&&session.downloading);
         renderSession();
@@ -1772,10 +1839,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.catalogBusy)screen.setCatalogLoading();
         else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
         if(session.catalogFailed)screen.showCatalogError();
-        screen.setLatest(session.latestRelease);
         NativeRelease savedKit=NativeRelease.current();
-        screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"Download components in Tools":
-                (savedKit.preview?"Pre-release "+savedKit.version+" \u00b7 ":"")+"Store "+session.bundledVersion+" \u00b7 Agent "+session.bundledAgentVersion);
+        screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"No saved release":
+                (savedKit.preview?"Pre-release ":"Stable ")+savedKit.version+" \u00b7 Saved offline");
         if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary(),!session.nbtpkg.manifest.laterFormat);
         else screen.setNbtpkg(null,false);
         boolean wired=EnetWorkspace.connected();
@@ -1805,6 +1871,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean running=wired?overview.managerState().equals("running"):connected && session.status!=null && session.status.storeMapping()==1;
         screen.setHuOverview(HuOverview.storeVersion(overview.storeKit(),session.bundledDigest,session.bundledVersion),
                 session.bundledVersion,session.bundledAgentVersion,overview,observed,session.agentStopped,running);
+        screen.setLatest(session.latestRelease);
         renderAutostartState();
         if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
         screen.syncDownloads(session.downloads);

@@ -34,7 +34,7 @@ final class CompanionSession {
     volatile boolean bluetoothOverviewRead;
     String deferredArchive;
     java.util.function.Consumer<CompanionActivity> afterRelease;
-    boolean releaseChecked;
+    boolean releaseChecked,kitChecking,kitCheckFailed;
     int channelRevision;
     NativeRelease latestRelease;
     String bundledAgentVersion="";
