@@ -213,7 +213,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     markChannel(release,latest.preview);
                 }
             }
-            return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline Р’В· ")+release.version+" Р’В· Store "+release.store+" Р’В· Agent "+release.agent:null;
+            return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline \u00b7 ")+release.version+" \u00b7 Store "+release.store+" \u00b7 Agent "+release.agent:null;
         },null);
     }
 
@@ -352,7 +352,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         if(!new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                 matchesSelection(currentWiredOverview().storeKit())){
-            screen.showMessage("Installed Р’В· "+session.storeVersion);
+            screen.showMessage("Installed \u00b7 "+session.storeVersion);
             return;
         }
         hu().install(session.storeBundle);
@@ -529,7 +529,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     link.client().transfer(offer,archive,n->{
                         int percent=(int)(100L*n/offer.size());
                         if(percent!=last[0]){
-                            session.task.message("Transfer Р’В· "+percent+"%");
+                            session.task.message("Transfer \u00b7 "+percent+"%");
                             last[0]=percent;
                         }
                     });
@@ -539,7 +539,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     throw new IOException("Connection changed before the agent update");
                 if(!prefs().edit().putString(key+"_pending",version).commit())
                     throw new IOException("Unable to save update receipt");
-                session.task.message("Installing Р’В· Restarting Bluetooth");
+                session.task.message("Installing \u00b7 Restarting Bluetooth");
                 try{
                     String reply=link.call(()->link.client().commit(offer),30000);
                     if(!reply.trim().equals("restarting"))throw new IOException("Unexpected agent update reply");
@@ -580,7 +580,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             prefs().edit().remove(key).remove(key+"_pending").remove(key+"_digest").apply();
             if(!expected.equals(state.agentVersion()))
                 throw new IOException("Agent update unconfirmed. Running "+state.agentVersion()+", expected "+expected+".");
-            return "Bluetooth agent updated Р’В· "+expected;
+            return "Bluetooth agent updated \u00b7 "+expected;
         },null);
     }
 
@@ -1008,11 +1008,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         List<String> rows=new ArrayList<>();
         for(CompanionClient.Plugin plugin:list.plugins()){
             String version=plugin.version().equals("unknown")?"Version unavailable":plugin.version();
-            rows.add(pluginName(plugin)+" Р’В· "+version+"\n"+(plugin.source()==0?"Application":"Data")+
-                " Р’В· "+(plugin.enabled()==1?"Enabled":plugin.enabled()==0?"Disabled":"State unavailable")+
-                (plugin.autostart()==1?" Р’В· Autostart on":plugin.autostart()==0?" Р’В· Autostart off":""));
+            rows.add(pluginName(plugin)+" \u00b7 "+version+"\n"+(plugin.source()==0?"Application":"Data")+
+                " \u00b7 "+(plugin.enabled()==1?"Enabled":plugin.enabled()==0?"Disabled":"State unavailable")+
+                (plugin.autostart()==1?" \u00b7 Autostart on":plugin.autostart()==0?" \u00b7 Autostart off":""));
         }
-        new AlertDialog.Builder(this).setTitle(list.omitted()==0?"Plugins":"Plugins Р’В· "+list.omitted()+" unreadable")
+        new AlertDialog.Builder(this).setTitle(list.omitted()==0?"Plugins":"Plugins \u00b7 "+list.omitted()+" unreadable")
             .setItems(rows.toArray(new String[0]),(dialog,index)->pluginMenu(link,kit,list.plugins().get(index)))
             .setNegativeButton("Close",null).show();
     }
@@ -1048,7 +1048,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
     private void applyPlugin(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String action){
         if(link!=session.bluetooth || !link.isConnected() || session.taskBusy)return;
-        runWorker(pluginName(plugin)+" Р’В· "+action,()->{
+        runWorker(pluginName(plugin)+" \u00b7 "+action,()->{
             String result=link.call(()->link.client().applyAction(kit,action,plugin),130000);
             if(link==session.bluetooth){
                 session.inventory=Map.of();session.inventoryConfirmed=false;
@@ -1213,7 +1213,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             int[] percent={-1};
             connection.call(()->{connection.client().transfer(offer,archive,n->{
                 int value=(int)(100L*n/offer.size());
-                if(value!=percent[0]){percent[0]=value;session.task.message("Transfer Р’В· "+value+"%");}
+                if(value!=percent[0]){percent[0]=value;session.task.message("Transfer \u00b7 "+value+"%");}
             });return null;},180000);
             PendingReceipt transferred=new PendingReceipt(offer,"TRANSFERRED","",Instant.now().toString(),"",session.lease.session());
             if(!transferred.save(prefs()))throw new IOException("Transfer completed, but phone receipt could not be saved; do not retry.");
@@ -1257,7 +1257,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             copyVerified(NativeRelease.open("store/manager.zip"),raw,65L*1024*1024,loaded.digest());
             ManagerBundle.revalidate(loaded.bundle());StoreKitSupport.require(loaded.bundle().digest(),StoreKitSupport.read(NativeRelease.open("store-install/kit.sha256")));session.selectionError="";session.storeBundle=loaded.bundle(); session.storeArchive=raw; session.storeVersion=loaded.version();
             session.bundledVersion=loaded.version();session.bundledDigest=loaded.bundle().digest();
-            main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setStoreKit("Downloaded Р’В· "+loaded.version()+"\nVerified for offline use");});
+            main.post(()->{if(!isFinishing()&&!isDestroyed())screen.setStoreKit("Downloaded \u00b7 "+loaded.version()+"\nVerified for offline use");});
             session.sessionLog.record("STORE","Downloaded store kit ready",loaded.version()+"\nArchive SHA-256: "+loaded.digest());
             return announce?"Downloaded version selected. Open the ENET installer to continue.":null;
         },null);
@@ -1270,8 +1270,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(java.nio.file.Files.isSymbolicLink(archive.toPath())||!folder.equals(archive.getCanonicalFile().getParentFile())||!archive.isFile()||archive.length()>65L*1024*1024)throw new IOException("The selected ZIP is unavailable. Open store setup and choose the ZIP again.");
             ManagerBundle.ImportedBundle imported;try(InputStream in=new FileInputStream(archive)){imported=StorePackageSelection.importZip(in,folder,StoreKitSupport.read(NativeRelease.open("store-install/kit.sha256"))).bundle();}
             ManagerBundle.revalidate(imported);StoreKitSupport.require(imported.digest(),StoreKitSupport.read(NativeRelease.open("store-install/kit.sha256")));session.selectionError="";session.storeBundle=imported;session.storeArchive=archive;session.storeVersion="local-"+sha256(archive).substring(0,12);
-            main.post(()->{if(!isDestroyed())screen.setStoreKit("Local ZIP Р’В· verified\nSelected package restored");});return null;
-        },()->{screen.setStoreKit("Selected ZIP unavailable Р’В· choose it again");screen.showMessage("The previous ZIP could not be restored. Open store setup to choose it again or select the downloaded version. Nothing was sent to the HU.");});
+            main.post(()->{if(!isDestroyed())screen.setStoreKit("Local ZIP \u00b7 verified\nSelected package restored");});return null;
+        },()->{screen.setStoreKit("Selected ZIP unavailable \u00b7 choose it again");screen.showMessage("The previous ZIP could not be restored. Open store setup to choose it again or select the downloaded version. Nothing was sent to the HU.");});
     }
 
     @Override public void onUpdateStore() {
@@ -1303,7 +1303,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         if(!resume && matchesSelection(observed.storeDigest())){
-            screen.showMessage("Installed Р’В· "+session.storeVersion);
+            screen.showMessage("Installed \u00b7 "+session.storeVersion);
             return;
         }
         File archive=session.storeArchive;
@@ -1334,7 +1334,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean resume=latest!=null&&!latest.phase.equals("COMPLETE");
         if(!resume && kit.digest().equals(live.storeDigest())){
             session.status=live;
-            return "Installed Р’В· "+version;
+            return "Installed \u00b7 "+version;
         }
         if(live.storeMapping()==2 || !live.mutationsAvailable())
             throw new IOException("The HU cannot update the store now. Close the store and check HU details.");
@@ -1351,7 +1351,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             int[] percent={-1};
             connection.call(()->{connection.client().transfer(offer,archive,n->{
                 int value=(int)(100L*n/offer.size());
-                if(value!=percent[0]){percent[0]=value;session.task.message("Transfer Р’В· "+value+"%");}
+                if(value!=percent[0]){percent[0]=value;session.task.message("Transfer \u00b7 "+value+"%");}
             });return null;},180000);
             session.sessionLog.elapsed("Store transfer over Bluetooth "+offer.operation(),start);
             saveStorePhase(offer,"TRANSFERRED","",id);
@@ -1363,7 +1363,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 kit.digest(),"BT:"+lease.serverCertificateSha256());
         saveStorePhase(offer,"COMMIT_SENT","",id);
         journal.save(intent);
-        session.task.message("Installing Р’В· Waiting for the HU");
+        session.task.message("Installing \u00b7 Waiting for the HU");
         long start=System.nanoTime();
         String reply=connection.call(()->connection.client().commit(offer),180000);
         session.sessionLog.elapsed("HU store commit reply "+offer.operation(),start);
@@ -1491,7 +1491,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         pages.addView(newer,new android.widget.LinearLayout.LayoutParams(0,-2,1));
         String[] filters={"All events","Last app session","Bluetooth","ENET","Installation","Errors"};
         android.widget.Button select=new android.widget.Button(this);
-        select.setText(filters[filter]+" РІвЂ“С•");
+        select.setText(filters[filter]+" \u25be");
         panel.addView(select);
         panel.addView(pages);
         panel.addView(scroll,new android.widget.LinearLayout.LayoutParams(-1,0,1));
@@ -1517,7 +1517,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     file.seek(start);
                     file.readFully(data);
                     view.setText(new String(data,java.nio.charset.StandardCharsets.UTF_8));
-                    dialog.setTitle("Session log Р’В· "+(index+1)+" / "+count);
+                    dialog.setTitle("Session log \u00b7 "+(index+1)+" / "+count);
                     older.setEnabled(index>0);
                     newer.setEnabled(index+1<count);
                     pages.setVisibility(count>1?View.VISIBLE:View.GONE);
@@ -1594,7 +1594,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
     private static String progressLabel(RetainedTask.Snapshot task){
         String message=task.message();
-        return message!=null && (message.startsWith("Transfer Р’В· ")||message.startsWith("Installing Р’В· "))?message:task.label();
+        return message!=null && (message.startsWith("Transfer \u00b7 ")||message.startsWith("Installing \u00b7 "))?message:task.label();
     }
     private void renderTask(RetainedTask.Snapshot task){
         session.taskBusy=task.busy();screen.setBusy(task.busy(),progressLabel(task));
@@ -1666,7 +1666,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         screen.setLatest(session.latestRelease);
         NativeRelease savedKit=NativeRelease.current();
         screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"Download components in Tools":
-                (savedKit.preview?"Pre-release "+savedKit.version+" Р’В· ":"")+"Store "+session.bundledVersion+" Р’В· Agent "+session.bundledAgentVersion);
+                (savedKit.preview?"Pre-release "+savedKit.version+" \u00b7 ":"")+"Store "+session.bundledVersion+" \u00b7 Agent "+session.bundledAgentVersion);
         if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary(),!session.nbtpkg.manifest.laterFormat);
         else screen.setNbtpkg(null,false);
         boolean wired=EnetWorkspace.connected();

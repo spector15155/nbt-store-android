@@ -158,7 +158,7 @@ final class CatalogRepository {
             boolean force="*".equals(refresh)||s.location.equals(refresh);
             boolean[] stale={false};
             int before=result.size(),errors=rejected;
-            states.put(s.location,"RefreshingР Р†Р вЂљР’В¦");
+            states.put(s.location,"Refreshing\u2026");
             try{
                 for(int n=1;n<=10;n++){
                     String url=s.index?s.location:"https://api.github.com/repos/"+s.location+"/releases?per_page=100&page="+n;
@@ -186,11 +186,11 @@ final class CatalogRepository {
                     if(s.index || rows.length()<100)break;
                 }
                 offline|=stale[0];
-                states.put(s.location,(result.size()-before)+" versions"+(stale[0]?" Р вЂ™Р’В· offline":"")+
-                        (errors==rejected?"":" Р вЂ™Р’В· "+(rejected-errors)+" incompatible or missing metadata"));
+                states.put(s.location,(result.size()-before)+" versions"+(stale[0]?" \u00b7 offline":"")+
+                        (errors==rejected?"":" \u00b7 "+(rejected-errors)+" incompatible or missing metadata"));
             }catch(Exception failure){
                 missing=true;
-                states.put(s.location,"Unavailable Р вЂ™Р’В· "+(failure instanceof IOException?failure.getMessage():"Invalid release metadata"));
+                states.put(s.location,"Unavailable \u00b7 "+(failure instanceof IOException?failure.getMessage():"Invalid release metadata"));
             }
         }
         List<CatalogRelease> sorted=new ArrayList<>(result.values());
