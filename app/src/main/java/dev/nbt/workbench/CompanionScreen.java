@@ -25,15 +25,24 @@ public final class CompanionScreen {
         void onCancelDownload();
         default void onChooseBluetoothHeadUnit(){}
         default void onReadHuOverview(){}
-        default void onRepositories(){} void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
+        default void onRepositories(){} default CompanionClient.Plugin pluginState(String id){return null;}
+        default void onPluginAction(CompanionClient.Plugin plugin,String action){}
+        void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
         void onInstall(String id);void onUpdate(String id);void onRemove(String id);
     }
     private final Activity activity;private final Listener listener;private final boolean compact;
     private final LinearLayout root,catalogRows,installPage,labPage,debugPage;
     private final ScrollView storeScroll,installScroll,labScroll,debugScroll;
-    private final TextView title,subtitle,connectionText,connectionDetail,agentState,installKitState,messageText,countText,enetLine;
+    private final TextView title,subtitle,agentState,installKitState,messageText,enetLine;
     private final ProgressBar progress;
     private final EditText search;
+    private final LinearLayout store,details,searchBox;
+    private final ScrollView detailScroll;
+    private final TextView pullHint;
+    private final Button back;
+    private String detailId,expandedNotes;
+    private int listOffset;
+
     private final Button cancelDownload;
     private final Button removeStoreFiles;
     private final CheckBox storeAutostart,agentAutostart,unstable;
@@ -60,7 +69,7 @@ public final class CompanionScreen {
     private boolean storeAutostartKnown,agentAutostartKnown;
     private String enetLabel="ENET not connected";
     private final Button importRelease,getLatest,downloadRelease,previousRelease;
-    private final Button storeTab,installTab,labTab,debugTab,refreshButton,inventoryButton,tetherSettings,connectHu,installStore,startStore,advancedToggle,checkBluetooth,pluginsButton,logButton,checkStore,operationStatus;
+    private final Button storeTab,installTab,labTab,debugTab,tetherSettings,connectHu,installStore,startStore,advancedToggle,checkBluetooth,pluginsButton,logButton,checkStore,operationStatus;
     private final EditText proxyHost,proxyPort;
     private boolean manualStartAllowed=true;
     private String localPackageSummary="";
@@ -79,20 +88,29 @@ public final class CompanionScreen {
 
     public CompanionScreen(Activity a,Listener listener){
         activity=a;this.listener=listener;compact=a.getResources().getConfiguration().screenHeightDp<500||a.getResources().getConfiguration().fontScale>=1.5f;root=column();root.setBackgroundColor(BG);root.setFocusableInTouchMode(true);root.requestFocus();
-        LinearLayout header=column();header.setPadding(dp(20),dp(compact?4:20),dp(20),dp(compact?4:12));
-        TextView brand=text("NBT / COMPANION",11,MUTED);brand.setLetterSpacing(.12f);header.addView(brand);if(compact)brand.setVisibility(View.GONE);
+        LinearLayout header=column();header.setPadding(dp(16),dp(4),dp(12),dp(4));
         LinearLayout titleRow=row();titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        title=text("Store",compact?20:32,INK);title.setTypeface(null,Typeface.BOLD);
+        back=button("\u2190",false);back.setTextSize(22);back.setContentDescription("Back to apps");
+        back.setOnClickListener(v->closeDetails());back.setVisibility(View.GONE);
+        titleRow.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        title=text("Store",compact?19:24,INK);title.setSingleLine(true);title.setEllipsize(TextUtils.TruncateAt.END);title.setTypeface(null,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        routeBadge=text("Offline",12,MUTED);
+        routeBadge=button("Connect",false);routeBadge.setTextSize(13);
         routeBadge.setSingleLine(true);routeBadge.setGravity(Gravity.CENTER);
         routeBadge.setPadding(dp(8),dp(6),dp(8),dp(6));
-        routeBadge.setOnClickListener(v->showLab());
+        routeBadge.setOnClickListener(v->{
+            if(!huLinked()){showLab();return;}
+            String route=enetConnected?"ENET":"Bluetooth";
+            new AlertDialog.Builder(activity).setTitle("Connected via "+route)
+                .setMessage(selectedName.isEmpty()?"Head unit connected":selectedName)
+                .setNegativeButton("Close",null).setNeutralButton("Connection settings",(d,w)->showLab())
+                .setPositiveButton("Disconnect",(d,w)->listener.onConnectHu()).show();
+        });
         titleRow.addView(routeBadge,new LinearLayout.LayoutParams(-2,dp(48)));
         addPackage=iconButton(StoreIcon.PLUS,"Add local package");
         addPackage.setOnClickListener(v->openLocalPackage());titleRow.addView(addPackage,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        space(header,titleRow,compact?0:8);
-        subtitle=text("Apps for your iDrive",14,MUTED);space(header,subtitle,4);if(compact)subtitle.setVisibility(View.GONE);root.addView(header);
+        space(header,titleRow,0);
+        subtitle=text("",14,MUTED);space(header,subtitle,4);if(compact)subtitle.setVisibility(View.GONE);root.addView(header);
         LinearLayout operation=column();operation.setPadding(dp(20),0,dp(20),0);
         progress=new ProgressBar(a,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);progress.setVisibility(View.GONE);operation.addView(progress,new LinearLayout.LayoutParams(-1,dp(3)));
         notice=row();
@@ -113,41 +131,22 @@ public final class CompanionScreen {
 
         FrameLayout body=new FrameLayout(a);root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
 
-        storeScroll=new ScrollView(a);storeScroll.setFillViewport(true);body.addView(storeScroll,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout store=column();store.setPadding(dp(20),dp(14),dp(20),dp(24));storeScroll.addView(store);
-        LinearLayout carCard=card(store);LinearLayout carLine=row();carLine.setGravity(Gravity.CENTER_VERTICAL);
-        carLine.addView(icon(StoreIcon.CAR,ACCENT,24),new LinearLayout.LayoutParams(dp(24),dp(24)));
-        LinearLayout carText=column();
-        carText.setPadding(dp(12),0,0,0);
-        connectionText=text("Disconnected",15,INK);
-        connectionText.setTypeface(null,Typeface.BOLD);
-        connectionText.setSingleLine(true);
-        connectionText.setEllipsize(TextUtils.TruncateAt.END);
-        connectionText.setAutoSizeTextTypeUniformWithConfiguration(12,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        carText.addView(connectionText,new LinearLayout.LayoutParams(-1,-2));
-        connectionDetail=text("",12,MUTED);
-        connectionDetail.setSingleLine(true);
-        connectionDetail.setEllipsize(TextUtils.TruncateAt.END);
-        connectionDetail.setVisibility(View.GONE);
-        space(carText,connectionDetail,4);
-        carLine.addView(carText,new LinearLayout.LayoutParams(0,-2,1));
-        carCard.addView(carLine);
-        TextView connectionAction=text("\u203a",24,MUTED);
-        connectionAction.setGravity(Gravity.CENTER);
-        connectionAction.setSingleLine(true);
-        connectionAction.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        carLine.addView(connectionAction,new LinearLayout.LayoutParams(dp(24),-2));
-        carCard.setMinimumHeight(dp(76));carCard.setBackground(interactive(SURFACE,12));carCard.setFocusable(true);carCard.setOnClickListener(v->showLab());carCard.setContentDescription("Head unit connection. Open Connect.");
-        LinearLayout searchBox=row();searchBox.setGravity(Gravity.CENTER_VERTICAL);searchBox.setPadding(dp(12),0,dp(8),0);searchBox.setBackground(shape(SURFACE,12));searchBox.addView(icon(StoreIcon.SEARCH,MUTED,20),new LinearLayout.LayoutParams(dp(20),dp(20)));
-        search=new EditText(a);search.setSingleLine();search.setTextSize(15);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setHint("Search apps");search.setBackgroundColor(android.graphics.Color.TRANSPARENT);search.setPadding(dp(12),dp(12),0,dp(12));search.setSaveEnabled(false);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setMinimumHeight(dp(52));searchBox.addView(search,new LinearLayout.LayoutParams(0,-2,1));space(store,searchBox,18);
+        store=column();store.setPadding(dp(16),0,dp(16),0);
+        body.addView(store,new FrameLayout.LayoutParams(-1,-1));
+        detailScroll=new ScrollView(a);detailScroll.setVisibility(View.GONE);
+        details=column();details.setPadding(dp(18),dp(10),dp(18),dp(32));detailScroll.addView(details);
+        body.addView(detailScroll,new FrameLayout.LayoutParams(-1,-1));
+        searchBox=row();searchBox.setGravity(Gravity.CENTER_VERTICAL);searchBox.setPadding(dp(12),0,dp(8),0);searchBox.setBackground(shape(SURFACE,12));searchBox.addView(icon(StoreIcon.SEARCH,MUTED,20),new LinearLayout.LayoutParams(dp(20),dp(20)));
+        search=new EditText(a);search.setSingleLine();search.setTextSize(15);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setHint("Search apps");search.setBackgroundColor(android.graphics.Color.TRANSPARENT);search.setPadding(dp(12),dp(12),0,dp(12));search.setSaveEnabled(false);search.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);search.setMinimumHeight(dp(44));searchBox.addView(search,new LinearLayout.LayoutParams(0,-2,1));space(store,searchBox,4);
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){query=s.toString().trim().toLowerCase(Locale.ROOT);renderRows();}public void afterTextChanged(Editable s){}});
-        LinearLayout filterRow=row();String[] names={"All apps","Installed","Updates"};for(int i=0;i<names.length;i++){final int at=i;Button button=button(names[i],false);button.setTextSize(12);button.setPadding(dp(8),0,dp(8),0);button.setOnClickListener(v->{
-            filter=at;renderRows();
-            if(needsInventory() && connected && !snapshot && !busy)listener.onRefreshInventory();
-        });LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);if(i>0)p.leftMargin=dp(6);filterRow.addView(button,p);filters.add(button);}space(store,filterRow,14);
-        LinearLayout tools=row();tools.setGravity(Gravity.CENTER_VERTICAL);countText=text("Available apps",17,INK);countText.setTypeface(null,Typeface.BOLD);tools.addView(countText,new LinearLayout.LayoutParams(0,-2,1));
-        inventoryButton=iconButton(StoreIcon.CAR,"Refresh installed apps");inventoryButton.setOnClickListener(v->listener.onRefreshInventory());tools.addView(inventoryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        refreshButton=iconButton(StoreIcon.REFRESH,"Refresh catalog");refreshButton.setOnClickListener(v->listener.onRefreshCatalog());tools.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));space(store,tools,12);catalogRows=column();store.addView(catalogRows);
+        LinearLayout filterRow=row();String[] names={"All apps","Installed","Updates"};for(int i=0;i<names.length;i++){final int at=i;Button button=button(names[i],false);button.setTextSize(12);button.setPadding(dp(8),0,dp(8),0);button.setOnClickListener(v->selectFilter(at));
+            filterRow.addView(button,new LinearLayout.LayoutParams(0,-2,1));filters.add(button);}
+        space(store,filterRow,4);
+        pullHint=text("Pull to refresh",13,ACCENT);pullHint.setGravity(Gravity.CENTER);
+        pullHint.setVisibility(View.GONE);space(store,pullHint,0);
+        storeScroll=new StoreList(a);storeScroll.setFillViewport(true);
+        catalogRows=column();catalogRows.setPadding(0,0,0,dp(16));storeScroll.addView(catalogRows);
+        store.addView(storeScroll,new LinearLayout.LayoutParams(-1,0,1));
 
         installScroll=new ScrollView(a);installScroll.setFillViewport(false);body.addView(installScroll,new FrameLayout.LayoutParams(-1,-1));installPage=column();installPage.setPadding(dp(20),0,dp(20),dp(24));installScroll.addView(installPage);
         LinearLayout connection=section(installPage,"CONNECTION","Head unit");
@@ -275,7 +274,7 @@ public final class CompanionScreen {
 
     public View getView(){return root;}
     public int selectedTab(){return tab;}
-    boolean needsInventory(){return tab==0 && filter!=0;}
+    boolean needsInventory(){return tab==0 && (filter!=0 || detailId!=null);}
     public void setDownloadCancelable(boolean cancelable){cancelDownload.setVisibility(cancelable?View.VISIBLE:View.GONE);}
     public void setProxy(String host,String port){proxyHost.setText(host==null?"":host);proxyPort.setText(port==null?"":port);}
     public String proxyHost(){return proxyHost.getText().toString().trim();}
@@ -289,6 +288,9 @@ public final class CompanionScreen {
     }
     public android.os.Bundle saveNavigation(){
         android.os.Bundle b=new android.os.Bundle();
+        b.putString("details",detailId);
+        if(detailId!=null)b.putString("selectedVersion",chosen.get(detailId));
+        b.putInt("listOffset",listOffset);
         b.putInt("tab",tab);b.putInt("filter",filter);b.putString("search",search.getText().toString());
         b.putInt("storeScroll",storeScroll.getScrollY());b.putInt("installScroll",installScroll.getScrollY());b.putInt("labScroll",labScroll.getScrollY());b.putInt("debugScroll",debugScroll.getScrollY());
         return b;
@@ -297,6 +299,9 @@ public final class CompanionScreen {
         if(b==null)return;
         filter=Math.max(0,Math.min(2,b.getInt("filter")));
         search.setText(b.getString("search",""));
+        detailId=b.getString("details");
+        listOffset=b.getInt("listOffset");
+        if(detailId!=null)chosen.put(detailId,b.getString("selectedVersion"));
         int restored=b.getInt("tab");
         if(restored==1 && b.containsKey("advanced") && !b.containsKey("installScroll")) restored=2;
         select(Math.max(0,Math.min(3,restored)));
@@ -312,13 +317,17 @@ public final class CompanionScreen {
     public void showDebug(){select(3);}
     public void showCatalogScreen(){select(0);}
     private void select(int at){
-        tab=at;
-        storeScroll.setVisibility(at==0?View.VISIBLE:View.GONE);
+        tab=at;updateConnectionCard();
+        boolean detail=at==0&&detailId!=null;
+        store.setVisibility(at==0&&!detail?View.VISIBLE:View.GONE);
+        detailScroll.setVisibility(detail?View.VISIBLE:View.GONE);
+        back.setVisibility(detail?View.VISIBLE:View.GONE);
+        subtitle.setVisibility(at==0||compact?View.GONE:View.VISIBLE);
         installScroll.setVisibility(at==1?View.VISIBLE:View.GONE);
         labScroll.setVisibility(at==2?View.VISIBLE:View.GONE);
         debugScroll.setVisibility(at==3?View.VISIBLE:View.GONE);
-        addPackage.setVisibility(at==0?View.VISIBLE:View.GONE);
-        title.setText(at==0?"Store":at==1?"Manage HU":at==2?"Connect":"Tools");
+        addPackage.setVisibility(at==0&&!detail?View.VISIBLE:View.GONE);
+        title.setText(detail?"Store":at==0?"Store":at==1?"Manage HU":at==2?"Connect":"Tools");
         subtitle.setText(at==0?"Apps for your iDrive":at==1?"Versions, updates and autostart":at==2?"ENET, SSH and Bluetooth":"Logs and checks");
         tabAppearance(storeTab,at==0,StoreIcon.STORE);
         tabAppearance(installTab,at==1,StoreIcon.DOWNLOAD);
@@ -327,7 +336,7 @@ public final class CompanionScreen {
         android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)activity.getSystemService(Activity.INPUT_METHOD_SERVICE);
         keyboard.hideSoftInputFromWindow(root.getWindowToken(),0);
     }
-    public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}return false;}
+    public boolean handleBack(){if(tab!=0){showCatalogScreen();return true;}if(detailId!=null){closeDetails();return true;}return false;}
     public void setHeadUnit(String name){selectedName=name==null?"":name;}
     public void androidUpdate(String version,boolean previews,String note,AndroidRelease release){
         androidChannel.setChecked(previews);
@@ -435,7 +444,7 @@ public final class CompanionScreen {
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions){showCatalog(available,versions,false);}
     public void showCatalog(List<CatalogRelease> available,Map<String,String> versions,boolean live){releases=available==null?Collections.emptyList():new ArrayList<>(available);installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null && live && connected && !stale;catalogLoading=false;catalogLoaded=true;catalogError="";updateConnectionCard();renderRows();updateEnabled();}
     public void showInventory(Map<String,String> versions,boolean live){installed.clear();if(versions!=null)installed.putAll(versions);snapshot=versions!=null&&live&&connected&&!stale;updateConnectionCard();renderRows();updateEnabled();}
-    public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;updateConnectionCard();if(status!=null)connectionText.setContentDescription(status);updateEnabled();renderRows();}
+    public void setConnection(String status,boolean connected,boolean stale){this.connected=connected;this.stale=stale;if(!connected || stale)snapshot=false;updateConnectionCard();updateEnabled();renderRows();}
     public void setAgentState(boolean valid,String expiry){agentValid=valid;agentState.setText(storeOnly?(connected?"Connected \u00b7 Store access":"Store access"):valid?(expiry.isEmpty()?"Installed Bluetooth agent":"Bluetooth agent until "+expiry)+(connected?" \u00b7 connected":" \u00b7 waiting for the car"):"Choose a paired head unit");agentState.setTextColor(valid?ACCENT:MUTED);updateEnabled();}
     public void setInstalledAgent(boolean remembered,CompanionClient.AgentState state){
         enrolled=state!=null?state.installed():remembered;
@@ -499,8 +508,20 @@ public final class CompanionScreen {
     private boolean matches(CatalogRelease r){if(!query.isEmpty()&&!r.name.toLowerCase(Locale.ROOT).contains(query)&&!r.id.contains(query))return false;String id=r.huId;return filter==0 || snapshot && installed.containsKey(id) && (filter==1 || updateAvailable(installed.get(id),r.version));}
     private static boolean updateAvailable(String current,String latest){try{return current!=null && current.matches("[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}") && CatalogRelease.compareVersions(latest,current)>0;}catch(RuntimeException error){return false;}}
     private void renderRows(){
-        if(catalogRows==null)return;catalogRows.removeAllViews();for(int i=0;i<filters.size();i++){filters.get(i).setBackground(interactive(i==filter?0xff2b443e:SURFACE,8));filters.get(i).setTextColor(i==filter?ACCENT:MUTED);filters.get(i).setSelected(i==filter);}
-        countText.setText(filter==0?"Available apps":filter==1?"Installed apps":"Available updates");
+        if(catalogRows==null)return;
+        catalogRows.removeAllViews();
+        if(detailId!=null)renderDetails();
+        pullHint.setText("Refreshing apps...");
+        pullHint.setVisibility(catalogLoading&&!releases.isEmpty()?View.VISIBLE:View.GONE);
+        int updates=0;
+        Set<String> seen=new HashSet<>();
+        if(snapshot)for(CatalogRelease r:releases)if(seen.add(r.id)&&updateAvailable(installed.get(r.huId),r.version))updates++;
+        filters.get(2).setText(updates>0?"Updates "+updates:"Updates");
+        for(int i=0;i<filters.size();i++){
+            Button item=filters.get(i);
+            item.setBackground(interactive(i==filter?0xff203d38:BG,8));
+            item.setTextColor(i==filter?ACCENT:MUTED);item.setSelected(i==filter);
+        }
         if(filter!=0&&!snapshot){if(connected)empty("Installed list unavailable","Refresh to get a complete, current list. Missing or partial responses do not count as an empty list.","Refresh installed apps",listener::onRefreshInventory);else empty("Head unit is not connected","Installed versions appear after a Bluetooth session.","Open Bluetooth",this::showLab);return;}
         if(!catalogError.isEmpty()){TextView warning=text(catalogError,13,AMBER);space(catalogRows,warning,8);}
         if(filter==0&&catalogLoading&&releases.isEmpty()){empty("Checking for apps","The catalog downloads over your phone's Internet connection.",null,null);return;}
@@ -510,11 +531,21 @@ public final class CompanionScreen {
         Map<String,CatalogRelease> cards=new LinkedHashMap<>();
         for(CatalogRelease release:releases){
             catalogIds.add(release.huId);
-            if(!cards.containsKey(release.id) || release.key().equals(chosen.get(release.id)))cards.put(release.id,release);
+            if(!cards.containsKey(release.id))cards.put(release.id,release);
         }
         for(CatalogRelease release:cards.values())if(matches(release)){appRow(release);shown++;}
 
-        if(filter==1&&snapshot)for(Map.Entry<String,String> row:installed.entrySet())if(!catalogIds.contains(row.getKey())&&(query.isEmpty()||(row.getKey().equals("NbtAad")?"android auto":row.getKey().toLowerCase(Locale.ROOT)).contains(query))){LinearLayout card=card(catalogRows);TextView name=text(row.getKey().equals("NbtAad")?"Android Auto":row.getKey(),18,INK);card.addView(name);note(card,"Installed on HU \u00b7 "+(row.getValue().equals("unknown")?"version unavailable":row.getValue()));shown++;}
+        if(filter==1&&snapshot)for(Map.Entry<String,String> row:installed.entrySet()){
+            String id=row.getKey(),label=id.equals("NbtAad")?"Android Auto":id;
+            if(catalogIds.contains(id)||!label.toLowerCase(Locale.ROOT).contains(query))continue;
+            LinearLayout line=row();line.setGravity(Gravity.CENTER_VERTICAL);line.setMinimumHeight(dp(76));
+            LinearLayout texts=column();texts.addView(text(label,16,INK));
+            space(texts,text(row.getValue().equals("unknown")?"Installed":row.getValue(),13,MUTED),3);
+            line.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
+            Button manage=button("Manage",false);
+            manage.setOnClickListener(v->{detailId="local:"+id;listOffset=storeScroll.getScrollY();renderDetails();select(0);detailScroll.scrollTo(0,0);});
+            line.addView(manage);catalogRows.addView(line);shown++;
+        }
         if(shown==0){String heading=!query.isEmpty()?"No matching apps":filter==1?"No installed apps":filter==2?(catalogLoading?"Checking update availability":!catalogError.isEmpty()?"Update availability unknown":"No confirmed updates"):!catalogError.isEmpty()?"Catalog unavailable":!catalogNote.isEmpty()?"No compatible catalog entries":catalogLoaded?"No apps published yet":"Catalog unavailable";String help=filter==2?"Only known installed versions can be compared with the catalog.":filter==1?"Apps reported by your head unit will appear here.":!query.isEmpty()?"Try another name or choose a different filter.":"Published apps will appear here.";if(filter==0&&query.isEmpty()&&!catalogNote.isEmpty())help=catalogNote;empty(heading,help,filter==0&&query.isEmpty()?"Refresh":null,listener::onRefreshCatalog);}
     }
     private static void applyCatalogIcon(ImageView image,CatalogRelease release){
@@ -531,91 +562,257 @@ public final class CompanionScreen {
             }
         }catch(IllegalArgumentException ignored){ /* Keep the default icon. */ }
     }
-    private void appRow(CatalogRelease release){
-        LinearLayout card=card(catalogRows);LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);ImageView image=icon(release.id.equals(CatalogRelease.AA_ID)?StoreIcon.CAR:StoreIcon.STORE,ACCENT,28);applyCatalogIcon(image,release);
-        image.setPadding(dp(10),dp(10),dp(10),dp(10));image.setBackground(shape(0xff203d38,14));heading.addView(image,new LinearLayout.LayoutParams(dp(52),dp(52)));LinearLayout texts=column();texts.setPadding(dp(12),0,0,0);TextView name=text(release.name,18,INK);name.setTypeface(null,Typeface.BOLD);texts.addView(name);TextView version=text(release.version+" \u00b7 "+release.sourceName+(release.prerelease?" \u00b7 Pre-release":""),13,MUTED);space(texts,version,4);heading.addView(texts,new LinearLayout.LayoutParams(0,-2,1));card.addView(heading);
-        String id=release.huId,current=snapshot?installed.get(id):null;String state=current==null?(snapshot?"Not installed on HU":"Installed status unavailable"):current.equals("unknown")?"Installed \u00b7 version unavailable":"Installed "+current+(updateAvailable(current,release.version)?" \u00b7 update available":"");if(release.id.equals("aa-tile"))state="Program status is not reported by this HU";
-        TextView status=text(state,13,current!=null?ACCENT:MUTED);space(card,status,12);if(release.version.equals(downloads.get(release.key())))note(card,"Verified download saved on this phone");
+    private void selectFilter(int at){
+        filter=at;storeScroll.scrollTo(0,0);searchBox.setVisibility(View.VISIBLE);renderRows();
+        if(needsInventory()&&connected&&!snapshot&&!busy)listener.onRefreshInventory();
+    }
 
-        String downloadLabel=release.version.equals(downloads.get(release.key()))?"Download again":"Download";
-        LinearLayout actions=row();
-        heading.setOnClickListener(v->appDetails(release));
-        Button details=button("Versions",false);details.setOnClickListener(v->appDetails(release));
-        AppSupport appSupport=support.get(release.id);
-        boolean supported=!storeOnly && (appSupport==null || appSupport.install);
-        if(supported&&connected){
-            Button primary=button(actionLabel(current,release.version),true);
-            primary.setEnabled(!busy&&!catalogLoading);
-            primary.setOnClickListener(v->{if(!busy)listener.onInstall(release.key());});
-            Button download=button(downloadLabel,false);download.setEnabled(!busy);download.setOnClickListener(v->{if(!busy)listener.onDownload(release.key());});
-            twoButtons(actions,details,download);space(card,actions,16);space(card,primary,8);
-        }else{
-            Button primary=button(downloadLabel,true);primary.setEnabled(!busy);primary.setOnClickListener(v->{if(!busy)listener.onDownload(release.key());});
-            twoButtons(actions,details,primary);
-            note(card,supported?"Connect over Bluetooth and refresh installed apps to install.":"Head-unit installation is not available for this app.");
-            space(card,actions,16);
+    private final class StoreList extends ScrollView {
+        float startX,startY;
+        boolean top,tracking;
+        StoreList(Activity owner){
+            super(owner);
+            setOverScrollMode(OVER_SCROLL_NEVER);
+            setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+                if(!search.hasFocus() && query.isEmpty()){
+                    if(y<oldY || y==0)searchBox.setVisibility(View.VISIBLE);
+                    else if(y>dp(60) && getChildAt(0).getHeight()>getHeight()+dp(130))searchBox.setVisibility(View.GONE);
+                }
+            });
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                top=!canScrollVertically(-1);tracking=false;startY=event.getY();startX=event.getX();
+            }
+            float dy=event.getY()-startY,dx=event.getX()-startX;
+            boolean horizontal=Math.abs(dx)>Math.abs(dy)*1.5f;
+            if(action==MotionEvent.ACTION_MOVE && !tracking && (horizontal&&Math.abs(dx)>dp(28) ||
+                    top&&!busy&&!catalogLoading&&dy>dp(16)&&Math.abs(dx)<dy)){
+                MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(cancel);cancel.recycle();tracking=true;
+            }
+            if(!tracking){super.dispatchTouchEvent(event);return true;}
+            if(action==MotionEvent.ACTION_MOVE && top&&!horizontal&&!catalogLoading){
+                pullHint.setVisibility(View.VISIBLE);
+                pullHint.setText(dy>dp(72)?"Release to refresh":"Pull to refresh");
+            }
+            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL){
+                tracking=false;
+                if(!catalogLoading)pullHint.setVisibility(View.GONE);
+                if(action==MotionEvent.ACTION_UP){
+                    if(horizontal&&Math.abs(dx)>dp(68))selectFilter(Math.min(2,Math.max(0,filter+(dx<0?1:-1))));
+                    else if(top&&dy>dp(72)&&!busy&&!catalogLoading){
+                        listener.onRefreshCatalog();
+                        if(connected&&!stale)listener.onRefreshInventory();
+                    }
+                }
+            }
+            return true;
         }
     }
+
+    private View appIcon(CatalogRelease r,int size){
+        if(!r.icon.isEmpty() || r.id.equals(CatalogRelease.AA_ID)){
+            ImageView image=icon(r.id.equals(CatalogRelease.AA_ID)?StoreIcon.CAR:StoreIcon.STORE,ACCENT,24);
+            applyCatalogIcon(image,r);
+            int pad=dp(size/5);image.setPadding(pad,pad,pad,pad);image.setBackground(shape(0xff203d38,12));
+            return image;
+        }
+        String initials="";
+        for(String word:r.name.split("\\s+"))if(!word.isEmpty()&&initials.length()<2)initials+=word.substring(0,word.offsetByCodePoints(0,1));
+        TextView badge=text(initials.toUpperCase(Locale.ROOT),size/3,INK);
+        badge.setGravity(Gravity.CENTER);badge.setTypeface(null,Typeface.BOLD);
+        int[] colors={0xff354362,0xff4a395c,0xff25505a,0xff5b4431};
+        badge.setBackground(shape(colors[Math.floorMod(r.id.hashCode(),colors.length)],12));
+        return badge;
+    }
+
+    private void appRow(CatalogRelease release){
+        String current=snapshot?installed.get(release.huId):null;
+        boolean newer=updateAvailable(current,release.version);
+        LinearLayout line=row();line.setGravity(Gravity.CENTER_VERTICAL);line.setMinimumHeight(dp(76));
+        line.setBackground(interactive(BG,8));
+        line.setOnClickListener(v->appDetails(release));
+        line.addView(appIcon(release,46),new LinearLayout.LayoutParams(dp(46),dp(46)));
+        LinearLayout labels=column();labels.setPadding(dp(12),dp(8),dp(6),dp(8));
+        TextView name=text(release.name,16,INK);name.setTypeface(null,Typeface.BOLD);
+        name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);labels.addView(name);
+        String version=current==null?release.version:newer?current+" \u2192 "+release.version:
+                "unknown".equals(current)?"Installed":current+" \u00b7 Installed";
+        if(release.prerelease)version+=" \u00b7 Beta";
+        space(labels,text(version,13,newer?ACCENT:MUTED),3);
+        line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        AppSupport available=support.get(release.id);
+        if(available!=null&&!available.install){
+            Button info=button("Info",false);info.setOnClickListener(v->appDetails(release));line.addView(info);
+        }else if(current==null || newer){
+            Button action=button(newer?"Update":"Install",false);
+            action.setTextSize(13);action.setTextColor(ACCENT);action.setBackground(interactive(0xff203d38,20));
+            action.setEnabled(!busy&&!catalogLoading);
+            action.setOnClickListener(v->requestInstall(release));
+            line.addView(action);
+        }else{
+            Button more=button("\u22ee",false);more.setTextSize(22);more.setBackground(interactive(BG,12));
+            more.setContentDescription("Manage "+release.name);
+            more.setOnClickListener(v->{
+                CompanionClient.Plugin plugin=listener.pluginState(release.huId);
+                if(plugin==null)appDetails(release);else listener.onPluginAction(plugin,null);
+            });
+            line.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        }
+        catalogRows.addView(line);
+        View divider=new View(activity);divider.setBackgroundColor(LINE);
+        catalogRows.addView(divider,new LinearLayout.LayoutParams(-1,1));
+    }
+
+    private void requestInstall(CatalogRelease r){
+        if(busy||catalogLoading)return;
+        AppSupport value=support.get(r.id);
+        if(value!=null&&!value.install){showMessage(value.reason);return;}
+        if(!connected||stale||storeOnly){
+            new AlertDialog.Builder(activity).setTitle("Install "+r.name+"?")
+                .setMessage("Connect an owner phone over Bluetooth to install version "+r.version+".")
+                .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,w)->{
+                    if(detailId==null)appDetails(r);
+                    showLab();
+                }).show();
+            return;
+        }
+        listener.onInstall(r.key());
+    }
+
     private static String actionLabel(String current,String version){
         if(current==null)return "Install";
-        if(current.equals("unknown"))return "Update";
+        if(current.equals("unknown"))return "Reinstall";
         int order=CatalogRelease.compareVersions(version,current);
         return order==0?"Reinstall":order<0?"Downgrade":"Update";
     }
 
-    private void appDetails(CatalogRelease selected){
-        List<CatalogRelease> options=new ArrayList<>();
-        List<String> labels=new ArrayList<>();
+    private void appDetails(CatalogRelease r){
+        if(detailId==null)listOffset=storeScroll.getScrollY();
+        detailId=r.id;chosen.put(r.id,r.key());
+        renderDetails();select(0);detailScroll.scrollTo(0,0);
+        if(connected&&!stale&&!snapshot&&!busy)listener.onRefreshInventory();
+    }
+    private void closeDetails(){
+        detailId=null;select(0);storeScroll.post(()->storeScroll.scrollTo(0,listOffset));
+    }
+    private void chooseVersion(List<CatalogRelease> options,CatalogRelease selected){
+        String[] labels=new String[options.size()];int active=0;
         Set<String> seen=new HashSet<>();
-        int initial=0;
-        for(CatalogRelease r:releases){
-            if(!r.id.equals(selected.id))continue;
-            if(r.key().equals(selected.key()))initial=options.size();
-            options.add(r);
-            String current=snapshot?installed.get(r.huId):null;
-            labels.add(r.version+" \u00b7 "+r.sourceName+(seen.add(r.repository)?" \u00b7 Latest":"")+
-                    (r.prerelease?" \u00b7 Pre-release":"")+(r.version.equals(current)?" \u00b7 Installed":"")+
-                    (downloads.containsKey(r.key())?" \u00b7 Offline":""));
+        for(int i=0;i<options.size();i++){
+            CatalogRelease r=options.get(i);
+            if(r.key().equals(selected.key()))active=i;
+            labels[i]=r.version+" \u00b7 "+r.sourceName+(seen.add(r.repository)?" \u00b7 Latest":"")+
+                (r.prerelease?" \u00b7 Pre-release":"")+(snapshot&&r.version.equals(installed.get(r.huId))?" \u00b7 Installed":"")+
+                (downloads.containsKey(r.key())?" \u00b7 Offline":"");
         }
-        if(options.isEmpty())return;
-        LinearLayout box=column();box.setPadding(dp(20),dp(8),dp(20),dp(12));
-        Spinner versions=new Spinner(activity);
-        ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_spinner_item,labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        versions.setAdapter(adapter);versions.setSelection(initial);
-        box.addView(versions,new LinearLayout.LayoutParams(-1,dp(52)));
-        TextView info=new TextView(activity);info.setTextIsSelectable(true);
-        space(box,info,10);
-        ScrollView scroll=new ScrollView(activity);scroll.addView(box);
-        AlertDialog dialog=new AlertDialog.Builder(activity).setTitle(selected.name).setView(scroll)
-                .setNegativeButton("Close",null).setNeutralButton("Download",null).setPositiveButton("Install",null).create();
-        dialog.show();
-        Button install=dialog.getButton(AlertDialog.BUTTON_POSITIVE),download=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
-        Runnable update=()->{
-            CatalogRelease r=options.get(versions.getSelectedItemPosition());
-            String current=snapshot?installed.get(r.huId):null;
-            AppSupport value=support.get(r.id);
-            install.setVisibility(connected&&!storeOnly&&(value==null||value.install)?View.VISIBLE:View.GONE);
-            install.setEnabled(!busy&&!catalogLoading);download.setEnabled(!busy&&!catalogLoading);
-            install.setText(actionLabel(current,r.version));
-            info.setText(r.repository+"\n"+r.id+"\nInstalled: "+(!snapshot?"not checked":current==null?"not reported":current)+
-                    (r.id.equals("aa-tile")?"\nInstalls the tile program only.":"")+
-                    (value!=null&&value.reason!=null?"\n"+value.reason:"")+
-                    (r.notes.isEmpty()?"":"\n\n"+r.notes));
-        };
-        versions.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> parent,View view,int position,long id){update.run();}
-            public void onNothingSelected(AdapterView<?> parent){}
-        });
-        update.run();
-        dialog.setOnDismissListener(d->{
-            int pos=versions.getSelectedItemPosition();
-            if(pos>=0){chosen.put(selected.id,options.get(pos).key());renderRows();}
-        });
-        install.setOnClickListener(v->{CatalogRelease r=options.get(versions.getSelectedItemPosition());dialog.dismiss();listener.onInstall(r.key());});
-        download.setOnClickListener(v->{CatalogRelease r=options.get(versions.getSelectedItemPosition());dialog.dismiss();listener.onDownload(r.key());});
+        new AlertDialog.Builder(activity).setTitle("Select version").setSingleChoiceItems(labels,active,(dialog,i)->{
+            dialog.dismiss();chosen.put(selected.id,options.get(i).key());renderDetails();
+        }).setNegativeButton("Cancel",null).show();
     }
 
+    private void renderDetails(){
+        details.removeAllViews();
+        List<CatalogRelease> options=new ArrayList<>();
+        int index=0;
+        for(CatalogRelease item:releases)if(item.id.equals(detailId)){
+            if(item.key().equals(chosen.get(detailId)))index=options.size();
+            options.add(item);
+        }
+        if(detailId.startsWith("local:")){
+            String id=detailId.substring(6);
+            space(details,text(id.equals("NbtAad")?"Android Auto":id,21,INK),6);
+            CompanionClient.Plugin local=snapshot?listener.pluginState(id):null;
+            if(local!=null){pluginControls(local);removePluginButton(local);}
+            else note(details,"Plugin information unavailable. Refresh the installed list.");
+            return;
+        }
+        if(options.isEmpty()){
+            note(details,catalogLoading?"Refreshing apps...":"This app is no longer in the catalog.");return;
+        }
+        CatalogRelease r=options.get(index);
+        String current=snapshot?installed.get(r.huId):null;
+        LinearLayout heading=row();heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(appIcon(r,62),new LinearLayout.LayoutParams(dp(62),dp(62)));
+        LinearLayout labels=column();labels.setPadding(dp(14),0,0,0);
+        TextView name=text(r.name,21,INK);name.setTypeface(null,Typeface.BOLD);labels.addView(name);
+        String publisher=r.sourceName.equalsIgnoreCase(r.name)?r.repository.split("/")[0]:r.sourceName;
+        space(labels,text(publisher,14,ACCENT),3);
+        if(current!=null)space(labels,text("unknown".equals(current)?"Installed":"Installed "+current,13,MUTED),4);
+        heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));details.addView(heading);
+        Button versions=button("Version   "+r.version+(r.prerelease?"  Beta":"")+"    \u25be",false);
+        versions.setOnClickListener(v->chooseVersion(options,r));space(details,versions,20);
+        Button install=button(actionLabel(current,r.version),true);
+        install.setEnabled(!busy&&!catalogLoading);
+        install.setOnClickListener(v->requestInstall(r));space(details,install,10);
+        CompanionClient.Plugin plugin=snapshot?listener.pluginState(r.huId):null;
+        if(plugin!=null)pluginControls(plugin);
+        else if(connected&&!stale&&!snapshot){
+            Button refresh=button("Check installed version",false);
+            refresh.setEnabled(!busy);refresh.setOnClickListener(v->listener.onRefreshInventory());space(details,refresh,10);
+        }
+        if(!r.notes.isEmpty()){
+            space(details,text("What's new",17,INK),22);
+            String summary=r.notes.replaceAll("(?m)^#{1,6}\\s+","").replace("**","").replace("\u0060","")
+                    .replaceAll("\\[([^]]+)\\]\\([^)]+\\)","$1").replaceAll("(?m)^- ","\u2022 ");
+            TextView notes=text(summary,14,MUTED);notes.setTextIsSelectable(true);
+            space(details,notes,8);
+            if(summary.length()>220 || summary.split("\n").length>5){
+                boolean expanded=r.key().equals(expandedNotes);
+                if(!expanded){notes.setMaxLines(5);notes.setEllipsize(TextUtils.TruncateAt.END);}
+                TextView more=text(expanded?"Show less":"Read more",14,ACCENT);more.setGravity(Gravity.CENTER_VERTICAL);
+                more.setMinHeight(dp(44));more.setOnClickListener(v->{expandedNotes=expanded?null:r.key();renderDetails();});
+                space(details,more,0);
+            }
+        }
+        space(details,text("Information",17,INK),18);
+        String size=android.text.format.Formatter.formatFileSize(activity,r.assetSize);
+        space(details,text(size+(r.date.isEmpty()?"":"  \u00b7  "+r.date),14,MUTED),8);
+        TextView source=text(r.repository+"  \u2197",14,ACCENT);
+        source.setMinHeight(dp(44));source.setGravity(Gravity.CENTER_VERTICAL);
+        source.setOnClickListener(v->{
+            String url=r.downloadUrl.substring(0,r.downloadUrl.lastIndexOf('/')).replace("/releases/download/","/releases/tag/");
+            try{activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)));}
+            catch(android.content.ActivityNotFoundException e){showMessage("No browser available.");}
+        });
+        space(details,source,0);
+        Button download=button(downloads.containsKey(r.key())?"Saved for offline use":"Download for offline use",false);
+        download.setEnabled(!busy&&!catalogLoading&&!downloads.containsKey(r.key()));
+        download.setOnClickListener(v->listener.onDownload(r.key()));space(details,download,12);
+        if(plugin!=null)removePluginButton(plugin);
+    }
+
+    private void pluginControls(CompanionClient.Plugin plugin){
+            LinearLayout manage=section(details,"HEAD UNIT","Manage");
+            if(plugin.kind()!=3&&plugin.autostart()<2){
+                CheckBox auto=autostartCheck("Autostart",enabled->listener.onPluginAction(plugin,enabled?"auto-on":"auto-off"));
+                auto.setText("Autostart");auto.setChecked(plugin.autostart()==1);auto.setEnabled(!busy);
+                space(manage,auto,4);
+            }
+            if(plugin.source()==0&&plugin.enabled()==1){
+                LinearLayout actions=row();
+                Button start=button("Start",false),stop=button("Stop",false);
+                start.setEnabled(!busy);stop.setEnabled(!busy);
+                start.setOnClickListener(v->listener.onPluginAction(plugin,"start"));
+                stop.setOnClickListener(v->listener.onPluginAction(plugin,"stop"));
+                twoButtons(actions,start,stop);space(manage,actions,6);
+            }
+            if(plugin.enabled()<2){
+                Button enable=button(plugin.enabled()==1?"Disable":"Enable",false);
+                enable.setEnabled(!busy);
+                enable.setOnClickListener(v->listener.onPluginAction(plugin,plugin.enabled()==1?"disable":"enable"));
+                space(manage,enable,8);
+            }
+    }
+
+    private void removePluginButton(CompanionClient.Plugin plugin){
+        if(plugin!=null&&plugin.enabled()<2){
+            Button remove=button("Uninstall",false);danger(remove);remove.setEnabled(!busy);
+            remove.setOnClickListener(v->listener.onPluginAction(plugin,"remove"));space(details,remove,12);
+        }
+    }
     private void empty(String heading,String detail,String action,Runnable callback){LinearLayout empty=column();empty.setGravity(Gravity.CENTER);empty.setPadding(dp(12),dp(38),dp(12),dp(34));ImageView icon=icon(StoreIcon.STORE,MUTED,38);empty.addView(icon,new LinearLayout.LayoutParams(dp(40),dp(40)));TextView h=text(heading,20,INK);h.setTypeface(null,Typeface.BOLD);h.setGravity(Gravity.CENTER);space(empty,h,18);TextView description=text(detail,14,MUTED);description.setGravity(Gravity.CENTER);description.setLineSpacing(dp(3),1);space(empty,description,8);        if(action!=null){Button button=button(action,false);button.setEnabled(!busy&&(!action.equals("Refresh")||!catalogLoading));button.setOnClickListener(v->{if(callback!=null)callback.run();});space(empty,button,18);}catalogRows.addView(empty);}
     private boolean canInstallBluetooth(){return connected&&(!reviewRequired||reviewOverBluetooth);}
     private AlertDialog confirmUpdate(String name,Runnable action){
@@ -634,15 +831,14 @@ public final class CompanionScreen {
         return null;
     }
     private boolean connectingEnet,listening,ethernet;
-    private String previousRoute="";
     private int agentPid=-1;
     void setRouteAction(boolean connecting,boolean waiting,boolean cable,String previous){
-        connectingEnet=connecting;listening=waiting;ethernet=cable;previousRoute=previous;
+        connectingEnet=connecting;listening=waiting;ethernet=cable;
         updateEnabled();updateConnectionCard();
     }
     private void updateEnabled(){
         if(exportKey!=null){exportKey.setEnabled(connected&&!busy&&!storeOnly);importKey.setEnabled(connected&&!busy&&storeOnly);}
-        if(refreshButton==null)return;refreshButton.setEnabled(!catalogLoading);inventoryButton.setVisibility(connected?View.VISIBLE:View.GONE);inventoryButton.setEnabled(!busy&&connected);
+        if(catalogRows==null)return;
         tetherSettings.setEnabled(!busy);
         connectHu.setEnabled(!busy||connectingEnet);
         connectHu.setText(connectingEnet?"Cancel":enetConnected?"Disconnect ENET":ethernet?"Connect ENET":
@@ -709,14 +905,11 @@ public final class CompanionScreen {
             if(openingManage && huLinked() && !busy)listener.onReadHuOverview();
         });b.setContentDescription(label+" tab");return b;}
     private void updateConnectionCard(){
-        routeBadge.setText(enetConnected?"ENET":connected?"Bluetooth":connectingEnet||listening?"Connecting\u2026":"Offline");
-        routeBadge.setTextColor(huLinked()?ACCENT:MUTED);
-        routeBadge.setContentDescription("Connection \u00b7 "+routeBadge.getText()+". Open Connect");
-        routeBadge.setVisibility(compact?View.GONE:View.VISIBLE);
-        connectionText.setText(enetConnected?"Connected \u00b7 ENET":connected?"Connected \u00b7 Bluetooth":connectingEnet||listening?"Connecting\u2026":"Disconnected");
-        connectionText.setTextColor(huLinked()?ACCENT:INK);
-        connectionDetail.setText(enetConnected&&connected?"Bluetooth ready":!huLinked()&&!previousRoute.isEmpty()?"Last connection \u00b7 "+previousRoute:"");
-        connectionDetail.setVisibility(connectionDetail.length()==0?View.GONE:View.VISIBLE);
+        routeBadge.setText(enetConnected?"ENET":connected?"Bluetooth":connectingEnet||listening?"Connecting\u2026":"Connect");
+        routeBadge.setTextColor(huLinked()?ACCENT:INK);
+        routeBadge.setBackground(interactive(huLinked()?0xff203d38:FIELD,18));
+        routeBadge.setContentDescription(routeBadge.getText()+". Open Connect");
+        routeBadge.setVisibility(tab!=0&&compact?View.GONE:View.VISIBLE);
     }
     private void tabAppearance(Button b,boolean selected,int icon){if(b==null)return;b.setBackground(interactive(selected?0xff293b38:SURFACE,8));b.setTextColor(selected?ACCENT:MUTED);StoreIcon drawable=new StoreIcon(icon,selected?ACCENT:MUTED);drawable.setBounds(0,0,dp(22),dp(22));b.setCompoundDrawables(null,compact?null:drawable,null,null);b.setCompoundDrawablePadding(dp(4));b.setSelected(selected);}
     private LinearLayout card(LinearLayout parent){LinearLayout c=column();int padding=dp(compact?12:16);c.setPadding(padding,padding,padding,padding);GradientDrawable bg=shape(SURFACE,12);bg.setStroke(dp(1),LINE);c.setBackground(bg);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(compact?8:12);parent.addView(c,p);return c;}

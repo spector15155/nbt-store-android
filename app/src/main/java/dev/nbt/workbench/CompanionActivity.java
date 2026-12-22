@@ -340,7 +340,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try{
                 List<CatalogRelease> latest=session.catalog.load(new File(getFilesDir(),"repository-cache"),repositories(),refresh);
                 session.sessionLog.record("CATALOG","Release catalog refreshed",session.catalog.refreshSummary());
-                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools в†’ Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
+                session.catalogNote=session.catalog.missingSource()?"Some apps are unavailable. Refresh to try again.":session.catalog.refreshSummary().startsWith("Offline cache:")?"Showing saved catalog. Refresh when online.":session.catalog.hasRejectedReleases()?"Some versions are incompatible or missing metadata. See Tools РІвЂ вЂ™ Repositories.":"";session.releases=new ArrayList<>(latest);session.catalogLoaded=true;session.catalogFailed=false;
                 session.downloads.clear();
                 for(CatalogRelease release:latest){File cached=new File(getFilesDir(),"catalog-cache/"+release.cacheName());if(cached.isFile()&&cached.length()==release.assetSize&&sha256(cached).equals(release.assetDigest))session.downloads.put(release.key(),release.version);}
             }catch(Exception error){
@@ -1060,6 +1060,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.sessionLog.record("BLUETOOTH","Plugin",plugin.id()+" source="+plugin.source()+" version="+plugin.version()+" enabled="+plugin.enabled()+" autostart="+plugin.autostart());
             }
             if(manage)postCurrent(owner->owner.showPlugins(connection,current.storeDigest(),fresh));
+            session.pluginList=fresh;session.pluginLink=connection;session.pluginKit=current.storeDigest();
             session.inventoryConfirmed=fresh.omitted()==0; session.inventory=session.inventoryConfirmed?Map.copyOf(versions):Map.of();
             session.status=current;
             main.post(()->{
@@ -1093,7 +1094,27 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             .setItems(rows.toArray(new String[0]),(dialog,index)->pluginMenu(link,kit,list.plugins().get(index)))
             .setNegativeButton("Close",null).show();
     }
+    @Override public CompanionClient.Plugin pluginState(String id){
+        CompanionClient.Inventory list=session.pluginList;
+        if(!session.inventoryConfirmed || list==null || session.pluginLink!=session.bluetooth)return null;
+        CompanionClient.Plugin fallback=null;
+        for(CompanionClient.Plugin p:list.plugins())if(p.id().equals(id)){
+            if(p.source()==0)return p;
+            fallback=p;
+        }
+        return fallback;
+    }
+    @Override public void onPluginAction(CompanionClient.Plugin plugin,String action){
+        if(pluginState(plugin.id())!=plugin || session.pluginLink==null || session.taskBusy){
+            screen.showMessage("Refresh installed apps before changing this plugin.");return;
+        }
+        pluginMenu(session.pluginLink,session.pluginKit,plugin,action);
+    }
+
     private void pluginMenu(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin){
+        pluginMenu(link,kit,plugin,null);
+    }
+    private void pluginMenu(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String requested){
         if(link!=session.bluetooth || !link.isConnected())return;
         if(HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
             screen.showMessage("Update the Bluetooth agent to manage plugins.");return;
@@ -1113,15 +1134,20 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         if(plugin.enabled()<2)options.put("Remove plugin","remove");
         if(options.isEmpty()){screen.showMessage("Plugin state unavailable. Refresh the list.");return;}
+        if(requested!=null){
+            if(options.containsValue(requested))confirmPluginAction(link,kit,plugin,requested);
+            else screen.showMessage("This action is unavailable for this plugin.");
+            return;
+        }
         String[] labels=options.keySet().toArray(new String[0]);
-        new AlertDialog.Builder(this).setTitle(pluginName(plugin)).setItems(labels,(d,i)->{
-            String action=options.get(labels[i]);
-            Runnable apply=()->applyPlugin(link,kit,plugin,action);
-            if(!"remove".equals(action)){apply.run();return;}
-            new AlertDialog.Builder(this).setTitle("Remove "+pluginName(plugin)+"?")
-                .setMessage(plugin.kind()==3?"Remove the installed package files? Stop the plugin first.":"Move the plugin folder to a backup on this HU? Separate programs and settings will be kept.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,w)->apply.run()).show();
-        }).setNegativeButton("Cancel",null).show();
+        new AlertDialog.Builder(this).setTitle(pluginName(plugin)).setItems(labels,(d,i)->
+            confirmPluginAction(link,kit,plugin,options.get(labels[i]))).setNegativeButton("Cancel",null).show();
+    }
+    private void confirmPluginAction(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String action){
+        if(!"remove".equals(action)){applyPlugin(link,kit,plugin,action);return;}
+        new AlertDialog.Builder(this).setTitle("Remove "+pluginName(plugin)+"?")
+            .setMessage(plugin.kind()==3?"Remove the installed package files? Stop the plugin first.":"Move the plugin folder to a backup on this HU? Separate programs and settings will be kept.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,w)->applyPlugin(link,kit,plugin,action)).show();
     }
     private void applyPlugin(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String action){
         if(link!=session.bluetooth || !link.isConnected() || session.taskBusy)return;
@@ -1137,6 +1163,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         for(var row:updated.plugins()){
                             if(row.source()==0)versions.put(row.id(),row.version());else versions.putIfAbsent(row.id(),row.version());
                         }
+                        session.pluginList=updated;session.pluginLink=link;session.pluginKit=kit;
                         session.inventory=Map.copyOf(versions);session.inventoryConfirmed=true;
                         postCurrent(owner->{if(link==session.bluetooth)owner.screen.showInventory(session.inventory,true);});
                     }

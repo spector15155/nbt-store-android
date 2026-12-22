@@ -238,6 +238,7 @@ final class CatalogRepository {
                 }
             }
         }
+        metadata.put("released",row.optString("published_at",""));
         add(result,s,metadata,url,size,digest,tag,row.optString("body",""),row.optBoolean("prerelease"));
     }
 
@@ -255,6 +256,8 @@ final class CatalogRepository {
                 !id.matches("[a-z0-9][a-z0-9._-]{0,62}")|| !version.matches("[0-9A-Za-z][0-9A-Za-z._-]{0,39}")||
                 name.isEmpty()||name.length()>100||name.matches("(?s).*\\p{Cntrl}.*"))throw bad("Invalid package metadata");
         CatalogRelease r=new CatalogRelease(source,id,name,version,tag,size,digest,url,notes,prerelease,m.optString("huId",id));
+        String date=m.optString("released","");
+        if(date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}.*"))r.date=date.substring(0,10);
         String icon=m.optString("icon","");
         if(icon.startsWith("data:image/png;base64,") && icon.length()<=65536)r.icon=icon.substring(22);
         out.putIfAbsent(source.location+"|"+id+"|"+version,r);

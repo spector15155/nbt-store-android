@@ -56,12 +56,12 @@ final class CompanionUiCheck {
                 android.app.AlertDialog add=screen.openLocalPackage();
                 require(add!=null&&add.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText().toString().contains(".nbtpkg"),"Package chooser missing");
                 add.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
-                screen.setStoreKit("Bundled store 0.1.9-dev");screen.setEnetStatus(true,"ENET connected Р вЂ™Р’В· fixture");
+                screen.setStoreKit("Bundled store 0.1.9-dev");screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
                 screen.setAppSupport("aa",false,false,"Installing this app on the head unit is not available yet.");screen.showCatalog(Collections.singletonList(app),null,false);
                 require(button(field(screen,"catalogRows"),"Install")==null,"ENET alone must not offer app installation");
                 screen.setConnection("Fixture Bluetooth",true,false);screen.showInventory(Collections.singletonMap("NbtAad","1.1.0"),true);
                 require(button(field(screen,"catalogRows"),"Update")==null,"Unsupported apps must not offer Update");
-                require(button(field(screen,"catalogRows"),"Download").isEnabled(),"Downloads must remain available");
+                require(button(field(screen,"catalogRows"),"Info")!=null,"Unavailable apps must show Info");
             });
             save(test,screen,directory,"store");
             test.runOnMainSync(()->{
@@ -76,7 +76,7 @@ final class CompanionUiCheck {
             });
             save(test,screen,directory,"install-disconnected");
             test.runOnMainSync(()->{
-                screen.setEnetStatus(true,"ENET connected Р вЂ™Р’В· fixture");
+                screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
                 Button install=button(screen.getView(),"Install / update store");
                 require(install.isEnabled(),"Install must stay accessible with ENET");
                 android.widget.CheckBox store=(android.widget.CheckBox)field(screen,"storeAutostart");
@@ -107,7 +107,7 @@ final class CompanionUiCheck {
                 require(store.isEnabled()&&store.isChecked(),"Store autostart should be available over Bluetooth");
                 install.performClick();
                 require(calls.getOrDefault("onUpdateStore",0)==1,"Bluetooth-only install did not dispatch");
-                screen.setEnetStatus(true,"ENET connected Р вЂ™Р’В· fixture");
+                screen.setEnetStatus(true,"ENET connected Р В РІР‚в„ўР вЂ™Р’В· fixture");
                 android.app.AlertDialog route=screen.requestStoreInstall();
                 require(route!=null&&route.getListView().getCount()==2,"Both connections should be offered");
                 route.dismiss();
@@ -144,7 +144,7 @@ final class CompanionUiCheck {
             test.runOnMainSync(screen::showLab);save(test,screen,directory,"bluetooth");
             test.runOnMainSync(()->{screen.showInstall();View action=(View)field(screen,"installAgent");action.requestRectangleOnScreen(new android.graphics.Rect(0,0,action.getWidth(),action.getHeight()),true);});save(test,screen,directory,"bluetooth-agent");
             test.runOnMainSync(screen::showDebug);save(test,screen,directory,"tools");
-            test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto Р вЂ™Р’В· 42%");require(!button(field(screen,"catalogRows"),"Download").isEnabled(),"Busy downloads must not run twice");});
+            test.runOnMainSync(()->{screen.showCatalogScreen();screen.setBusy(true,"Downloading Android Auto Р В РІР‚в„ўР вЂ™Р’В· 42%");require(button(field(screen,"catalogRows"),"Download")==null,"Offline downloads belong in details");});
             save(test,screen,directory,"store-busy");
             require(calls.getOrDefault("onSaveDiagnostics",0)==1,"Diagnostics export callback is not wired");
             require(calls.getOrDefault("onPickNbtpkg",0)==1,"Package callback missing");

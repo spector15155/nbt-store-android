@@ -54,6 +54,9 @@ final class CompanionSession {
     volatile AndroidRelease androidRelease;
     volatile String androidNote="";
     volatile boolean openInstaller;
+    volatile CompanionClient.Inventory pluginList;
+    volatile BluetoothCompanion pluginLink;
+    volatile String pluginKit="";
     CatalogRepository catalog;
     volatile String catalogRefresh;
     SessionLog sessionLog;

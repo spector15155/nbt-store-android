@@ -5,7 +5,7 @@ import java.util.*;
 public final class CatalogRelease {
     static final String AA_ID="com.github.sq00ky.android-auto";
     final String repository,sourceName,id,name,version,tag,assetDigest,downloadUrl,notes,huId;
-    String icon="";
+    String icon="",date="";
     final long assetSize;
     final boolean prerelease;
 
