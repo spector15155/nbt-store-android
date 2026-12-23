@@ -2162,15 +2162,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
     @Override public Object onRetainNonConfigurationInstance(){session.navigation=screen.saveNavigation();return session;}
     private void postCurrent(java.util.function.Consumer<CompanionActivity> action){main.post(()->{CompanionActivity current=session.owner.get();if(current!=null&&!current.isDestroyed()&&!current.isFinishing())action.accept(current);});}
-    private void closeBluetooth() {
+    private void closeBluetooth(){closeBluetooth(false);}
+    private void closeBluetooth(boolean notifyAgent) {
         BluetoothCompanion old=session.bluetooth; session.bluetooth=null; session.status=null;
         session.bluetoothOverviewRead=false;
         session.bluetoothOverview=HuOverview.empty();
-        if(old!=null)old.close();
+        if(old!=null){if(notifyAgent)old.disconnect();else old.close();}
     }
 
     private void markDisconnected(String message) {
-        closeBluetooth(); session.inventoryConfirmed=false; session.inventory=Map.of();
+        closeBluetooth(true); session.inventoryConfirmed=false; session.inventory=Map.of();
         postCurrent(current->{current.renderSession();if(message!=null&&!message.isEmpty())current.screen.showMessage(message);});
     }
 

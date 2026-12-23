@@ -45,6 +45,9 @@ final class CompanionClient implements AutoCloseable {
         if(!session.equals(remote) || !firmware.matches("[0-9a-f]{64}") || !kit.matches("[0-9a-f]{64}|"))throw new IOException("Unexpected HU identity");
         return new Status(remote,firmware,remaining,kit,pid,mapping,mutations);
     }
+    void endSession()throws IOException{
+        if(pingSupported)request(CompanionProtocol.PING,new CompanionProtocol.Fields().text("disconnect")).end();
+    }
     void ping()throws IOException{
         if(pingSupported)request(CompanionProtocol.PING,new CompanionProtocol.Fields()).end();
     }

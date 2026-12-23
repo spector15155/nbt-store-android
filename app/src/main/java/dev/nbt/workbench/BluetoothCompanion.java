@@ -247,6 +247,19 @@ final class BluetoothCompanion implements AutoCloseable {
     CompanionClient client(){return client;}
     boolean isConnected(){return !closed.get() && socket.isConnected();}
     private static byte[] hex(String value){byte[] bytes=new byte[32];for(int i=0;i<bytes.length;i++)bytes[i]=(byte)Integer.parseInt(value.substring(i*2,i*2+2),16);return bytes;}
+    void disconnect(){
+        if(closed.get() || client==null){close();return;}
+        try{
+            timer.schedule(this::close,1500,TimeUnit.MILLISECONDS);
+            Thread end=new Thread(()->{
+                try{call(()->{client.endSession();return null;},1200);}
+                catch(Exception ignored){/* Older agents only accept empty pings. */}
+                finally{close();}
+            },"companion-disconnect");
+            end.setDaemon(true);
+            end.start();
+        }catch(RejectedExecutionException closedTimer){close();}
+    }
     @Override public void close(){
         if(!closed.compareAndSet(false,true))return;
         // Closing the underlying Bluetooth socket unblocks read/connect even if

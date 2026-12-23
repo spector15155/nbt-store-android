@@ -116,6 +116,7 @@ class CompanionClient {
    static class ReplyException extends java.io.IOException {}
  CompanionClient(java.io.InputStream in,java.io.OutputStream out,AutoCloseable socket,String session){}
  static class Status {} 
+ void endSession(){}
  Status status(){return new Status();}
 }''',
 }
