@@ -56,9 +56,13 @@ final class CompanionClient implements AutoCloseable {
     private Inventory decodeInventory(CompanionProtocol.Reader r)throws IOException{
         int count=r.count(32),omitted=r.count(4096);List<Plugin> plugins=new ArrayList<>();Set<String> keys=new HashSet<>();
         for(int i=0;i<count;i++){
-            String id=r.text(40),version=r.text(73);
+            String id=r.text(64),version=r.text(73);
             int enabled=r.count(2),autostart=r.count(2),kind=r.count(4),source=r.count(2);
-            if(!id.matches("NbtAad|Npm(?!Manager)[A-Za-z0-9]+") || source==1 || (kind!=0 && kind!=3 && kind!=4) || !keys.add(source+":"+id))throw new IOException("Unexpected/protected inventory row");
+            boolean program=source==1 && kind==2 && enabled==2 && autostart==2 &&
+                    id.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,63}") && !id.startsWith("NpmManager") && !id.equals("NbtAad");
+            boolean plugin=source!=1 && id.length()<=40 && id.matches("NbtAad|Npm(?!Manager)[A-Za-z0-9]+") &&
+                    (kind==0 || kind==3 || kind==4);
+            if(!(program||plugin) || !keys.add(source+":"+id))throw new IOException("Unexpected/protected inventory row");
             plugins.add(new Plugin(id,version,enabled,autostart,kind,source));
         }
         r.end();return new Inventory(List.copyOf(plugins),omitted);
@@ -66,16 +70,26 @@ final class CompanionClient implements AutoCloseable {
     private static CompanionProtocol.Fields identity(Offer o)throws IOException{return new CompanionProtocol.Fields().text(o.operation()).text(o.digest()).number(o.size()).text(o.kind()).text(o.app()).text(o.version());}
     int offer(Offer o)throws IOException{var r=request(CompanionProtocol.OFFER,identity(o));int offset=r.count(o.size());r.end();return offset;}
     void transfer(Offer o,File archive,Consumer<Integer> progress)throws IOException{
-        if(archive.length()!=o.size())throw new IOException("Archive changed");int position=offer(o);progress.accept(position);
+        if(archive.length()!=o.size())throw new IOException("Archive changed");int position=-1;
+        String stage="offer";
+        try{
+        position=offer(o);progress.accept(position);
+        stage="transfer";
         try(RandomAccessFile file=new RandomAccessFile(archive,"r")){
-            file.seek(position);byte[] data=new byte[CompanionProtocol.MAX_CHUNK];
+            file.seek(position);byte[] data=new byte[Math.min(8192,CompanionProtocol.MAX_CHUNK)];
             while(position<o.size()){
                 int n=file.read(data,0,Math.min(data.length,o.size()-position));if(n<=0)throw new EOFException("Archive shortened");
                 var fields=identity(o).number(position).bytes(Arrays.copyOf(data,n));var r=request(CompanionProtocol.CHUNK,fields);int confirmed=r.count(o.size());r.end();
                 if(confirmed!=position+n)throw new IOException("Unexpected transfer offset");position=confirmed;progress.accept(position);
             }
         }
+        stage="verification";
         var r=request(CompanionProtocol.VERIFY,identity(o));r.end();
+        }catch(ReplyException refused){throw refused;}
+        catch(IOException interrupted){
+            throw new IOException(o.app()+" "+stage+" failed at "+Math.max(0,position)+" of "+o.size()+
+                    " bytes ("+interrupted.getClass().getSimpleName()+"). Tap Install or Update again.",interrupted);
+        }
     }
     String commit(Offer o)throws IOException{var r=request(CompanionProtocol.COMMIT,identity(o));String state=r.message(8192);r.end();return state;}
     String operation(Offer o)throws IOException{var r=request(CompanionProtocol.OPERATION,identity(o));String state=r.message(8192);r.end();return state;}

@@ -843,7 +843,7 @@ public final class CompanionScreen {
                 if(r==null || item.action.equals("Info")){line.performClick();return;}
                 if(item.action.equals("Manage")){
                     CompanionClient.Plugin plugin=listener.pluginState(r.huId);
-                    if(plugin==null)appDetails(r);else listener.onPluginAction(plugin,null);
+                    if(plugin==null || plugin.kind()==2)appDetails(r);else listener.onPluginAction(plugin,null);
                 }else if(!catalogLoading)requestInstall(r);
             });
         }
@@ -970,6 +970,7 @@ public final class CompanionScreen {
     }
 
     private void pluginControls(CompanionClient.Plugin plugin){
+            if(plugin.kind()==2){note(details,"Installed program. Running state is not reported by the head unit.");return;}
             LinearLayout manage=section(details,"HEAD UNIT","Manage");
             if(plugin.kind()!=3&&plugin.autostart()<2){
                 Switch auto=autostartCheck("Autostart",enabled->listener.onPluginAction(plugin,enabled?"auto-on":"auto-off"));
@@ -993,6 +994,7 @@ public final class CompanionScreen {
     }
 
     private void removePluginButton(CompanionClient.Plugin plugin){
+        if(plugin.kind()==2)return;
         if(plugin!=null&&plugin.enabled()<2){
             Button remove=button("Uninstall",false);danger(remove);remove.setEnabled(!busy);
             remove.setOnClickListener(v->listener.onPluginAction(plugin,"remove"));space(details,remove,12);
@@ -1062,7 +1064,7 @@ public final class CompanionScreen {
         boolean fetchStore=remote&&upgradeStore,fetchAgent=remote&&upgradeAgent&&!storeOnly&&enrolled;
         boolean installAvailable=enetConnected||canInstallBluetooth();
         boolean installed=installAvailable&&!reviewRequired&&!installedStoreVersion.isEmpty();
-        installStore.setText(fetchStore?"Update":reviewRequired?"Resume":installed?"Installed":storeUnknown?"Refresh":
+        installStore.setText(fetchStore?"Update":reviewRequired?(storePresent?"Update":"Install"):installed?"Installed":storeUnknown?"Refresh":
                 storeNewer?"Newer version":storePresent?"Update":"Install");
         startAgent.setVisibility(!storeOnly && enetConnected && (agentCurrent || agentNewer) && enrolled?View.VISIBLE:View.GONE);
         startAgent.setText(enetConnected && agentPid>0 && enrolled?"Restart":"Start");
@@ -1070,8 +1072,7 @@ public final class CompanionScreen {
         installAgent.setText(fetchAgent?"Update":NativeRelease.current()==null?"Install":agentUnknown?"Refresh":agentNewer?"Newer version":agentCurrent && enrolled?"Installed":
                 agentCurrent?"Connect":agentPresent?(enetConnected||supportsAgentUpdate?"Update":"Use ENET"):"Install");
         installStore.setEnabled(!busy && (fetchStore || installAvailable && !installed && (!storeNewer || reviewRequired)));
-        String installNote=reviewRequired?"Recovery required. Resume checks the last operation first.":
-                !installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
+        String installNote=reviewRequired||!installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
         if(connected&&!enetConnected&&storeOnly)installNote="Store access only. Import the owner key in Tools to update the agent.";
         else if(connected&&!enetConnected&&agentPresent&&!agentUnknown&&!agentCurrent&&!agentNewer&&
                 NativeRelease.current()!=null && (!supportsAgentUpdate||!enrolled))

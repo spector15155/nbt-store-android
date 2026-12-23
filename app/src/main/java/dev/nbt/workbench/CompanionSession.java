@@ -74,7 +74,7 @@ final class CompanionSession {
     String storeVersion;
     NbtpkgArchive.Verified nbtpkg,catalogInstall;
     BluetoothCompanion catalogLink;
-    boolean refreshPluginsAfterCommit;
+    volatile CompanionClient.Offer refreshPluginsAfterCommit;
     volatile boolean openVerifiedPackage;
 
 }

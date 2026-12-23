@@ -15,7 +15,7 @@ final class StoreLifecycle {
         if(reply.exitCode()!=0)return new RemovalCheck("",failure(reply.stderr(),"Could not verify removal readiness."));
         String[] fields=reply.output().trim().split("\\r?\\n");
         if(fields.length!=2||!fields[0].equals("NBTPM-STORE-REMOVAL-READY-1")||!fields[1].matches("[0-9a-f]{64}"))throw new IOException("Invalid removal check response");
-        return new RemovalCheck(fields[1],"Store is ready to remove. Autostart is off and the library is unloaded.");
+        return new RemovalCheck(fields[1],"Store is ready to remove. The library is unloaded.");
     }
     static Result checkReceipt(SshClient ssh,TransportProbeBinary.Verified binary,String nonce,String action,String operation,String kit,Consumer<String> record)throws Exception{
         SshClient.Result reply=query(ssh,binary,nonce,Query.RECEIPT,operation,action,record);

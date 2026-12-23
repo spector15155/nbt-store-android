@@ -86,6 +86,26 @@ final class InlineHu {
         if(bundle==null){show("The bundled store kit is not ready.");return;}
         session.managerBundle=bundle;
         StoreOperationState previous=journal.read();
+        if(previous.phase==StoreOperationState.Phase.FILES_CHECKED_START_UNKNOWN &&
+                StoreReviewTarget.canAssociate(previous,target(),false)){
+            readOverview(info->{
+                if(!previous.encode().equals(journal.read().encode())||session.managerBundle!=bundle||
+                        !StoreReviewTarget.canAssociate(previous,target(),false)){show("Store state changed. Try again.");return;}
+                try{
+                    if(info.storeAbsent()){
+                        journal.confirmedRemoval(previous,ManagerSetup.newOperation(),previous.kit,target());
+                        installConfirmed();
+                    }else if(previous.kit.equals(info.storeKit()) && info.managerState().equals("running")){
+                        journal.save(previous.with(StoreOperationState.Phase.COMPLETE));
+                        if(bundle.digest().equals(previous.kit)){show("Store is installed and running.");afterChange.run();}
+                        else installConfirmed();
+                    }else if(previous.kit.equals(info.storeKit()) && bundle.digest().equals(previous.kit)){
+                        startInstalledConfirmed(false);
+                    }else review(bundle,false,()->{if(!journal.read().blocksInstall())installConfirmed();});
+                }catch(IOException error){show(error.getMessage());}
+            });
+            return;
+        }
         if(previous.blocksInstall() && !canRecoverPreparation(previous,bundle,target())){
             review(bundle,false,()->{if(!journal.read().blocksInstall())installConfirmed();});
             return;
@@ -109,17 +129,21 @@ final class InlineHu {
     }
     void removeStoreFiles(){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        lifecycleJournal.awaitRemoval(target(),true);
-        checkRemoval(true);
+        long generation=ssh.generation();
+        String current=target();
+        new StoreSheet(activity).setTitle("Remove Store?")
+            .setMessage("Store will stop and its files and startup setting will be removed. Plugins and the Bluetooth agent stay installed.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Remove",(d,w)->checkRemoval(generation,current)).show();
     }
-    private void checkRemoval(boolean interactive){
-        long generation=ssh.generation();String target=target();
+    private void checkRemoval(long generation,String target){
+        if(session.busy||generation!=ssh.generation()||!target.equals(target())){show("ENET changed. Try again.");return;}
         StoreLifecycle.RemovalCheck[] result={null};
         session.removalReadiness="";
         run("Checking store removal readiness",()->{
             TransportProbeBinary.Verified lifecycle=lifecycleAsset();
             result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
-            if(interactive && result[0].detail().startsWith("PM036: Store is loaded.")){
+            if(result[0].detail().startsWith("PM036: Store is loaded.")){
                 if(generation!=ssh.generation() || !target.equals(target()))
                     throw new IOException("ENET changed before stopping Store.");
                 TransportProbeBinary.Verified unload=TransportProbeBinary.load(
@@ -132,21 +156,9 @@ final class InlineHu {
                 result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
             }
             session.removalReadiness=result[0].detail();
-            return result[0].detail();
-        },()->{
-            if(!interactive || generation!=ssh.generation() || !target.equals(target()) || result[0]==null)return;
-            if(!result[0].ready()){
-                if(result[0].detail().contains("Disable store autostart"))new StoreSheet(activity)
-                    .setTitle("Turn off Store autostart?").setMessage("Switch to a standard iDrive screen. Store will stop before you confirm file deletion.")
-                    .setNegativeButton("Close",null).setPositiveButton("Disable and continue",(d,w)->lifecycle("disable",generation,target,SystemClock.elapsedRealtime()+60_000)).show();
-                return;
-            }
-            long expires=SystemClock.elapsedRealtime()+60_000;
-            new StoreSheet(activity).setTitle("Delete store files?")
-                .setMessage("Deletes the five Manager UI files and four helper files. Other plugins stay installed. Operation history and other metadata are archived.")
-                .setNegativeButton("Cancel",(d,w)->lifecycleJournal.awaitRemoval(target,false))
-                .setPositiveButton("Delete store files",(d,w)->lifecycle("remove",generation,target,expires,result[0].kit())).show();
-        });
+            if(!result[0].ready())throw new IOException(result[0].detail());
+            return null;
+        },()->lifecycle("remove",generation,target,SystemClock.elapsedRealtime()+60_000,result[0].kit()));
     }
     boolean checkPendingLifecycle(Runnable refresh){
         String target=target();
@@ -197,7 +209,7 @@ final class InlineHu {
             StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,removalKit,this::show,this::recordLifecycle);
             finishLifecycle(target,pending,result);
             return result.summary();
-        },()->{if(action.equals("disable")&&target.equals(target())&&lifecycleJournal.awaitingRemoval(target))checkRemoval(true);else afterChange.run();});
+        },afterChange);
     }
 
     void startAgent(String enrollment,boolean restart,Runnable ready){
