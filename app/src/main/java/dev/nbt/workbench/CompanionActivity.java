@@ -1360,17 +1360,20 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(syncingStore || session.pausedAt!=0 || session.taskBusy || session.task.snapshot().busy()
                 || link==null || !link.isConnected() || screen.selectedTab()!=0)return;
         final int revision=foregroundRevision;
+        // Passive refresh only needs the plugin snapshot. Status verifies the
+        // full kit and inspects HMI mappings, so leave it to explicit actions.
+        final CompanionClient.Status known=session.status;
         syncingStore=true;
         worker.execute(()->{
             try{
                 if(session.bluetooth!=link || session.task.snapshot().busy())return;
-                CompanionClient.Status status=link.call(()->link.client().status(),15000);
+                CompanionClient.Status status=known!=null?known:link.call(()->link.client().status(),15000);
                 CompanionClient.Inventory fresh=link.call(()->link.client().inventory(),15000);
                 main.post(()->{
                     if(revision!=foregroundRevision || session.owner.get()!=this || session.bluetooth!=link ||
                             !link.isConnected() || session.task.snapshot().busy() || screen.selectedTab()!=0)return;
                     boolean changed=!fresh.equals(session.pluginList);
-                    session.status=status;
+                    if(session.status==null)session.status=status;
                     session.pluginList=fresh;session.pluginLink=link;session.pluginKit=status.storeDigest();
                     session.inventoryConfirmed=fresh.omitted()==0;
                     session.inventory=session.inventoryConfirmed?pluginVersions(fresh):Map.of();

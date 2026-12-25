@@ -172,7 +172,7 @@ public class ListenerDriver {
    BluetoothServerSocket persistent=BluetoothCompanion.prepareListening(context);
    Future<BluetoothCompanion> durable=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,null));waiting(persistent);
    ok(!durable.isDone()&&!persistent.closed,"installed listener was closed by a lease deadline");
-   persistent.offer(new BluetoothSocket());durable.get(2,TimeUnit.SECONDS).close();
+   persistent.offer(new BluetoothSocket());durable.get(5,TimeUnit.SECONDS).close();
    ok(!persistent.closed,"installed SDP service disappeared after connection");
    Future<BluetoothCompanion> returning=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
    String knock=BluetoothDevice.written.poll(2,TimeUnit.SECONDS);
@@ -182,7 +182,7 @@ public class ListenerDriver {
    long ignoredBy=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
    while(wrong.isConnected() && System.nanoTime()<ignoredBy)Thread.sleep(5);
    ok(!wrong.isConnected()&&!returning.isDone(),"unselected peer was accepted");
-   persistent.offer(new BluetoothSocket());returning.get(2,TimeUnit.SECONDS).close();
+   persistent.offer(new BluetoothSocket());returning.get(5,TimeUnit.SECONDS).close();
    BluetoothCompanion.stopListening();
    ok(persistent.closed,"manual disconnect left old listener open");
    BluetoothServerSocket reopened=BluetoothCompanion.prepareListening(context);
@@ -192,12 +192,13 @@ public class ListenerDriver {
    // HU is still releasing the old link and ignores the first successful write.
    ok(knock.equals(BluetoothDevice.written.poll(8,TimeUnit.SECONDS)),"missing bounded second readiness signal");
    reopened.offer(new BluetoothSocket());
-   try(BluetoothCompanion link=reconnectAttempt.get(2,TimeUnit.SECONDS)){ok(link.isConnected(),"second connection failed");}
+   try(BluetoothCompanion link=reconnectAttempt.get(5,TimeUnit.SECONDS)){ok(link.isConnected(),"second connection failed");}
    BluetoothSocket.refuseSerial=true;
    Future<BluetoothCompanion> fallback=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
-   ok(BluetoothSocket.sdp.await(2,TimeUnit.SECONDS),"Missing SDP refresh after serial refusal");
+   ok(!BluetoothSocket.sdp.await(1,TimeUnit.SECONDS),"SDP refresh raced the return link");
+   ok(BluetoothSocket.sdp.await(3,TimeUnit.SECONDS),"Missing delayed SDP refresh after serial refusal");
    reopened.offer(new BluetoothSocket());
-   try(BluetoothCompanion link=fallback.get(2,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
+   try(BluetoothCompanion link=fallback.get(5,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
  }
@@ -218,7 +219,7 @@ class BluetoothListenerTests(unittest.TestCase):
             subprocess.run(["javac", "--release", "17", "-d", directory,
                             str(JAVA / "BluetoothCompanion.java"), *sources], check=True, timeout=30)
             subprocess.run(["java", "-cp", directory, "dev.nbt.workbench.ListenerDriver"],
-                           check=True, timeout=22)
+                           check=True, timeout=40)
 
 
 if __name__ == "__main__":

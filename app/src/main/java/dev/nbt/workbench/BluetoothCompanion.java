@@ -123,6 +123,7 @@ final class BluetoothCompanion implements AutoCloseable {
             }
         }catch(IOException failure){
             if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}
+            if(note!=null)note.accept("Listener ended: "+failure.getClass().getSimpleName()+" ("+failure.getMessage()+")");
             throw new IOException("The car has not opened the link yet",failure);
         }finally{
             accepting.set(false);
@@ -173,7 +174,11 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(accepting.get() && note!=null)note.accept("Store RFCOMM attempt "+(attempt+1)+" failed: "+
                         unavailable.getClass().getSimpleName()+" ("+unavailable.getMessage()+")");
                 if(attempt==0 && accepting.get()){
-                    try{car.fetchUuidsWithSdp();}catch(RuntimeException ignored){}
+                    // The HU often refuses the outbound socket just before it
+                    // calls back. Skip the extra SDP exchange on that path.
+                    clock.schedule(()->{
+                        if(accepting.get())try{car.fetchUuidsWithSdp();}catch(RuntimeException ignored){}
+                    },2500,TimeUnit.MILLISECONDS);
                 }
             }finally{
                 if(timeout!=null)timeout.cancel(false);
@@ -191,7 +196,7 @@ final class BluetoothCompanion implements AutoCloseable {
     static Lease negotiate(InputStream input,OutputStream output,CompanionCredentials.Identity identity,Lease saved)throws Exception{
         if(saved!=null){
             // Older agents start directly with TLS. Only an existing pin can be used there.
-            long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1100);
+            long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(saved.persistent()?3500:1100);
             while(input.available()==0 && System.nanoTime()<until)Thread.sleep(25);
             if(input.available()==0)return saved;
         }
