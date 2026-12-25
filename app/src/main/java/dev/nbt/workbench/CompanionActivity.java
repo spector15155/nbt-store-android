@@ -964,7 +964,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.automaticBluetooth=false;
         // Keep the advertised channel and any return connection already queued by the HU.
         session.userDisconnected=false;
-        session.bluetoothAttempts=2;
+        session.bluetoothAttempts=1;
         if(!session.listening.get())ensureListening();
         else session.restartRequested=true;
     }
@@ -972,7 +972,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.automaticBluetooth=false;
         session.userDisconnected=false;
         session.listenerRevision++;
-        session.bluetoothAttempts=2;
+        session.bluetoothAttempts=1;
         session.bluetoothNeedsAttention=false;
         session.restartRequested=session.listening.get();
         BluetoothCompanion.stopListening();
@@ -1201,7 +1201,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                             if(!automatic && stage==BluetoothCompanion.Stage.NO_REPLY)postCurrent(current->{
                                 if(session.listenerRevision==revision && session.bluetoothPhase==stage && session.bluetoothAttempts==0)current.showFailure("The HU did not call back. Wake it and retry Bluetooth, or connect over ENET to check the agent.");
                             });
-                        }});
+                        }},!automatic);
                 if(session.lease!=lease||(lease!=null&&lease.expired())||session.listenerRevision!=revision){
                     connection.close();
                     return;

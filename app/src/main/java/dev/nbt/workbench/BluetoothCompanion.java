@@ -85,6 +85,10 @@ final class BluetoothCompanion implements AutoCloseable {
     }
     @android.annotation.SuppressLint("MissingPermission")
     static BluetoothCompanion acceptFromCar(Context context,Lease lease,String target,Consumer<String> note,Consumer<Stage> progress)throws Exception{
+        return acceptFromCar(context,lease,target,note,progress,false);
+    }
+    @android.annotation.SuppressLint("MissingPermission")
+    static BluetoothCompanion acceptFromCar(Context context,Lease lease,String target,Consumer<String> note,Consumer<Stage> progress,boolean manual)throws Exception{
         if(lease!=null && lease.expired())throw new IOException("Bluetooth agent enrollment expired");
         if(lease==null && target.isEmpty())throw new IOException("Select the paired HU first");
         BluetoothDevice remote=null;
@@ -110,8 +114,8 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(note!=null)note.accept("No return link after readiness signals");
                 try{server.close();}catch(IOException ignored){}
             }
-        },22,TimeUnit.SECONDS);
-        Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note,progress));
+        },manual?40:22,TimeUnit.SECONDS);
+        Future<?> signals=paired==null?null:clock.submit(()->signalReady(paired,clock,accepting,outgoing,note,progress,manual));
         BluetoothSocket accepted;
         try{
             for(;;){
@@ -122,8 +126,9 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(note!=null)note.accept("ignored a link from a different paired device");
             }
         }catch(IOException failure){
-            if(LISTENING.compareAndSet(server,null))try{server.close();}catch(IOException ignored){}
-            if(note!=null)note.accept("Listener ended: "+failure.getClass().getSimpleName()+" ("+failure.getMessage()+")");
+            boolean unexpected=LISTENING.compareAndSet(server,null);
+            if(unexpected)try{server.close();}catch(IOException ignored){}
+            if(unexpected && note!=null)note.accept("Listener ended: "+failure.getClass().getSimpleName()+" ("+failure.getMessage()+")");
             throw new IOException("The car has not opened the link yet",failure);
         }finally{
             accepting.set(false);
@@ -146,9 +151,12 @@ final class BluetoothCompanion implements AutoCloseable {
     }
     @android.annotation.SuppressLint("MissingPermission")
     private static void signalReady(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
-                                    AtomicReference<BluetoothSocket> outgoing,Consumer<String> note,Consumer<Stage> progress){
+                                    AtomicReference<BluetoothSocket> outgoing,Consumer<String> note,Consumer<Stage> progress,boolean manual){
         progress.accept(Stage.SIGNALING);
-        for(int attempt=0;attempt<2 && accepting.get();attempt++){
+        // Keep a single SDP record while the HU resolves the service. Rebinding
+        // between attempts can invalidate a callback already queued by the car.
+        int attempts=manual?3:2;
+        for(int attempt=0;attempt<attempts && accepting.get();attempt++){
             BluetoothSocket candidate=null;
             ScheduledFuture<?> timeout=null;
             try{
@@ -184,7 +192,7 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
             }
-            if(attempt==0 && accepting.get())try{Thread.sleep(4500);}
+            if(attempt+1<attempts && accepting.get())try{Thread.sleep(attempt==0?4500:9000);}
             catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}
         }
     }
