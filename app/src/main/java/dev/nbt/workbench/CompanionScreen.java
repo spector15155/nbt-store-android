@@ -30,6 +30,7 @@ public final class CompanionScreen {
         void onCancelDownload();
         default void onChooseBluetoothHeadUnit(){}
         default void onReadHuOverview(){}
+        default void onStoreVisible(){}
         default void onRepositories(){} default CompanionClient.Plugin pluginState(String id){return null;}
         default void onPluginAction(CompanionClient.Plugin plugin,String action){}
         void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
@@ -400,7 +401,9 @@ public final class CompanionScreen {
     public void showDebug(){select(3);}
     public void showCatalogScreen(){select(0);}
     private void select(int at){
+        boolean openingStore=at==0 && tab!=0;
         tab=at;updateConnectionCard();
+        if(connected && (openingStore || at==0 && detailId!=null))listener.onStoreVisible();
         boolean detail=at==0&&detailId!=null;
         store.setVisibility(at==0&&!detail?View.VISIBLE:View.GONE);
         detailScroll.setVisibility(detail?View.VISIBLE:View.GONE);
@@ -581,6 +584,9 @@ public final class CompanionScreen {
         if(changed)releases=new ArrayList<>(next);
         catalogLoading=false;catalogLoaded=true;catalogError="";
         bindInventory(versions,live,changed);
+    }
+    void refreshPluginDetails(){
+        if(detailId!=null)renderDetails();
     }
     public void showInventory(Map<String,String> versions,boolean live){bindInventory(versions,live,false);}
     private void bindInventory(Map<String,String> versions,boolean live,boolean changed){

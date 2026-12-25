@@ -1351,7 +1351,51 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(link!=session.bluetooth || !link.isConnected() || session.taskBusy || session.task.snapshot().busy()
                 || session.pausedAt!=0 || EnetWorkspace.connected())return;
         if(screen.selectedTab()==1 && !session.bluetoothOverviewRead)requestBluetoothOverview(link);
-        else if(screen.needsInventory() && !session.inventoryConfirmed)onRefreshInventory();
+        else if(screen.selectedTab()==0)onStoreVisible();
+    }
+
+    private boolean syncingStore;
+    @Override public void onStoreVisible(){
+        BluetoothCompanion link=session.bluetooth;
+        if(syncingStore || session.pausedAt!=0 || session.taskBusy || session.task.snapshot().busy()
+                || link==null || !link.isConnected() || screen.selectedTab()!=0)return;
+        final int revision=foregroundRevision;
+        syncingStore=true;
+        worker.execute(()->{
+            try{
+                if(session.bluetooth!=link || session.task.snapshot().busy())return;
+                CompanionClient.Status status=link.call(()->link.client().status(),15000);
+                CompanionClient.Inventory fresh=link.call(()->link.client().inventory(),15000);
+                main.post(()->{
+                    if(revision!=foregroundRevision || session.owner.get()!=this || session.bluetooth!=link ||
+                            !link.isConnected() || session.task.snapshot().busy() || screen.selectedTab()!=0)return;
+                    boolean changed=!fresh.equals(session.pluginList);
+                    session.status=status;
+                    session.pluginList=fresh;session.pluginLink=link;session.pluginKit=status.storeDigest();
+                    session.inventoryConfirmed=fresh.omitted()==0;
+                    session.inventory=session.inventoryConfirmed?pluginVersions(fresh):Map.of();
+                    screen.showInventory(session.inventory,session.inventoryConfirmed);
+                    if(changed)screen.refreshPluginDetails();
+                });
+            }catch(Exception error){
+                session.sessionLog.record("BLUETOOTH","Store sync unavailable",safeMessage(error));
+                main.post(()->{
+                    if(revision!=foregroundRevision || session.owner.get()!=this || session.bluetooth!=link ||
+                            session.task.snapshot().busy())return;
+                    session.inventoryConfirmed=false;
+                    screen.showInventory(null,false);
+                });
+            }finally{main.post(()->syncingStore=false);}
+        });
+    }
+
+    private static Map<String,String> pluginVersions(CompanionClient.Inventory list){
+        Map<String,String> versions=new HashMap<>();
+        for(var plugin:list.plugins()){
+            if(plugin.source()==0)versions.put(plugin.id(),plugin.version());
+            else versions.putIfAbsent(plugin.id(),plugin.version());
+        }
+        return Map.copyOf(versions);
     }
 
     @Override public void onRefreshInventory(){refreshInventory(false);}
@@ -1374,10 +1418,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             }
             if(connection!=session.bluetooth)return null;
             session.sessionLog.record("BLUETOOTH","Plugin list","Received "+fresh.plugins().size()+", omitted "+fresh.omitted());
-            Map<String,String> versions=new HashMap<>();
+            Map<String,String> versions=pluginVersions(fresh);
             for(CompanionClient.Plugin plugin:fresh.plugins()){
-                if(plugin.source()==0)versions.put(plugin.id(),plugin.version());
-                else versions.putIfAbsent(plugin.id(),plugin.version());
                 session.sessionLog.record("BLUETOOTH","Plugin",plugin.id()+" source="+plugin.source()+" version="+plugin.version()+" enabled="+plugin.enabled()+" autostart="+plugin.autostart());
             }
             if(manage)postCurrent(owner->owner.showPlugins(connection,current.storeDigest(),fresh));
@@ -1388,6 +1430,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 if(connection!=session.bluetooth)return;
                 screen.setConnection("Connected",true,false);
                 screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed);
+                screen.refreshPluginDetails();
                 if(installed!=null){
                     String id=installed.app();
                     for(CatalogRelease release:session.releases)if(release.id.equals(id)){id=release.huId;break;}
@@ -1497,12 +1540,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 try{
                     CompanionClient.Inventory updated=link.call(()->link.client().inventory(),30000);
                     if(link==session.bluetooth && updated.omitted()==0){
-                        Map<String,String> versions=new HashMap<>();
-                        for(var row:updated.plugins()){
-                            if(row.source()==0)versions.put(row.id(),row.version());else versions.putIfAbsent(row.id(),row.version());
-                        }
                         session.pluginList=updated;session.pluginLink=link;session.pluginKit=kit;
-                        session.inventory=Map.copyOf(versions);session.inventoryConfirmed=true;
+                        session.inventory=pluginVersions(updated);session.inventoryConfirmed=true;
                         postCurrent(owner->{if(link==session.bluetooth)owner.screen.showInventory(session.inventory,true);});
                     }
                 }catch(IOException error){return result+" Refresh plugins to check the list.";}
@@ -2316,7 +2355,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.nextPing=now+30000;
         worker.execute(()->{if(session.taskBusy||connection!=session.bluetooth)return;try{
             connection.call(()->{connection.client().ping();return null;},returning?4500:10000);
-            if(returning)postCurrent(owner->owner.refreshVisibleBluetoothData(connection));
+            postCurrent(owner->{
+                if(connection!=owner.session.bluetooth)return;
+                if(owner.screen.selectedTab()==0)owner.onStoreVisible();
+                else if(returning)owner.refreshVisibleBluetoothData(connection);
+            });
         }catch(Exception failure){
             postCurrent(owner->{
                 if(connection!=session.bluetooth || session.userDisconnected)return;
