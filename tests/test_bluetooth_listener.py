@@ -44,6 +44,7 @@ public class BluetoothServerSocket {
  }
  public synchronized void close()throws java.io.IOException{closed=true;notifyAll();}
 }''',
+    "android/os/ParcelUuid.java": "package android.os; public record ParcelUuid(java.util.UUID uuid){ public java.util.UUID getUuid(){return uuid;} }",
     "android/bluetooth/BluetoothDevice.java": '''package android.bluetooth;
 public class BluetoothDevice {
  public static final int BOND_BONDED=12;
@@ -54,6 +55,7 @@ public class BluetoothDevice {
  public String getAddress(){return address;}
  public String getName(){return "BMW";}
  public int getBondState(){return BOND_BONDED;}
+ public android.os.ParcelUuid[] getUuids(){return new android.os.ParcelUuid[]{new android.os.ParcelUuid(java.util.UUID.fromString("00001103-0000-1000-8000-00805f9b34fb"))};}
  public boolean fetchUuidsWithSdp(){BluetoothSocket.sdp.countDown();return true;}
  public BluetoothSocket createRfcommSocketToServiceRecord(java.util.UUID uuid){
   if(BluetoothAdapter.radio.server==null||BluetoothAdapter.radio.server.closed)throw new AssertionError("signal before SDP publication");
@@ -68,9 +70,13 @@ public class BluetoothSocket {
  public BluetoothSocket(){this("00:11:22:33:44:55",null);}
  public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
  public static volatile boolean refuseSerial;
+ public static final java.util.concurrent.CountDownLatch wake=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch sdp=new java.util.concurrent.CountDownLatch(1);
  public void connect()throws java.io.IOException{
-  if(outgoing.toString().startsWith("00001103"))throw new AssertionError("unrelated Bluetooth profile");
+  if(outgoing.toString().startsWith("00001103")){
+   if(!refuseSerial)throw new AssertionError("unnecessary DUN wake");
+   wake.countDown();return;
+  }
   else if(refuseSerial)throw new java.io.IOException("serial unavailable");
  }
  private final java.io.InputStream input=new java.io.InputStream(){
@@ -83,6 +89,7 @@ public class BluetoothSocket {
  public java.io.InputStream getInputStream(){return input;}
  public java.io.OutputStream getOutputStream(){
   if(outgoing==null)return new java.io.ByteArrayOutputStream();
+  if(outgoing.toString().startsWith("00001103"))throw new AssertionError("data on DUN");
   return new java.io.OutputStream(){
    public void write(int b){throw new AssertionError("expected complete knock");}
    public void write(byte[] data,int offset,int length){
@@ -197,6 +204,7 @@ public class ListenerDriver {
    Future<BluetoothCompanion> fallback=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
    ok(!BluetoothSocket.sdp.await(1,TimeUnit.SECONDS),"SDP refresh raced the return link");
    ok(BluetoothSocket.sdp.await(3,TimeUnit.SECONDS),"Missing delayed SDP refresh after serial refusal");
+   ok(BluetoothSocket.wake.await(4,TimeUnit.SECONDS),"No wake after two refusals");
    reopened.offer(new BluetoothSocket());
    try(BluetoothCompanion link=fallback.get(5,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");

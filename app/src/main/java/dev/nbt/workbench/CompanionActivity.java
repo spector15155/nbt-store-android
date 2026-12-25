@@ -1187,6 +1187,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         String target=session.selectedAddress;
         session.sessionLog.record("BLUETOOTH","Waiting for the car",target.isEmpty()?"Listening for NbtStoreDebug":"Publishing NbtStoreDebug and signaling the paired HU");
         long listenStart=System.nanoTime();
+        session.sessionLog.record("BLUETOOTH","Listener mode",automatic?"Automatic, 22 seconds":"Manual, 40 seconds");
         new Thread(()->{
             boolean listenAgain=false;
             try{

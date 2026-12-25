@@ -16,6 +16,7 @@ import javax.net.ssl.SSLContext;
 /** Secure RFCOMM link the car opens to this phone. The phone does not dial and does not choose a device. */
 final class BluetoothCompanion implements AutoCloseable {
     static final UUID SERVICE=UUID.fromString("f861b20a-c7b1-4cf3-8908-59b049a1b8d0");
+    private static final UUID DUN=UUID.fromString("00001103-0000-1000-8000-00805f9b34fb");
     static final String SERVICE_NAME="NbtStoreDebug";
 
     private static final byte[] KNOCK="NBTS-KNOCK-1\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -155,6 +156,7 @@ final class BluetoothCompanion implements AutoCloseable {
         progress.accept(Stage.SIGNALING);
         // Keep a single SDP record while the HU resolves the service. Rebinding
         // between attempts can invalidate a callback already queued by the car.
+        boolean signaled=false;
         int attempts=manual?3:2;
         for(int attempt=0;attempt<attempts && accepting.get();attempt++){
             BluetoothSocket candidate=null;
@@ -169,6 +171,7 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(accepting.get()){
                     candidate.getOutputStream().write(KNOCK);
                     candidate.getOutputStream().flush();
+                    signaled=true;
                     if(note!=null)note.accept("sent readiness signal over RFCOMM");
                     if(accepting.get())progress.accept(Stage.WAITING);
                     Thread.sleep(1300);
@@ -192,10 +195,45 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
             }
+            if(attempt==1 && !signaled && accepting.get())
+                wakePairedCar(car,clock,accepting,outgoing,note);
             if(attempt+1<attempts && accepting.get())try{Thread.sleep(attempt==0?4500:9000);}
             catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}
         }
     }
+    // A GAP request can reach the HU even if its custom Store UUID is missing
+    // from SDP. Never write Store data to DUN or request a network connection.
+    @android.annotation.SuppressLint("MissingPermission")
+    private static void wakePairedCar(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
+                                      AtomicReference<BluetoothSocket> outgoing,Consumer<String> note){
+        BluetoothSocket wake=null;
+        ScheduledFuture<?> timeout=null;
+        try{
+            android.os.ParcelUuid[] services=car.getUuids();
+            boolean advertised=false;
+            if(services!=null)for(android.os.ParcelUuid service:services)
+                if(service!=null && DUN.equals(service.getUuid()))advertised=true;
+            if(!advertised){
+                if(note!=null)note.accept("No DUN wake service advertised by the paired HU");
+                return;
+            }
+            if(!accepting.get() || car.getBondState()!=BluetoothDevice.BOND_BONDED)return;
+            wake=car.createRfcommSocketToServiceRecord(DUN);
+            outgoing.set(wake);
+            if(!accepting.get())return;
+            BluetoothSocket pending=wake;
+            timeout=clock.schedule(()->closeSocket(pending),1500,TimeUnit.MILLISECONDS);
+            if(note!=null)note.accept("Requesting one DUN wake event; waiting for the Store callback");
+            wake.connect();
+        }catch(IOException|RuntimeException unavailable){
+            // A refusal is expected on HUs that report the request to GAP.
+            if(accepting.get() && note!=null)note.accept("Wake socket ended: "+unavailable.getClass().getSimpleName());
+        }finally{
+            if(timeout!=null)timeout.cancel(false);
+            if(outgoing.compareAndSet(wake,null))closeSocket(wake);
+        }
+    }
+
     private static void closeSocket(BluetoothSocket socket){
         if(socket!=null)try{socket.close();}catch(IOException ignored){}
     }
