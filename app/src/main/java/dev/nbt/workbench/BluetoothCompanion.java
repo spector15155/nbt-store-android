@@ -16,6 +16,7 @@ import javax.net.ssl.SSLContext;
 /** Secure RFCOMM link the car opens to this phone. The phone does not dial and does not choose a device. */
 final class BluetoothCompanion implements AutoCloseable {
     static final UUID SERVICE=UUID.fromString("f861b20a-c7b1-4cf3-8908-59b049a1b8d0");
+    private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805f9b34fb");
     private static final UUID DUN=UUID.fromString("00001103-0000-1000-8000-00805f9b34fb");
     static final String SERVICE_NAME="NbtStoreDebug";
 
@@ -30,6 +31,7 @@ final class BluetoothCompanion implements AutoCloseable {
         final String label;
         Stage(String label){this.label=label;}
     }
+    private static final AtomicReference<BluetoothSocket> NEGOTIATING=new AtomicReference<>();
     private static final AtomicReference<BluetoothServerSocket> LISTENING=new AtomicReference<>();
     record Lease(String session,String serverCertificateSha256,long expiresUtcMillis){
         Lease{if(!session.matches("[0-9a-f]{32}") || !serverCertificateSha256.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid enrollment");}
@@ -51,7 +53,7 @@ final class BluetoothCompanion implements AutoCloseable {
     private ScheduledFuture<?> watcher;
     private BluetoothCompanion(BluetoothSocket socket){this.socket=socket;}
     static boolean permitted(Context context){return Build.VERSION.SDK_INT<31 || context.checkSelfPermission("android.permission.BLUETOOTH_CONNECT")==PackageManager.PERMISSION_GRANTED;}
-    static synchronized void stopListening(){BluetoothServerSocket server=LISTENING.getAndSet(null);if(server!=null)try{server.close();}catch(IOException ignored){}}
+    static synchronized void stopListening(){closeSocket(NEGOTIATING.getAndSet(null));BluetoothServerSocket server=LISTENING.getAndSet(null);if(server!=null)try{server.close();}catch(IOException ignored){}}
     /** Publish SDP before starting the HU agent, and keep it published between connections. */
     @android.annotation.SuppressLint("MissingPermission")
     static synchronized BluetoothServerSocket prepareListening(Context context)throws IOException{
@@ -137,6 +139,11 @@ final class BluetoothCompanion implements AutoCloseable {
             closeSocket(outgoing.getAndSet(null));
             clock.shutdownNow();
         }
+        synchronized(BluetoothCompanion.class){
+            if(LISTENING.get()!=server || !NEGOTIATING.compareAndSet(null,accepted)){
+                closeSocket(accepted);throw new IOException("Bluetooth listener was replaced");
+            }
+        }
         if(note!=null)note.accept("car opened the serial link");
         progress.accept(Stage.CERTIFICATE);
         BluetoothCompanion connection=new BluetoothCompanion(accepted);
@@ -145,10 +152,11 @@ final class BluetoothCompanion implements AutoCloseable {
             if(lease!=null&&lease.expired()||until!=0&&System.nanoTime()>=until)connection.close();
         },100,100,TimeUnit.MILLISECONDS);
         try{
-            BluetoothCompanion authenticated=handshake(connection,identity,lease);
+            BluetoothCompanion authenticated=handshake(connection,identity,lease,note);
             progress.accept(Stage.CONNECTED);return authenticated;
         }
         catch(Exception failure){connection.close();throw failure;}
+        finally{NEGOTIATING.compareAndSet(accepted,null);}
     }
     @android.annotation.SuppressLint("MissingPermission")
     private static void signalReady(BluetoothDevice car,ScheduledExecutorService clock,AtomicBoolean accepting,
@@ -210,20 +218,23 @@ final class BluetoothCompanion implements AutoCloseable {
         ScheduledFuture<?> timeout=null;
         try{
             android.os.ParcelUuid[] services=car.getUuids();
-            boolean advertised=false;
-            if(services!=null)for(android.os.ParcelUuid service:services)
-                if(service!=null && DUN.equals(service.getUuid()))advertised=true;
-            if(!advertised){
-                if(note!=null)note.accept("No DUN wake service advertised by the paired HU");
+            boolean dun=false,spp=false;
+            if(services!=null)for(android.os.ParcelUuid service:services){
+                if(service==null)continue;
+                dun|=DUN.equals(service.getUuid());
+                spp|=SPP.equals(service.getUuid());
+            }
+            if(!dun && !spp){
+                if(note!=null)note.accept("Neither DUN nor SPP advertised by the paired HU");
                 return;
             }
             if(!accepting.get() || car.getBondState()!=BluetoothDevice.BOND_BONDED)return;
-            wake=car.createRfcommSocketToServiceRecord(DUN);
+            wake=car.createRfcommSocketToServiceRecord(dun?DUN:SPP);
             outgoing.set(wake);
             if(!accepting.get())return;
             BluetoothSocket pending=wake;
             timeout=clock.schedule(()->closeSocket(pending),1500,TimeUnit.MILLISECONDS);
-            if(note!=null)note.accept("Requesting one DUN wake event; waiting for the Store callback");
+            if(note!=null)note.accept("Requesting one "+(dun?"DUN":"SPP")+" wake event; waiting for the Store callback");
             wake.connect();
         }catch(IOException|RuntimeException unavailable){
             // A refusal is expected on HUs that report the request to GAP.
@@ -239,15 +250,16 @@ final class BluetoothCompanion implements AutoCloseable {
     }
     // The secure RFCOMM socket has already been checked against the selected bond.
     // Exchange public certificates only. The client key never leaves AndroidKeyStore.
+    static final class MissingGreeting extends IOException{
+        MissingGreeting(IOException cause){super("Store callback closed before the agent greeting",cause);}
+    }
     static Lease negotiate(InputStream input,OutputStream output,CompanionCredentials.Identity identity,Lease saved)throws Exception{
-        if(saved!=null){
-            // Older agents start directly with TLS. Only an existing pin can be used there.
-            long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(saved.persistent()?3500:1100);
-            while(input.available()==0 && System.nanoTime()<until)Thread.sleep(25);
-            if(input.available()==0)return saved;
-        }
+        // A persistent agent always sends NBTS3 first. available() may report
+        // zero on a Bluetooth stream until the first blocking read.
+        if(saved!=null && !saved.persistent())return saved;
         DataInputStream in=new DataInputStream(input);
-        byte[] header=new byte[37];in.readFully(header);
+        byte[] header=new byte[37];
+        try{in.readFully(header);}catch(IOException lost){throw new MissingGreeting(lost);}
         String hello=new String(header,java.nio.charset.StandardCharsets.US_ASCII);
         if(!hello.matches("NBTS3[0-9a-f]{32}"))throw new IOException("Unexpected Bluetooth service");
         int length=in.readUnsignedShort();
@@ -268,16 +280,20 @@ final class BluetoothCompanion implements AutoCloseable {
         return offered;
     }
 
-    private static BluetoothCompanion handshake(BluetoothCompanion connection,CompanionCredentials.Identity identity,Lease lease)throws Exception{
-        connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+    private static BluetoothCompanion handshake(BluetoothCompanion connection,CompanionCredentials.Identity identity,Lease lease,Consumer<String> note)throws Exception{
+        connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
         try{
+        if(note!=null)note.accept("Waiting for agent identity");
         Lease previous=lease;
         lease=negotiate(connection.socket.getInputStream(),connection.socket.getOutputStream(),identity,previous);
+        connection.deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+        if(note!=null)note.accept("Agent identity received; starting pinned TLS");
         connection.ownerBackup=lease!=previous;
         connection.negotiated=lease;
         SSLContext tlsContext=BluetoothTlsStream.pinnedClientContext(new javax.net.ssl.KeyManager[]{CompanionCredentials.keyManagers(identity)},hex(lease.serverCertificateSha256()));
         BluetoothTlsStream tls=new BluetoothTlsStream(tlsContext,connection.socket.getInputStream(),connection.socket.getOutputStream(),20000);tls.startHandshake();
         connection.client=new CompanionClient(tls.getInputStream(),tls.getOutputStream(),connection,lease.session());
+        if(note!=null)note.accept("TLS established; reading initial HU status");
         connection.initialStatus=connection.client.status();return connection;
         }finally{connection.deadline=0;}
     }

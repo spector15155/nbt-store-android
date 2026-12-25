@@ -1191,7 +1191,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         new Thread(()->{
             boolean listenAgain=false;
             try{
-                BluetoothCompanion connection=BluetoothCompanion.acceptFromCar(getApplicationContext(),lease,target,
+                BluetoothCompanion received;
+                for(int attempt=0;;attempt++){
+                    try{
+                        received=BluetoothCompanion.acceptFromCar(getApplicationContext(),lease,target,
                         line->session.sessionLog.record("BLUETOOTH","RFCOMM",line),
                         stage->{if(session.lease==lease && session.listenerRevision==revision){
                             if(stage==BluetoothCompanion.Stage.CERTIFICATE)
@@ -1203,6 +1206,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                                 if(session.listenerRevision==revision && session.bluetoothPhase==stage && session.bluetoothAttempts==0)current.showFailure("The HU did not call back. Wake it and retry Bluetooth, or connect over ENET to check the agent.");
                             });
                         }},!automatic);
+                        break;
+                    }catch(BluetoothCompanion.MissingGreeting lost){
+                        if(attempt!=0 || session.listenerRevision!=revision || session.lease!=lease || session.userDisconnected)throw lost;
+                        session.sessionLog.record("BLUETOOTH","Retrying callback","No agent greeting. Keeping the published Store listener.");
+                    }
+                }
+                BluetoothCompanion connection=received;
                 if(session.lease!=lease||(lease!=null&&lease.expired())||session.listenerRevision!=revision){
                     connection.close();
                     return;

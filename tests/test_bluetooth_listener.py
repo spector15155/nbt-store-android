@@ -55,7 +55,8 @@ public class BluetoothDevice {
  public String getAddress(){return address;}
  public String getName(){return "BMW";}
  public int getBondState(){return BOND_BONDED;}
- public android.os.ParcelUuid[] getUuids(){return new android.os.ParcelUuid[]{new android.os.ParcelUuid(java.util.UUID.fromString("00001103-0000-1000-8000-00805f9b34fb"))};}
+ public static boolean noDun;
+ public android.os.ParcelUuid[] getUuids(){return new android.os.ParcelUuid[]{new android.os.ParcelUuid(java.util.UUID.fromString((noDun?"00001101":"00001103")+"-0000-1000-8000-00805f9b34fb"))};}
  public boolean fetchUuidsWithSdp(){BluetoothSocket.sdp.countDown();return true;}
  public BluetoothSocket createRfcommSocketToServiceRecord(java.util.UUID uuid){
   if(BluetoothAdapter.radio.server==null||BluetoothAdapter.radio.server.closed)throw new AssertionError("signal before SDP publication");
@@ -70,9 +71,11 @@ public class BluetoothSocket {
  public BluetoothSocket(){this("00:11:22:33:44:55",null);}
  public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
  public static volatile boolean refuseSerial;
+ public static final java.util.concurrent.CountDownLatch serialWake=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch wake=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch sdp=new java.util.concurrent.CountDownLatch(1);
  public void connect()throws java.io.IOException{
+  if(outgoing.toString().startsWith("00001101")){serialWake.countDown();return;}
   if(outgoing.toString().startsWith("00001103")){
    if(!refuseSerial)throw new AssertionError("unnecessary DUN wake");
    wake.countDown();return;
@@ -86,10 +89,16 @@ public class BluetoothSocket {
    throw new java.io.IOException("peer closed");
   }
  };
- public java.io.InputStream getInputStream(){return input;}
+ public static byte[] greeting;
+ public java.io.InputStream getInputStream(){
+  if(greeting==null)return input;
+  return new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(greeting),input){
+   public int available(){return 0;}
+  };
+ }
  public java.io.OutputStream getOutputStream(){
   if(outgoing==null)return new java.io.ByteArrayOutputStream();
-  if(outgoing.toString().startsWith("00001103"))throw new AssertionError("data on DUN");
+  if(outgoing.toString().startsWith("0000110"))throw new AssertionError("data on wake channel");
   return new java.io.OutputStream(){
    public void write(int b){throw new AssertionError("expected complete knock");}
    public void write(byte[] data,int offset,int length){
@@ -174,7 +183,12 @@ public class ListenerDriver {
    waiting(expiring);
    try{expires.get(3,TimeUnit.SECONDS);throw new AssertionError("expired enrollment accepted");}catch(ExecutionException expected){}
    ok(expiring.closed,"lease expiry left the service registered");
-   BluetoothCompanion.Lease installed=new BluetoothCompanion.Lease("5".repeat(32),"6".repeat(64),0);
+   byte[] cert=java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[0]));
+   String pin=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(cert));
+   BluetoothCompanion.Lease installed=new BluetoothCompanion.Lease("5".repeat(32),pin,0);
+   var frame=new java.io.ByteArrayOutputStream();var out=new java.io.DataOutputStream(frame);
+   out.writeBytes("NBTS3"+installed.session());out.writeShort(cert.length);out.write(cert);
+   BluetoothSocket.greeting=frame.toByteArray();
    ok(installed.persistent()&&!installed.expired(),"installed enrollment expired at epoch zero");
    BluetoothServerSocket persistent=BluetoothCompanion.prepareListening(context);
    Future<BluetoothCompanion> durable=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,null));waiting(persistent);
@@ -207,6 +221,19 @@ public class ListenerDriver {
    ok(BluetoothSocket.wake.await(4,TimeUnit.SECONDS),"No wake after two refusals");
    reopened.offer(new BluetoothSocket());
    try(BluetoothCompanion link=fallback.get(5,TimeUnit.SECONDS)){ok(link.initialStatus()!=null,"initial status missing");}
+   BluetoothDevice.noDun=true;
+   Future<BluetoothCompanion> serial=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"00:11:22:33:44:55",null));
+   ok(BluetoothSocket.serialWake.await(7,TimeUnit.SECONDS),"No SPP wake without DUN");
+   reopened.offer(new BluetoothSocket());
+   serial.get(2,TimeUnit.SECONDS).close();
+   BluetoothSocket.greeting=null;
+   var accepted=new CountDownLatch(1);
+   Future<BluetoothCompanion> stalled=executor.submit(()->BluetoothCompanion.acceptFromCar(context,installed,"",null,
+       stage->{if(stage==BluetoothCompanion.Stage.CERTIFICATE)accepted.countDown();}));
+   waiting(reopened);reopened.offer(new BluetoothSocket());
+   ok(accepted.await(2,TimeUnit.SECONDS),"no accepted socket to cancel");
+   BluetoothCompanion.stopListening();
+   try{stalled.get(1,TimeUnit.SECONDS);throw new AssertionError("cancel accepted");}catch(ExecutionException expected){}
    System.out.println("Bluetooth publication, readiness and selected peer, reconnect, blocked-read deadline and expiry passed");
   }finally{BluetoothCompanion.stopListening();executor.shutdownNow();}
  }
@@ -226,7 +253,12 @@ class BluetoothListenerTests(unittest.TestCase):
                 sources.append(str(path))
             subprocess.run(["javac", "--release", "17", "-d", directory,
                             str(JAVA / "BluetoothCompanion.java"), *sources], check=True, timeout=30)
-            subprocess.run(["java", "-cp", directory, "dev.nbt.workbench.ListenerDriver"],
+            store=str(folder/"fixture.p12")
+            cert=str(folder/"fixture.der")
+            subprocess.run(["keytool","-genkeypair","-alias","test","-keystore",store,"-storepass","testpass",
+                            "-keyalg","EC","-dname","CN=Fixture","-validity","2"],check=True)
+            subprocess.run(["keytool","-exportcert","-keystore",store,"-alias","test","-storepass","testpass","-file",cert],check=True)
+            subprocess.run(["java", "-cp", directory, "dev.nbt.workbench.ListenerDriver",cert],
                            check=True, timeout=40)
 
 
