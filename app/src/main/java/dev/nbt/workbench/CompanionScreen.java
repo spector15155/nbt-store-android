@@ -609,14 +609,16 @@ public final class CompanionScreen {
         androidChannel.setEnabled(!value);
         progress.setVisibility(value?View.VISIBLE:View.GONE);
         if(value && changed)activeError=null;
-        if(value && message!=null && message.startsWith("Transfer \u00b7 ") && message.contains("%")){
-            int end=message.indexOf('%');
-            String percent=message.substring("Transfer \u00b7 ".length(),end);
-            if(percent.matches("[0-9]{1,3}")){
-                progress.setIndeterminate(false);
-                progress.setProgress(Math.min(100,Integer.parseInt(percent)));
-            }
-        }else progress.setIndeterminate(true);
+        boolean install=message!=null && message.startsWith("Installing \u00b7 ");
+        String prefix=install?"Installing \u00b7 ":"Transfer \u00b7 ";
+        int end=message==null?-1:message.indexOf('%');
+        boolean determinate=value && end>prefix.length() && message.startsWith(prefix)
+                && message.substring(prefix.length(),end).matches("[0-9]{1,3}");
+        progress.setIndeterminate(!determinate);
+        if(determinate){
+            progress.setProgress(Math.min(100,Integer.parseInt(message.substring(prefix.length(),end))));
+            if(install)message=message.substring(prefix.length());
+        }
         if(activeError!=null){
             if(changed)renderRows();
             updateEnabled();

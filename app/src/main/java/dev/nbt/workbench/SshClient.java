@@ -27,6 +27,7 @@ final class SshClient implements AutoCloseable {
     });
     private volatile Session session;
     private volatile Session sftpUnavailableFor;
+    private Socket wiredSocket;
     private volatile long sessionGeneration;
     private volatile String verifiedEndpoint = "";
     private volatile boolean ethernetConnection;
@@ -36,6 +37,18 @@ final class SshClient implements AutoCloseable {
     static final class HostKeyRequired extends IOException {
         final String fingerprint;
         HostKeyRequired(String fingerprint){super("Confirm the new HU SSH key before signing in");this.fingerprint=fingerprint;}
+    }
+    /** An empty trust set always stops key exchange before authentication. */
+    static String serverKey(ConnectivityManager cm,Network network,String address)throws IOException{
+        SshClient probe=new SshClient();
+        try{
+            probe.connect(cm,network,address,22,"identity","",SshHostTrust.from(address+":22","",java.util.Map.of()),true);
+            throw new IOException("Unexpected SSH key acceptance");
+        }catch(HostKeyRequired presented){
+            return presented.fingerprint;
+        }catch(Exception failed){
+            throw new IOException("HU key unavailable",failed);
+        }finally{probe.close();}
     }
     void connect(ConnectivityManager cm,Network network,String host,int port,String user,String password,SshHostTrust trust,boolean legacy)throws Exception{
         close(); Commands.host(host);EthernetAccess.require(cm,network);
@@ -56,8 +69,17 @@ final class SshClient implements AutoCloseable {
             public Socket createSocket(String h, int p) throws IOException {
                 EthernetAccess.require(cm,network);
                 Socket sock = network.getSocketFactory().createSocket();
-                try { sock.connect(new InetSocketAddress(h, p), 8000); return sock; }
-                catch (IOException e) { sock.close(); throw e; }
+                try {
+                    synchronized(SshClient.this){
+                        if(session!=s || sessionGeneration!=attemptGeneration)throw new IOException("SSH connection cancelled");
+                        wiredSocket=sock;
+                    }
+                    sock.connect(new InetSocketAddress(h,p),8000);
+                    return sock;
+                }catch(IOException | RuntimeException failure){
+                    try{sock.close();}catch(IOException cleanup){failure.addSuppressed(cleanup);}
+                    throw failure;
+                }
             }
             public InputStream getInputStream(Socket s) throws IOException { return s.getInputStream(); }
             public OutputStream getOutputStream(Socket s) throws IOException { return s.getOutputStream(); }
@@ -491,5 +513,15 @@ final class SshClient implements AutoCloseable {
     }
 
     boolean isConnected() { Session s=session; return s!=null && s.isConnected(); }
-    public synchronized void close() { Session s = session; session = null; nodeCache=null;noLocalHash=null;sftpUnavailableFor=null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++; if (s != null) s.disconnect(); }
+    public synchronized void close() {
+        Session s=session;
+        session=null;
+        Socket socket=wiredSocket;
+        wiredSocket=null;
+        // JSch does not own the socket yet while SocketFactory.connect is pending.
+        if(socket!=null && (s==null || !s.isConnected()))try{socket.close();}catch(IOException ignored){}
+        nodeCache=null;noLocalHash=null;sftpUnavailableFor=null; verifiedEndpoint = "";verifiedFingerprint=""; ethernetConnection=false;ethernetManager=null;ethernetNetwork=null; sessionGeneration++;
+        try{if(s!=null)s.disconnect();}
+        finally{if(socket!=null)try{socket.close();}catch(IOException ignored){}}
+    }
 }

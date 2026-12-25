@@ -34,7 +34,7 @@ final class StoreInstaller {
         TransportRamTarget launcher=new TransportRamTarget(operation,remote,binary.sha256(),binary.bytes().length);
         boolean launcherClaimed=false,executed=false,completed=false;String cleanup="not needed";SshClient.Result result=null;
         try {
-            progress.accept("Checking the installed version, HMI and historical test markers before transferring the store...");
+            progress.accept("Installing \u00b7 8% \u00b7 1/4 Checking HU");
             launcherClaimed=true;claim(ssh.execute(launcher.create(),null,15000));ssh.uploadTransportProbe(binary.bytes(),launcher);check(ssh,generation);
             executed=true;result=ssh.execute(launcher.runStoreReview(pid),null,30000);check(ssh,generation);
             record.accept("Read-only store precheck\nExit: "+result.exitCode()+"\n"+result.output()+"\n"+result.stderr());
@@ -43,7 +43,7 @@ final class StoreInstaller {
             if(review.get("status").equals("blocked"))throw new RejectedBeforePublication("Precheck blocked: "+review.get("reason")+". No store payloads or runtime requests were sent.");
             if(review.get("status").equals("already_installed")){completed=true;return new Result("This exact store build is already installed. No files or startup permissions were changed. Use Already installed? for a separate guarded start after a normal HMI restart.",false);}
             executed=false;result=null;
-            progress.accept("Checking and transferring the selected store to temporary HU RAM...");
+            progress.accept("Installing \u00b7 15% \u00b7 2/4 Sending Store");
             long transferStart=System.nanoTime();
             long total=0,verified=0;
             for(File payload:kit.files())total+=payload.length();
@@ -52,20 +52,20 @@ final class StoreInstaller {
                 byte[] bytes=Files.readAllBytes(file.toPath());if(bytes.length!=file.length() || bytes.length>1024*1024)throw new IOException("Store payload changed");
                 RecoveryRamTarget target=new RecoveryRamTarget(operation,remote,hex(bytes),bytes.length,file.getName());
                 payloads.add(target);claim(ssh.execute(target.create(),null,15000));
-                progress.accept("Transfer · "+(verified*100/total)+"% · "+file.getName());
                 ssh.uploadRecoveryProbe(bytes,target);
                 verified+=bytes.length;
-                progress.accept("Transfer · "+(verified*100/total)+"%");
+                progress.accept("Installing \u00b7 "+(15+55*verified/total)+"% \u00b7 2/4 Sending Store");
             }
             record.accept("ENET store payload transfer "+operation+": "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-transferStart)+" ms");
             check(ssh,generation);ManagerBundle.revalidate(kit);
-            progress.accept("Installing · Waiting for the HU");
+            progress.accept("Installing \u00b7 75% \u00b7 3/4 Installing Store");
             beforeExecution.save();
             long nativeStart=System.nanoTime();
             executed=true;result=ssh.execute(launcher.runStoreAfterReview(pid),null,120000);check(ssh,generation);
             record.accept("HU store installation reply "+operation+": "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-nativeStart)+" ms");
             record.accept("Native store installation\nExit: "+result.exitCode()+"\n"+result.output()+"\nSTDERR:\n"+result.stderr());
             if(result.exitCode()!=0)throw new IOException("Store installer exited with "+result.exitCode()+". The operation was not repeated.");
+            progress.accept("Installing \u00b7 95% \u00b7 4/4 Checking result");
             Map<String,String> frame=parse(result.output(),supportedDigest);
             if(frame.get("status").equals("already_installed")){completed=true;return new Result("This store version is already installed. After a normal HMI restart, turn CarPlay and Android Auto off and use Start installed store once. Installation does not replay a previous trial.",false);}
             if(!frame.get("status").equals("complete")){

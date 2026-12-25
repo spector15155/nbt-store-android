@@ -42,22 +42,40 @@ public final class AutoDiscovery {
 
     private AutoDiscovery() {}
 
-    /** Android can refuse the first bind to a USB Ethernet network with EPERM, then allow it. */
     private static String failureDetail(Exception error){String value=error.getClass().getSimpleName()+": "+String.valueOf(error.getMessage());if(error.getCause()!=null)value+="; "+error.getCause().getClass().getSimpleName()+": "+String.valueOf(error.getCause().getMessage());return value.length()>350?value.substring(0,350):value;}
-    private static void bindVehicleSocket(Network network, DatagramSocket socket) throws Exception {
-        java.net.SocketException last = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            try {
+    private static final class EnetDenied extends SecurityException {
+        EnetDenied(Throwable cause){
+            super("Android denied access to ENET. Unplug the USB Ethernet adapter, reconnect it and try again.",cause);
+        }
+    }
+
+    private static boolean denied(Throwable error){
+        for(int i=0;i<6 && error!=null;i++,error=error.getCause()){
+            String message=String.valueOf(error.getMessage());
+            if(error instanceof SecurityException || message.contains("EPERM") || message.contains("EACCES")
+                    || message.toLowerCase(java.util.Locale.ROOT).contains("permission denied"))return true;
+        }
+        return false;
+    }
+
+    private static DatagramSocket vehicleSocket(Network network,java.util.function.Consumer<String> progress)throws Exception{
+        for(int attempt=0;;attempt++){
+            DatagramSocket socket=null;
+            try{
+                socket=new DatagramSocket(null);
                 network.bindSocket(socket);
-                return;
-            } catch (java.net.SocketException e) {
-                last = e;
-                String message = e.getMessage() == null ? "" : e.getMessage();
-                if (!message.contains("EPERM") || attempt == 2) throw e;
+                socket.setReuseAddress(true);
+                socket.setBroadcast(true);
+                socket.bind(new InetSocketAddress(UDP_SOURCE));
+                return socket;
+            }catch(Exception failure){
+                if(socket!=null)socket.close();
+                if(!denied(failure))throw failure;
+                progress.accept("Android denied ENET bind: "+failureDetail(failure));
+                if(attempt==2 || failure instanceof SecurityException)throw new EnetDenied(failure);
                 Thread.sleep(400L);
             }
         }
-        throw last;
     }
 
     /** Broadcasts HSFZ identification on each IPv4 link broadcast and listens for at most five seconds. */
@@ -74,11 +92,7 @@ public final class AutoDiscovery {
         if (broadcasts.isEmpty()) throw new IllegalStateException("No usable IPv4 broadcast address on this network");
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UDP_WINDOW_MS);
         Map<String, VehicleDiscovery.Vehicle> found = new LinkedHashMap<>();
-        try (DatagramSocket socket = new DatagramSocket(null)) {
-            bindVehicleSocket(network, socket);
-            socket.setReuseAddress(true);
-            socket.setBroadcast(true);
-            socket.bind(new InetSocketAddress(UDP_SOURCE));
+        try (DatagramSocket socket = vehicleSocket(network,progress)) {
             progress.accept("Vehicle discovery: UDP 6811 identification; SSH port 22 is not scanned. Link: "+links.getLinkAddresses().toString());
             for (Inet4Address broadcast : broadcasts) {
                 try{socket.send(new DatagramPacket(IDENT_REQUEST, IDENT_REQUEST.length,new InetSocketAddress(broadcast,UDP_DESTINATION)));}
@@ -113,6 +127,8 @@ public final class AutoDiscovery {
                             throw new IllegalStateException("More than 32 vehicles answered discovery");
                         found.put(address, vehicle);
                         if(found.size()==1 && remembered.test(vehicle))break;
+                        // Allow other gateways to answer without waiting out the no-reply timeout.
+                        if(found.size()==1)deadline=Math.min(deadline,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(600));
                     }
                 } catch (IllegalArgumentException malformed) {
                     progress.accept("Rejected incomplete/invalid vehicle identity from "+address);
@@ -144,7 +160,7 @@ public final class AutoDiscovery {
     private static boolean diagnosticAvailable(Network network,String host){
         try(Socket socket=network.getSocketFactory().createSocket()){
             socket.connect(new InetSocketAddress(host,6801),800);return true;
-        }catch(Exception e){return false;}
+        }catch(Exception e){if(denied(e))throw new EnetDenied(e);return false;}
     }
     /** Called only after provider success, or by an explicit existing-SSH action. Never activates. */
     static List<String> sshAfterActivation(Network network,LinkProperties links,String gateway,boolean providerConfirmed,java.util.function.Consumer<String> progress)throws Exception{
@@ -186,7 +202,9 @@ public final class AutoDiscovery {
                 try {
                     String host = result.get();
                     if (host != null) found.add(host);
-                } catch (java.util.concurrent.ExecutionException ignored) { }
+                } catch (java.util.concurrent.ExecutionException failed) {
+                    if(failed.getCause() instanceof EnetDenied refusal)throw refusal;
+                }
             }
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException("SSH discovery interrupted");
             progress.accept("SSH search complete: "+found.size()+" candidates "+found+"; duration ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
@@ -231,6 +249,7 @@ public final class AutoDiscovery {
             if(failure.getCause()!=null)detail+="; cause="+failure.getCause().getClass().getSimpleName()+": "+failure.getCause().getMessage();
             if(detail.length()>300)detail=detail.substring(0,300);
             result=failure.getClass().getSimpleName()+": "+detail;
+            if(denied(failure))throw new EnetDenied(failure);
         }finally{
             progress.accept("SSH probe "+host+":22; stage="+stage+"; "+result+"; duration ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
         }

@@ -53,14 +53,17 @@ final class InlineHu {
             if(links!=null && session.hostTrust.snapshot().containsKey(hint+":22") &&
                     AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links) &&
                     !AutoDiscovery.isLocal(hint,links) &&
-                    waitForKnownHost(network,hint,generation,justStarted?8000:500)){
+                    waitForKnownHost(network,hint,generation,justStarted?8000:1200)){
                 route[0]=network;
             }
             return "";
         },()->{
             if(generation!=session.unlockGeneration)return;
             if(route[0]==null)discover();
-            else signIn(hint,route[0]);
+            else {
+                session.vehicleHintIdentity=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle","");
+                signIn(hint,route[0]);
+            }
         });
     }
 
@@ -227,6 +230,7 @@ final class InlineHu {
         BluetoothCompanion.Lease[] lease={null};
         run("Install Bluetooth agent",()->{
             lease[0]=CompanionBootstrap.install(activity,ssh,this::show);
+            show("Installing \u00b7 100% \u00b7 4/4 Agent installed");
             return "Bluetooth agent installed.";
         },()->{if(lease[0]!=null)ready.accept(lease[0]);});
     }
@@ -327,6 +331,7 @@ final class InlineHu {
         boolean recover=canRecoverPreparation(previous,selected,current);
         if(!recover && !allowed(false))return;
         run("Install / update store",()->{
+            show("Installing \u00b7 2% \u00b7 1/4 Checking Store");
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(
                 NativeRelease.open("store-install/installer.bin"),
                 NativeRelease.open("store-install/metadata.properties"));
@@ -335,7 +340,7 @@ final class InlineHu {
             if(recover){
                 if(!journal.read().encode().equals(previous.encode()))
                     throw new IOException("Previous installation changed. Open Install / update again.");
-                show("Checking the interrupted installation…");
+                show("Installing \u00b7 5% \u00b7 1/4 Checking previous install");
                 StoreInstaller.recoverPreparation(ssh,binary,previous.operation,ManagerSetup.newOperation(),
                         detail->session.sessionLog.record("INSTALLATION","Preparation recovery",detail));
                 if(generation!=ssh.generation() || !current.equals(target()))
@@ -359,7 +364,7 @@ final class InlineHu {
                 session.installedResult=result.installed();session.alreadyInstalledResult=!result.installed();session.resultTarget=target();session.resultGeneration=ssh.generation();
                 boolean saved=activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("store_install_receipt","COMPLETED\n"+receipt).commit();
                 String summary=result.summary()+(saved?"":"\nPhone receipt could not be updated; see the session log.");
-                show(summary);return summary;
+                show("Installing \u00b7 100% \u00b7 4/4 Store ready");return summary;
             }catch(Exception error){
                 if(error instanceof StoreInstaller.RejectedBeforePublication)journal.save(intent.with(StoreOperationState.Phase.REJECTED_BEFORE_PUBLICATION));
                 else if(journal.read().phase==StoreOperationState.Phase.PREPARING)journal.save(intent.with(StoreOperationState.Phase.FAILED_BEFORE_EXECUTION));
@@ -453,14 +458,80 @@ final class InlineHu {
         });
     }
 
+    // A changed ENET subnet can retain the HU host number. Only reuse it for
+    // the same identified vehicle, with the previous SSH key required before login.
+    private String rememberedHost(LinkProperties links,VehicleDiscovery.Vehicle vehicle)throws Exception{
+        var prefs=activity.getPreferences(Activity.MODE_PRIVATE);
+        String old=prefs.getString("ssh_hint_address","");
+        String identity=prefs.getString("ssh_hint_vehicle","");
+        if(old.isEmpty() || session.vehicleHintIdentity.isEmpty() ||
+                (!identity.isEmpty() && !session.vehicleHintIdentity.equals(identity)))return null;
+        var pins=session.hostTrust.snapshot();
+        String key=pins.get(old+":22");
+        if(key==null)return null;
+        if(AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(old),links))
+            return AutoDiscovery.isLocal(old,links)?null:old;
+        String gateway=vehicle.gateway();
+        String prefix=gateway.substring(0,gateway.lastIndexOf('.')+1);
+        for(android.net.LinkAddress link:links.getLinkAddresses()){
+            if(link.getPrefixLength()!=24 || !link.getAddress().getHostAddress().startsWith(prefix))continue;
+            String candidate=prefix+old.substring(old.lastIndexOf('.')+1);
+            if(candidate.equals(gateway) || AutoDiscovery.isLocal(candidate,links) ||
+                    !AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(candidate),links) ||
+                    !key.equals(pins.getOrDefault(candidate+":22",key)))return null;
+            return candidate;
+        }
+        return null;
+    }
+
+    // Resolve only the two supported HMI entry names on the selected ENET link.
+    // Older Android versions and some HUs do not provide local name resolution.
+    private String namedHost(Network car,LinkProperties links,List<String> candidates)throws Exception{
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var answers=new java.util.concurrent.ExecutorCompletionService<String>(pool);
+        try{
+            for(String name:List.of("hu-jacinto.local","hu-omap.local")){
+                answers.submit(()->{
+                    try{
+                        for(var ip:car.getAllByName(name)){
+                            String host=ip.getHostAddress();
+                            if(AutoDiscovery.isUsableOnLink(ip,links) && !AutoDiscovery.isLocal(host,links) &&
+                                    (candidates==null || candidates.contains(host)))return host;
+                        }
+                    }catch(java.net.UnknownHostException ignored){}
+                    return null;
+                });
+            }
+            long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(750);
+            for(int i=0;i<2;i++){
+                var answer=answers.poll(deadline-System.nanoTime(),TimeUnit.NANOSECONDS);
+                if(answer==null)break;
+                String host=answer.get();
+                if(host!=null && (candidates!=null || AutoDiscovery.hasSshBanner(car,host,
+                        System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(500),this::show)))return host;
+            }
+            return null;
+        }finally{pool.shutdownNow();}
+    }
+
     private void checkExistingAccess(Network car,VehicleDiscovery.Vehicle selected,int generation){
         String[] available={null};
         run("Connecting to vehicle",()->{
             if(generation!=session.unlockGeneration || !car.equals(ethernet()))throw new IOException("ENET changed");
             LinkProperties links=activity.getSystemService(ConnectivityManager.class).getLinkProperties(car);
             java.util.Set<String> addresses=new java.util.LinkedHashSet<>();
+            String preferred=rememberedHost(links,selected);
+            if(preferred!=null && waitForKnownHost(car,preferred,generation,1200)){
+                available[0]=preferred;
+                return "";
+            }
+            if(preferred==null){
+                available[0]=namedHost(car,links,null);
+                if(available[0]!=null)return "";
+            }
             addresses.add(selected.gateway());
             addresses.addAll(AutoDiscovery.gatewayCandidates(links));
+            addresses.remove(preferred);
             long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1500);
             for(String address:addresses){
                 if(System.nanoTime()>=deadline)break;
@@ -487,7 +558,7 @@ final class InlineHu {
             .setNegativeButton("Cancel",null)
             .setNeutralButton("Find another address",(dialog,which)->{
                 if(generation==session.unlockGeneration && confirmation==session.confirmationGeneration &&
-                        SystemClock.elapsedRealtime()<=expires)findSsh();
+                        SystemClock.elapsedRealtime()<=expires)findSsh(car);
             })
             .setPositiveButton("Enable SSH",(dialog,which)->{
                 if(confirmation!=session.confirmationGeneration||SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Confirmation expired or connection changed. Identify the vehicle again.");return;}
@@ -512,24 +583,22 @@ final class InlineHu {
         run("Find SSH",()->{
             if(generation!=session.unlockGeneration||!car.equals(ethernet()))throw new IOException("ENET changed after activation; no retry");
             LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(car);
-            var prefs=activity.getPreferences(Activity.MODE_PRIVATE);
-            String hint=prefs.getString("ssh_hint_address","");
-            boolean known=!hint.isEmpty() && !session.vehicleHintIdentity.isEmpty() &&
-                    session.vehicleHintIdentity.equals(prefs.getString("ssh_hint_vehicle","")) &&
-                    session.hostTrust.snapshot().containsKey(hint+":22") &&
-                    AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links) && !AutoDiscovery.isLocal(hint,links);
-            if(known && waitForKnownHost(car,hint,generation,8000))found.add(hint);
+            String hint=rememberedHost(links,selected);
+            if(hint!=null && waitForKnownHost(car,hint,generation,3500))found.add(hint);
+            if(found.isEmpty() && hint==null){
+                String named=namedHost(car,links,null);
+                if(named!=null)found.add(named);
+            }
             if(found.isEmpty())found.addAll(AutoDiscovery.sshAfterActivation(car,links,selected.gateway(),session.activationConfirmed,this::show));
-            if(found.isEmpty() && known && waitForKnownHost(car,hint,generation,3000))found.add(hint);
             if(!car.equals(ethernet()) || generation!=session.unlockGeneration)throw new IOException("ENET connection changed");
-            return found.isEmpty()?"SSH was enabled, but no banner was found yet. Try Connect to HU again. Activation will not be repeated automatically.":"SSH is available. Connecting...";
-        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0),car);});
+            return found.isEmpty()?"SSH was enabled, but no banner was found yet. Try Connect to HU again. Activation will not be repeated automatically.":found.size()==1?"SSH is available. Connecting...":"";
+        },()->chooseHost(car,found,generation));
     }
 
-    private void findSsh(){
+    private void findSsh(Network network){
         int generation=session.unlockGeneration;List<String> found=new ArrayList<>();
         run("Find SSH",()->{
-            Network network=ethernet();
+            if(!network.equals(ethernet()))throw new IOException("ENET changed");
             LinkProperties links=((ConnectivityManager)activity.getSystemService(Activity.CONNECTIVITY_SERVICE)).getLinkProperties(network);
             String hint=activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_address","");
             if(!session.vehicleHintIdentity.isEmpty()&&session.vehicleHintIdentity.equals(activity.getPreferences(Activity.MODE_PRIVATE).getString("ssh_hint_vehicle",""))&&!hint.isEmpty()&&AutoDiscovery.isUsableOnLink(java.net.InetAddress.getByName(hint),links)&&!AutoDiscovery.isLocal(hint,links)){
@@ -537,12 +606,55 @@ final class InlineHu {
             }
             if(found.isEmpty())found.addAll(AutoDiscovery.sshHosts(network,links,this::show));
             if(generation!=session.unlockGeneration||!network.equals(ethernet()))throw new IOException("Connection search cancelled or network changed");
-            return found.isEmpty()?"No SSH reply over ENET. No login was attempted.":"SSH found. Preparing sign-in...";
-        },()->{if(generation==session.unlockGeneration&&found.size()==1)signIn(found.get(0));
-            else if(generation==session.unlockGeneration&&found.size()>1)new StoreSheet(activity).setTitle("Choose your HU SSH address").setItems(found.toArray(new String[0]),(d,i)->{if(generation==session.unlockGeneration)signIn(found.get(i));}).setNegativeButton("Cancel",null).show();});
+            return found.isEmpty()?"No SSH reply over ENET. No login was attempted.":found.size()==1?"SSH found. Preparing sign-in...":"";
+        },()->chooseHost(network,found,generation));
     }
 
-    private void signIn(String address){signIn(address,null);}
+    private void chooseHost(Network route,List<String> found,int generation){
+        if(generation!=session.unlockGeneration || found.isEmpty())return;
+        if(found.size()==1){signIn(found.get(0),route);return;}
+        String[] match={null};
+        run("Connecting to vehicle",()->{
+            var prefs=activity.getPreferences(Activity.MODE_PRIVATE);
+            var pins=session.hostTrust.snapshot();
+            String savedVehicle=prefs.getString("ssh_hint_vehicle","");
+            String savedKey=pins.get(prefs.getString("ssh_hint_address","")+":22");
+            if(savedKey!=null && (savedVehicle.isEmpty() || savedVehicle.equals(session.vehicleHintIdentity))){
+                for(String host:found){
+                    if(generation!=session.unlockGeneration || !route.equals(ethernet()))throw new IOException("ENET changed");
+                    String pinned=pins.get(host+":22");
+                    if(pinned!=null && !savedKey.equals(pinned))continue;
+                    try{
+                        String actual=SshClient.serverKey(activity.getSystemService(ConnectivityManager.class),route,host);
+                        if(savedKey.equals(actual)){match[0]=host;return "";}
+                    }catch(IOException unavailable){
+                        session.sessionLog.record("ENET","Key check failed",host+" "+unavailable.getMessage());
+                    }
+                }
+                throw new IOException("Could not verify the saved HU key. Check the ENET cable and reconnect.");
+            }
+            if(!route.equals(ethernet()))throw new IOException("ENET changed");
+            LinkProperties links=activity.getSystemService(ConnectivityManager.class).getLinkProperties(route);
+            match[0]=namedHost(route,links,found);
+            return "";
+        },()->{
+            if(generation!=session.unlockGeneration)return;
+            if(match[0]!=null){signIn(match[0],route);return;}
+            new StoreSheet(activity).setTitle("Could not identify the head unit")
+                .setMessage("Several devices answered without a recognized HU name. Connect the phone directly to the car by ENET and retry. Use Advanced only if you already know the HU address.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Retry",(dialog,which)->{
+                    if(generation==session.unlockGeneration)findSsh(route);
+                })
+                .setNeutralButton("Advanced",(dialog,which)->{
+                    if(generation!=session.unlockGeneration)return;
+                    new StoreSheet(activity).setTitle("Known HU address")
+                        .setItems(found.toArray(new String[0]),(d,index)->{
+                            if(generation==session.unlockGeneration)signIn(found.get(index),route);
+                        }).setNegativeButton("Cancel",null).show();
+                }).show();
+        });
+    }
 
     private void signIn(String address,Network route){
         hostAddress=address;
@@ -558,11 +670,20 @@ final class InlineHu {
             Network selected=ethernet();
             if(requiredNetwork!=null&&!selected.equals(requiredNetwork))throw new IOException("Network changed while confirming the SSH key. Connect again.");
             if(generation!=session.unlockGeneration)throw new IOException("Connection cancelled");
-            SshHostTrust trust=SshHostTrust.from(endpoint,manual,session.hostTrust.snapshot());
+            var prefs=activity.getPreferences(Activity.MODE_PRIVATE);
+            var pins=session.hostTrust.snapshot();
+            String expected=manual;
+            if(!session.vehicleHintIdentity.isEmpty() && (prefs.getString("ssh_hint_vehicle","").isEmpty() || session.vehicleHintIdentity.equals(prefs.getString("ssh_hint_vehicle",""))))
+                expected=pins.getOrDefault(prefs.getString("ssh_hint_address","")+":22",manual);
+            SshHostTrust trust=SshHostTrust.from(endpoint,expected,pins);
             attempted[0]=selected;session.sshNetwork=selected;
             try{
                 ssh.connect((ConnectivityManager)activity.getApplicationContext().getSystemService(Activity.CONNECTIVITY_SERVICE),selected,address,sshPort,credentials.username(),credentials.password(),trust,compatibility);
                 if(generation!=session.unlockGeneration||!selected.equals(ethernet()))throw new IOException("Connection network changed; no automatic reconnect");
+                SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,5000);
+                if(node.exitCode()!=0)throw new IOException("Could not confirm the head unit. Check the ENET connection.");
+                BootstrapPreflight.omapCommand(node.output());
+                if(generation!=session.unlockGeneration || !selected.equals(ethernet()))throw new IOException("ENET changed");
                 session.hostTrust.remember(endpoint,ssh.verifiedFingerprint());session.connectionRevision++;
                 activity.getPreferences(Activity.MODE_PRIVATE).edit().putString("ssh_hint_vehicle",session.vehicleHintIdentity)
                         .putString("ssh_hint_address",address).putString("last_route","ENET").apply();
@@ -572,12 +693,11 @@ final class InlineHu {
         },()->{
             if(generation!=session.unlockGeneration||challenge[0]==null)return;
             long expires=SystemClock.elapsedRealtime()+60_000;
-            new StoreSheet(activity).setTitle("Trust this HU SSH key?")
-                .setMessage("Address: "+endpoint+"\nKey: "+challenge[0].fingerprint+"\n\nContinue only on your car's connection. The app remembers this public key.")
+            new StoreSheet(activity).setTitle("Trust this ENET connection?")
+                .setMessage("Continue only if this phone is connected directly to your car by ENET. The app will check the head unit before saving its key.\n\n"+endpoint+"\n"+challenge[0].fingerprint)
                 .setNegativeButton("Cancel",null).setPositiveButton("Remember and connect",(d,w)->{
                     if(SystemClock.elapsedRealtime()>expires||generation!=session.unlockGeneration){show("Key confirmation expired. Connect again.");return;}
-                    try{session.hostTrust.remember(endpoint,challenge[0].fingerprint);}catch(Exception e){show(e.getMessage());return;}
-                    connectSsh(address,sshPort,credentials,manual,compatibility,generation,attempted[0]);
+                    connectSsh(address,sshPort,credentials,challenge[0].fingerprint,compatibility,generation,attempted[0]);
                 }).show();
         });
     }

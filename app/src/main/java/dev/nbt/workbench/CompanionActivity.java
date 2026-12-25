@@ -167,6 +167,19 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void showAndroidInstaller(){
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(session.task.snapshot().busy() || (wired!=null && (wired.busy || wired.task.snapshot().busy() || wired.activeUnlock!=null))){
+            screen.showMessage("Finish the current operation before updating the app.");
+            return;
+        }
+        // Package replacement may terminate the process without calling onDestroy.
+        if(wired!=null){
+            wired.unlockGeneration++;
+            wired.ssh.close();
+            wired.sshNetwork=null;
+            session.sessionLog.record("ENET","Session closed","Opening Android package installer");
+            renderSession();
+        }
         Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.uri(this),UpdateProvider.MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try{startActivity(intent);}
@@ -839,6 +852,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         runWorker("Updating Bluetooth agent",()->{
+            session.task.message("Installing \u00b7 2% \u00b7 1/4 Checking agent");
             File archive=File.createTempFile("agent-", ".pkg",getCacheDir());
             try{
                 try(FileOutputStream output=new FileOutputStream(archive)){
@@ -862,9 +876,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 int[] last={-1};
                 link.call(()->{
                     link.client().transfer(offer,archive,n->{
-                        int percent=(int)(100L*n/offer.size());
+                        int percent=15+(int)(55L*n/offer.size());
                         if(percent!=last[0]){
-                            session.task.message("Transfer \u00b7 "+percent+"%");
+                            session.task.message("Installing \u00b7 "+percent+"% \u00b7 2/4 Sending agent");
                             last[0]=percent;
                         }
                     });
@@ -874,7 +888,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     throw new IOException("Connection changed before the agent update");
                 if(!prefs().edit().putString(key+"_pending",version).commit())
                     throw new IOException("Unable to save update receipt");
-                session.task.message("Installing \u00b7 Restarting Bluetooth");
+                session.task.message("Installing \u00b7 75% \u00b7 3/4 Restarting agent");
                 try{
                     String reply=link.call(()->link.client().commit(offer),30000);
                     if(!reply.trim().equals("restarting"))throw new IOException("Unexpected agent update reply");
@@ -907,6 +921,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         runWorker("Checking agent update",()->{
+            session.task.message("Installing \u00b7 95% \u00b7 4/4 Checking agent");
             HuOverview state=link.call(()->HuOverview.parse(link.client().manageAgent("details").message()),30000);
             if(session.lease!=lease || session.bluetooth!=link)return null;
             session.bluetoothOverview=state;
@@ -915,6 +930,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             prefs().edit().remove(key).remove(key+"_pending").remove(key+"_digest").apply();
             if(!expected.equals(state.agentVersion()))
                 throw new IOException("Agent update unconfirmed. Running "+state.agentVersion()+", expected "+expected+".");
+            session.task.message("Installing \u00b7 100% \u00b7 4/4 Agent updated");
             return "Bluetooth agent updated \u00b7 "+expected;
         },null);
     }
@@ -1769,6 +1785,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     private String installBluetoothStore(BluetoothCompanion connection,BluetoothCompanion.Lease lease,
             ManagerBundle.ImportedBundle kit,File archive,String version,PendingReceipt expected)throws Exception{
+        session.task.message("Installing \u00b7 2% \u00b7 1/4 Checking Store");
         PendingReceipt latest=PendingReceipt.read(prefs());
         if(!PendingReceipt.sameState(latest,expected))
             throw new IOException("Previous operation changed. Check its result.");
@@ -1794,8 +1811,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             long start=System.nanoTime();
             int[] percent={-1};
             connection.call(()->{connection.client().transfer(offer,archive,n->{
-                int value=(int)(100L*n/offer.size());
-                if(value!=percent[0]){percent[0]=value;session.task.message("Transfer \u00b7 "+value+"%");}
+                int value=15+(int)(55L*n/offer.size());
+                if(value!=percent[0]){percent[0]=value;session.task.message("Installing \u00b7 "+value+"% \u00b7 2/4 Sending Store");}
             });return null;},180000);
             session.sessionLog.elapsed("Store transfer over Bluetooth "+offer.operation(),start);
             saveStorePhase(offer,"TRANSFERRED","",id);
@@ -1807,15 +1824,17 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 kit.digest(),"BT:"+lease.serverCertificateSha256());
         saveStorePhase(offer,"COMMIT_SENT","",id);
         journal.save(intent);
-        session.task.message("Installing \u00b7 Waiting for the HU");
+        session.task.message("Installing \u00b7 75% \u00b7 3/4 Installing Store");
         long start=System.nanoTime();
         String reply=connection.call(()->connection.client().commit(offer),180000);
         session.sessionLog.elapsed("HU store commit reply "+offer.operation(),start);
+        session.task.message("Installing \u00b7 95% \u00b7 4/4 Checking result");
         String phase=CompanionReceiptState.afterQuery("COMMIT_SENT",reply);
         if(phase.equals("COMPLETE"))journal.save(intent.with(StoreOperationState.Phase.COMPLETE));
         saveStorePhase(offer,phase,reply,id);
         session.sessionLog.record("STORE","Bluetooth installation result",offer.operation()+"\\n"+reply);
         if(connection==session.bluetooth && phase.equals("COMPLETE")){
+            session.task.message("Installing \u00b7 100% \u00b7 4/4 Store ready");
             session.status=null;
             session.bluetoothOverview=HuOverview.empty();
             session.bluetoothOverviewRead=false;

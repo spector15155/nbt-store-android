@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 final class CompanionBootstrap {
     private CompanionBootstrap(){}
     static BluetoothCompanion.Lease install(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
+        progress.accept("Installing \u00b7 2% \u00b7 1/4 Checking agent");
         BluetoothCompanion.prepareListening(context);
         boolean ready=false;
         try{
@@ -41,14 +42,15 @@ final class CompanionBootstrap {
         String session=ManagerSetup.newOperation();byte[] certificate=identity.certificatePem.getBytes(StandardCharsets.US_ASCII);
         CompanionRamTarget binary=new CompanionRamTarget(session,remote,"agent",agent.sha256(),agent.bytes().length);
         CompanionRamTarget enrollment=new CompanionRamTarget(session,remote,"client.pem",CompanionAgentAsset.hex(MessageDigest.getInstance("SHA-256").digest(certificate)),certificate.length);
-        progress.accept("Transferring the Bluetooth agent to HU RAM...");
+        progress.accept("Installing \u00b7 15% \u00b7 2/4 Sending agent");
         for(CompanionRamTarget target:new CompanionRamTarget[]{binary,enrollment}){
             check(ssh,generation);SshClient.Result claim=ssh.execute(target.create(),null,15000);
             if(claim.exitCode()!=0 || !claim.output().trim().equals("NBTPM-BT-FILE-READY"))throw new IOException("Private RAM claim failed; agent not started");
+            if(target==enrollment)progress.accept("Installing \u00b7 65% \u00b7 2/4 Sending certificate");
             ssh.uploadCompanionPayload(target==binary?agent.bytes():certificate,target);
         }
         check(ssh,generation);
-        progress.accept("Preparing the Bluetooth agent and verifying its startup. Keep ENET connected.");
+        progress.accept("Installing \u00b7 75% \u00b7 3/4 Starting agent");
         boolean installedUploadCanBeCleaned=false;
         try{
         SshClient.Result start=ssh.execute(binary.install(identity.certificateSha256),null,65000);
@@ -63,6 +65,7 @@ final class CompanionBootstrap {
         if(start.exitCode()!=0 || !start.output().matches("NBTPM-BT-START-1\\r?\\n[0-9a-f]{32}\\r?\\n[1-9][0-9]*\\r?\\n0\\r?\\nEND-NBTPM-BT-START\\r?\\n?"))
             throw new IOException("Agent start was not confirmed. It was not retried; inspect the ENET session log.");
         installedUploadCanBeCleaned=true;
+        progress.accept("Installing \u00b7 90% \u00b7 4/4 Checking startup");
         String actualSession=start.output().replace("\r\n","\n").split("\n")[1];
         CompanionRamTarget reader=actualSession.equals(session)?binary:new CompanionRamTarget(actualSession,remote,"agent",agent.sha256(),agent.bytes().length);
         long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(45);
