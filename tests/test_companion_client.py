@@ -44,6 +44,10 @@ public class CompanionClientHostTest {
   byte[] wrong=response(1,2,0,"OK",new byte[0]);transport=new Transport();client=new CompanionClient(new ByteArrayInputStream(wrong),new ByteArrayOutputStream(),transport,SESSION);final var uncorrelated=client;refuses(()->uncorrelated.status());check(transport.closed);
   var data=new ByteArrayOutputStream();text(new DataOutputStream(data),"identity\nwrong");final byte[] invalid=data.toByteArray();refuses(()->new CompanionProtocol.Reader(invalid).text(100));
   byte[] oversized="NBTPMB01\0\1\0\1\0\0\0\1\177\0\0\0".getBytes("ISO-8859-1");refuses(()->CompanionProtocol.read(new ByteArrayInputStream(oversized)));
+  check(CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Unsafe path component\n"));
+  check(CompanionReceiptState.storeDidNotStart("not_started\nBT009: Cannot reserve private installer RAM\n"));
+  check(!CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Symlink rejected\n"));
+  check(!CompanionReceiptState.storeDidNotStart("unknown\nCommit intent exists; never resend automatically\n"));
   for(String phase:List.of("COMMIT_SENT","UNKNOWN","CORRUPT"))for(String state:List.of("verified\n","receiving\n","unknown\n","failed\n","complete forged\n"))check(CompanionReceiptState.afterQuery(phase,state).equals("COMMIT_SENT"));
   check(CompanionReceiptState.afterQuery("COMMIT_SENT","complete\nAcknowledged\n").equals("COMPLETE"));
   check(CompanionReceiptState.afterQuery("TRANSFER_INTENT","verified\n").equals("TRANSFERRED"));

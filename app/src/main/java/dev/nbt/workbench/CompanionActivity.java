@@ -1314,6 +1314,10 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.bluetoothOverview=observed;
                 session.bluetoothOverviewRead=true;
                 session.lastObservedOverview=observed;
+                PendingReceipt receipt=PendingReceipt.read(prefs());
+                if(!connection.storeOnly() && receipt!=null && receipt.offer!=null &&
+                        "store".equals(receipt.offer.kind()) && "COMMIT_SENT".equals(receipt.phase))
+                    queryUncertainOperation(connection);
             }
             return null;
         },null);
@@ -1563,6 +1567,23 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return result;
         },()->markBluetoothFailure("Plugin action not confirmed. Check its state before trying again."));
     }
+    private boolean retireUnstartedStore(BluetoothCompanion link,PendingReceipt receipt,String result)throws IOException{
+        if(receipt==null || receipt.offer==null || !CompanionReceiptState.storeDidNotStart(result) || link!=session.bluetooth || link.storeOnly()
+                || session.lease==null || !receipt.leaseSession.equals(session.lease.session())
+                || !"COMMIT_SENT".equals(receipt.phase) || !"store".equals(receipt.offer.kind())
+                || !PendingReceipt.sameState(receipt,PendingReceipt.read(prefs())))return false;
+        StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
+        StoreOperationState state=journal.read();
+        if(!state.operation.equals(receipt.offer.operation()) || !state.target.equals("BT:"+session.lease.serverCertificateSha256())
+                || (state.phase!=StoreOperationState.Phase.MAY_HAVE_RUN && state.phase!=StoreOperationState.Phase.FAILED_BEFORE_EXECUTION))return false;
+        journal.save(state.with(StoreOperationState.Phase.FAILED_BEFORE_EXECUTION));
+        if(!prefs().edit().putString("unstarted_store_operation",state.operation).remove("receipt_operation").commit())
+            throw new IOException("Refresh Manage HU to finish checking the previous install.");
+        session.sessionLog.record("STORE","Installer did not start",state.operation+"\n"+result);
+        session.refreshAfterAction=true;
+        return true;
+    }
+
     private String queryUncertainOperation(BluetoothCompanion connection) {
         PendingReceipt receipt=PendingReceipt.read(prefs());
         if(receipt==null||receipt.phase.equals("COMPLETE"))return "";
@@ -1584,6 +1605,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 }
             }
             String result=connection.call(()->connection.client().operation(receipt.offer),30000);
+            if(retireUnstartedStore(connection,receipt,result))
+                return "Store files unchanged. Update the agent first, then retry Store.";
             PendingReceipt queried=receipt.withQuery(result,Instant.now().toString());
             if(queried.phase.equals("COMPLETE")){StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());StoreOperationState s=journal.read();if(s.operation.equals(receipt.offer.operation())&&s.target.equals("BT:"+session.lease.serverCertificateSha256()))journal.save(s.with(StoreOperationState.Phase.COMPLETE));}
             if(!queried.save(prefs()))return "State queried but the phone receipt update failed; no operation was replayed.";
@@ -1888,6 +1911,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         long start=System.nanoTime();
         String reply=connection.call(()->connection.client().commit(offer),180000);
         session.sessionLog.elapsed("HU store commit reply "+offer.operation(),start);
+        if(retireUnstartedStore(connection,PendingReceipt.read(prefs()),reply))
+            throw new IOException("Store installation did not start. "+reply.substring(reply.indexOf('\n')+1).trim());
         session.task.message("Installing \u00b7 95% \u00b7 4/4 Checking result");
         String phase=CompanionReceiptState.afterQuery("COMMIT_SENT",reply);
         if(phase.equals("COMPLETE"))journal.save(intent.with(StoreOperationState.Phase.COMPLETE));
