@@ -21,6 +21,9 @@ public final class UxOperationTest {
  static long entries(Path p)throws Exception{try(var stream=Files.list(p)){return stream.count();}}
  public static void main(String[] args)throws Exception{
   BlockingQueue<Runnable> events=new LinkedBlockingQueue<>();RetainedTask task=new RetainedTask(events::add);
+  ok(new RetainedTask.Snapshot(false,"Sync",null,false).message().isEmpty(),"empty task result");
+  ok(new RetainedTask.Snapshot(false,"Sync","null",false).message().isEmpty(),"literal null result");
+  ok(new RetainedTask.Snapshot(false,"Sync",null,true).message().contains("failed"),"missing failure reason");
   AtomicInteger jobs=new AtomicInteger(),continuations=new AtomicInteger(),newResults=new AtomicInteger();CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1);
   Object oldView=new Object(),newView=new Object();task.attach(oldView,s->{});
   ok(task.start("Install",()->{jobs.incrementAndGet();entered.countDown();release.await();return "acknowledged";},continuations::incrementAndGet),"start one job");
@@ -105,10 +108,17 @@ def main():
         stub = folder / "android/content"
         stub.mkdir(parents=True)
         (stub / "Context.java").write_text('package android.content; public class Context { public static final int MODE_PRIVATE=0; private final java.util.Map<String,SharedPreferences> prefs=new java.util.HashMap<>(); public SharedPreferences getSharedPreferences(String n,int mode){return prefs.computeIfAbsent(n,k->new SharedPreferences());}}', encoding="utf-8")
-        (stub / "SharedPreferences.java").write_text('package android.content; public class SharedPreferences { public boolean fail; private final java.util.Map<String,String> data=new java.util.HashMap<>(); public boolean contains(String k){return data.containsKey(k);} public String getString(String k,String d){return data.getOrDefault(k,d);} public Editor edit(){return new Editor();} public class Editor { private final java.util.Map<String,String> changes=new java.util.HashMap<>(); public Editor putString(String k,String v){changes.put(k,v);return this;} public boolean commit(){data.putAll(changes);return !fail;}}}', encoding="utf-8")
-        names = ["RetainedTask", "StoreOperationState", "StoreOperationJournal", "StoreReviewTarget", "StoreKitSupport", "StorePackageSelection", "ManagerBundle", "QnxReadCommands"]
+        (stub / "SharedPreferences.java").write_text('package android.content; public class SharedPreferences { public boolean fail; private final java.util.Map<String,String> data=new java.util.HashMap<>(); public boolean contains(String k){return data.containsKey(k);} public String getString(String k,String d){return data.getOrDefault(k,d);} public long getLong(String k,long d){return Long.parseLong(getString(k,Long.toString(d)));} public Editor edit(){return new Editor();} public class Editor { private final java.util.Map<String,String> changes=new java.util.HashMap<>(); public Editor putLong(String k,long v){return putString(k,Long.toString(v));} public Editor putString(String k,String v){changes.put(k,v);return this;} public boolean commit(){data.putAll(changes);return !fail;}}}', encoding="utf-8")
+        names = ["RetainedTask", "StoreActionSummary", "StoreOperationState", "StoreOperationJournal", "StoreReviewTarget", "StoreKitSupport", "StorePackageSelection", "ManagerBundle", "QnxReadCommands"]
         subprocess.run(["javac", "-encoding", "UTF-8", "-d", str(folder), str(driver), *map(str,stub.glob("*.java")), *[str(JAVA / (n + ".java")) for n in names]], check=True)
-        subprocess.run(["java", "-cp", str(folder), "dev.nbt.workbench.UxOperationTest", str(ROOT / "app/src/main/assets/store/manager.zip"), str(ROOT / "app/src/main/assets/store-install/kit.sha256"), str(folder)], check=True)
+        import os, zipfile
+        assets = ROOT / "app/src/main/assets"
+        if os.environ.get("NBT_COMPONENTS"):
+            with zipfile.ZipFile(os.environ["NBT_COMPONENTS"]) as components:
+                for name in ("store/manager.zip", "store-install/kit.sha256"):
+                    components.extract(name, folder)
+            assets = folder
+        subprocess.run(["java", "-cp", str(folder), "dev.nbt.workbench.UxOperationTest", str(assets / "store/manager.zip"), str(assets / "store-install/kit.sha256"), str(folder)], check=True)
 
 
 if __name__ == "__main__":

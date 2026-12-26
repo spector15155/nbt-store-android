@@ -5,7 +5,12 @@ import java.util.function.Consumer;
 
 /** Owns work across view replacement. Reattachment never repeats a job or confirmation. */
 final class RetainedTask {
-    record Snapshot(boolean busy,String label,String message,boolean failed) {}
+    record Snapshot(boolean busy,String label,String message,boolean failed) {
+        Snapshot {
+            if(message==null || message.isBlank() || "null".equalsIgnoreCase(message.strip()))
+                message=failed?"Operation failed. See Tools for details.":"";
+        }
+    }
     final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final Consumer<Runnable> dispatch;
     private Consumer<Snapshot> listener;
@@ -21,7 +26,8 @@ final class RetainedTask {
         Object origin=owner;snapshot=new Snapshot(true,label,"",false);emit();
         executor.execute(()->{
             String result;boolean failed=false;
-            try{result=job.call();}catch(Exception error){failed=true;result=error.getClass().getSimpleName()+": "+error.getMessage();}
+            try{result=job.call();}catch(Exception error){failed=true;String detail=error.getMessage();
+                result=error.getClass().getSimpleName()+(detail==null || detail.isBlank()?"":": "+detail);}
             Snapshot end=new Snapshot(false,label,result,failed);
             dispatch.accept(()->{
                 Consumer<Snapshot> target;boolean same;

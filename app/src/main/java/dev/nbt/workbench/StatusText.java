@@ -65,7 +65,7 @@ final class StatusText {
         if(lower.startsWith("bluetooth agent installed"))return "Bluetooth agent installed.";
         if(lower.startsWith("session log saved"))return "Log saved.";
         String first=text.split("\\R",2)[0].replaceFirst("^([\\w.]+Exception|Error):\\s*","").strip();
-        if(first.isEmpty() || first.length()>108 || first.contains("STDOUT") || first.contains("0x") ||
+        if(first.isEmpty() || "null".equalsIgnoreCase(first) || first.length()>108 || first.contains("STDOUT") || first.contains("0x") ||
                 first.contains("operation=") || first.matches(".*[0-9a-fA-F]{24,}.*"))
             return failure?"Operation failed. See Tools for details.":"See Tools for the operation result.";
         return first;

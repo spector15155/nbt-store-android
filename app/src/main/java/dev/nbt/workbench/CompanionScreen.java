@@ -702,7 +702,7 @@ public final class CompanionScreen {
         paintedFilter=filter;
         if(filter!=0&&!snapshot){if(connected)empty(rows,"Installed list unavailable","Refresh to get a complete, current list. Missing or partial responses do not count as an empty list.","Refresh installed apps");else empty(rows,"Head unit is not connected","Installed versions appear after a Bluetooth session.","Open Bluetooth");return;}
         if(!catalogError.isEmpty())rows.add(new CatalogRow("error",null,"",catalogError,null,false));
-        if(filter==0&&catalogLoading&&releases.isEmpty()){empty(rows,"Checking for apps","The catalog downloads over your phone's Internet connection.",null);return;}
+        if(filter!=1 && catalogLoading && releases.isEmpty())return;
         if(filter==0&&query.isEmpty()&&releases.isEmpty()&&!catalogNote.isEmpty()){
             empty(rows,"Catalog unavailable",catalogNote,"Refresh");return;
         }
@@ -727,7 +727,8 @@ public final class CompanionScreen {
             rows.add(new CatalogRow("local:"+id,null,label,row.getValue(),"Manage",!busy));
             shown++;
         }
-        if(shown==0){String heading=!query.isEmpty()?"No matching apps":filter==1?"No installed apps":filter==2?(catalogLoading?"Checking update availability":!catalogError.isEmpty()?"Update availability unknown":"No confirmed updates"):!catalogError.isEmpty()?"Catalog unavailable":!catalogNote.isEmpty()?"No compatible catalog entries":catalogLoaded?"No apps published yet":"Catalog unavailable";String help=filter==2?"Only known installed versions can be compared with the catalog.":filter==1?"Apps reported by your head unit will appear here.":!query.isEmpty()?"Try another name or choose a different filter.":"Published apps will appear here.";if(filter==0&&query.isEmpty()&&!catalogNote.isEmpty())help=catalogNote;empty(rows,heading,help,filter==0&&query.isEmpty()?"Refresh":null);}
+        if(shown==0 && filter!=1 && catalogLoading)return;
+        if(shown==0){String heading=!query.isEmpty()?"No matching apps":filter==1?"No installed apps":filter==2?(!catalogError.isEmpty()?"Update availability unknown":"No confirmed updates"):!catalogError.isEmpty()?"Catalog unavailable":!catalogNote.isEmpty()?"No compatible catalog entries":catalogLoaded?"No apps published yet":"Catalog unavailable";String help=filter==2?"Only known installed versions can be compared with the catalog.":filter==1?"Apps reported by your head unit will appear here.":!query.isEmpty()?"Try another name or choose a different filter.":"Published apps will appear here.";if(filter==0&&query.isEmpty()&&!catalogNote.isEmpty())help=catalogNote;empty(rows,heading,help,filter==0&&query.isEmpty()?"Refresh":null);}
     }
     private final android.util.LruCache<String,android.graphics.Bitmap> icons=new android.util.LruCache<>(12);
     private void applyCatalogIcon(ImageView image,CatalogRelease release){
