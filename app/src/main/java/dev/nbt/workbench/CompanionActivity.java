@@ -901,6 +901,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 try{
                     String reply=link.call(()->link.client().commit(offer),30000);
                     if(!reply.trim().equals("restarting"))throw new IOException("Unexpected agent update reply");
+                }catch(java.io.EOFException disconnected){
+                    // The old process can exit before its commit reply reaches the phone.
+                    // Keep the receipt until confirmAgentUpdate reads the running version.
+                    session.sessionLog.record("BLUETOOTH","Agent restart","EOF after commit. Checking version on reconnect.");
+                    return "Waiting for Bluetooth to verify the agent update.";
                 }catch(CompanionClient.ReplyException denied){
                     prefs().edit().remove(key+"_pending").apply();
                     throw denied;
@@ -1845,8 +1850,15 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.status=live;
             return "Installed \u00b7 "+version;
         }
-        if(live.storeMapping()==2 || !live.mutationsAvailable())
-            throw new IOException("The HU cannot update the store now. Close the store and check HU details.");
+        if(live.storeMapping()==2 || !live.mutationsAvailable()){
+            session.sessionLog.record("BLUETOOTH","Store update blocked",
+                    "hmiPid="+live.hmiPid()+" mapping="+live.storeMapping()+" verified="+!live.storeDigest().isEmpty()+
+                    " mutations="+live.mutationsAvailable()+" agent="+session.bluetoothOverview.agentVersion());
+            if(live.hmiPid()==0)throw new IOException("The agent could not identify the running HMI. Refresh Manage HU and retry.");
+            if(live.storeMapping()==2)throw new IOException("Store state is unknown. Update the agent first, then refresh Manage HU.");
+            if(live.storeDigest().isEmpty())throw new IOException("The agent could not verify the installed Store. Update the agent first, then retry Store.");
+            throw new IOException("This Bluetooth session cannot install updates. Reconnect and retry.");
+        }
         ManagerBundle.revalidate(kit);
         long size=archive.length();
         if(size<1 || size>CompanionProtocol.MAX_ARCHIVE)throw new IOException("Invalid store archive size.");
