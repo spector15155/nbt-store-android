@@ -44,6 +44,12 @@ public class CompanionClientHostTest {
   byte[] wrong=response(1,2,0,"OK",new byte[0]);transport=new Transport();client=new CompanionClient(new ByteArrayInputStream(wrong),new ByteArrayOutputStream(),transport,SESSION);final var uncorrelated=client;refuses(()->uncorrelated.status());check(transport.closed);
   var data=new ByteArrayOutputStream();text(new DataOutputStream(data),"identity\nwrong");final byte[] invalid=data.toByteArray();refuses(()->new CompanionProtocol.Reader(invalid).text(100));
   byte[] oversized="NBTPMB01\0\1\0\1\0\0\0\1\177\0\0\0".getBytes("ISO-8859-1");refuses(()->CompanionProtocol.read(new ByteArrayInputStream(oversized)));
+  String op="c".repeat(32);
+  String inventory="NBTPM-UI-CATALOG-2\n1 "+op+" 1 1\n0 NpmVehicleMonitor 1 0 5 0.2.0\nEND-NBTPM-UI-CATALOG\n";
+  var wired=CompanionClient.wiredInventory(inventory,op);
+  check(wired.omitted()==1 && wired.plugins().get(0).kind()==4 && wired.plugins().get(0).enabled()==1);
+  refuses(()->CompanionClient.wiredInventory(inventory,"d".repeat(32)));
+  refuses(()->CompanionClient.wiredInventory(inventory.replace("NpmVehicleMonitor","NpmManager"),op));
   check(CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Unsafe path component\n"));
   check(CompanionReceiptState.storeDidNotStart("not_started\nBT009: Cannot reserve private installer RAM\n"));
   check(!CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Symlink rejected\n"));

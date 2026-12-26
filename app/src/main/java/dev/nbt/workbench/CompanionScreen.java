@@ -159,7 +159,7 @@ public final class CompanionScreen {
         space(store,filterRow,4);
         storeScroll=new RefreshScroll(a,()->!busy&&!catalogLoading,()->{
             listener.onRefreshCatalog();
-            if(connected)listener.onRefreshInventory();
+            if(huLinked())listener.onRefreshInventory();
         },delta->selectFilter(Math.min(2,Math.max(0,filter+delta))));
         catalogRows=new RecyclerView(a);
         catalogRows.setLayoutManager(new LinearLayoutManager(a));
@@ -405,7 +405,7 @@ public final class CompanionScreen {
     private void select(int at){
         boolean openingStore=at==0 && tab!=0;
         tab=at;updateConnectionCard();
-        if(connected && (openingStore || at==0 && detailId!=null))listener.onStoreVisible();
+        if(huLinked() && (openingStore || at==0 && detailId!=null))listener.onStoreVisible();
         boolean detail=at==0&&detailId!=null;
         store.setVisibility(at==0&&!detail?View.VISIBLE:View.GONE);
         detailScroll.setVisibility(detail?View.VISIBLE:View.GONE);
@@ -600,7 +600,7 @@ public final class CompanionScreen {
     }
     public void showInventory(Map<String,String> versions,boolean live){bindInventory(versions,live,false);}
     private void bindInventory(Map<String,String> versions,boolean live,boolean changed){
-        boolean valid=versions!=null&&live&&connected&&!stale;
+        boolean valid=versions!=null && live && (enetConnected || connected&&!stale);
         Map<String,String> next=versions==null?Collections.emptyMap():versions;
         if(!changed && snapshot==valid && installed.equals(next))return;
         installed.clear();installed.putAll(next);snapshot=valid;
@@ -608,7 +608,7 @@ public final class CompanionScreen {
     }
     public void setConnection(String status,boolean connected,boolean stale){
         boolean changed=this.connected!=connected||this.stale!=stale;
-        this.connected=connected;this.stale=stale;if(!connected||stale)snapshot=false;
+        this.connected=connected;this.stale=stale;if(!enetConnected && (!connected||stale))snapshot=false;
         updateConnectionCard();updateEnabled();if(changed)renderRows();
     }
     public void setAgentState(boolean valid,String expiry){agentValid=valid;updateEnabled();}
@@ -700,7 +700,7 @@ public final class CompanionScreen {
             item.setTextColor(i==filter?ACCENT:MUTED);item.setSelected(i==filter);
         }
         paintedFilter=filter;
-        if(filter!=0&&!snapshot){if(connected)empty(rows,"Installed list unavailable","Refresh to get a complete, current list. Missing or partial responses do not count as an empty list.","Refresh installed apps");else empty(rows,"Head unit is not connected","Installed versions appear after a Bluetooth session.","Open Bluetooth");return;}
+        if(filter!=0&&!snapshot){if(huLinked())empty(rows,"Installed list unavailable","Refresh to read the installed apps from the head unit.","Refresh installed apps");else empty(rows,"Head unit is not connected","Connect over Bluetooth or ENET to see installed apps.","Open Bluetooth");return;}
         if(!catalogError.isEmpty())rows.add(new CatalogRow("error",null,"",catalogError,null,false));
         if(filter!=1 && catalogLoading && releases.isEmpty())return;
         if(filter==0&&query.isEmpty()&&releases.isEmpty()&&!catalogNote.isEmpty()){
@@ -749,7 +749,7 @@ public final class CompanionScreen {
     }
     private void selectFilter(int at){
         filter=at;catalogRows.stopScroll();catalogRows.scrollToPosition(0);searchBox.setVisibility(View.VISIBLE);renderRows();
-        if(needsInventory()&&connected&&!snapshot&&!busy)listener.onRefreshInventory();
+        if(needsInventory()&&huLinked()&&!snapshot&&!busy)listener.onRefreshInventory();
     }
 
     void finishRefresh(boolean manage,boolean success){
@@ -952,7 +952,7 @@ public final class CompanionScreen {
         install.setOnClickListener(v->requestInstall(r));space(details,install,10);
         CompanionClient.Plugin plugin=snapshot?listener.pluginState(r.huId):null;
         if(plugin!=null)pluginControls(plugin);
-        else if(connected&&!snapshot){
+        else if(huLinked()&&!snapshot){
             Button refresh=button("Check installed version",false);
             refresh.setEnabled(!busy);refresh.setOnClickListener(v->listener.onRefreshInventory());space(details,refresh,10);
         }
@@ -1105,8 +1105,8 @@ public final class CompanionScreen {
         storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&(storePresent||installed)&&!absent);
         advancedToggle.setEnabled(!busy);
         addPackage.setEnabled(!busy);
-        pluginsButton.setVisibility(connected?View.VISIBLE:View.GONE);
-        pluginsButton.setEnabled(!busy&&connected);
+        pluginsButton.setVisibility(huLinked()?View.VISIBLE:View.GONE);
+        pluginsButton.setEnabled(!busy&&huLinked());
         checkBluetooth.setVisibility(connected || enetConnected || !listening && agentValid && ethernet?View.VISIBLE:View.GONE);
         checkBluetooth.setEnabled(!busy && !listening);
         chooseHeadUnit.setEnabled(!busy&&!connectingEnet);

@@ -56,7 +56,27 @@ final class CompanionClient implements AutoCloseable {
         try{return decodeInventory(r);}
         catch(IOException malformed){throw new ReplyException("Invalid plugin list: "+malformed.getMessage());}
     }
-    private Inventory decodeInventory(CompanionProtocol.Reader r)throws IOException{
+    static Inventory wiredInventory(String frame,String request)throws IOException{
+        String[] lines=frame.replace("\r\n","\n").split("\n");
+        if(lines.length<3 || !lines[0].equals("NBTPM-UI-CATALOG-2") ||
+                !lines[lines.length-1].equals("END-NBTPM-UI-CATALOG"))
+            throw new IOException("Update Store on the HU to read plugins over ENET.");
+        String[] header=lines[1].split(" ");
+        if(header.length!=4 || !header[0].equals("1") || !header[1].equals(request) ||
+                !header[2].equals(Integer.toString(lines.length-3)) || !header[3].matches("[0-9]{1,4}"))
+            throw new IOException("Unexpected ENET inventory header");
+        var fields=new CompanionProtocol.Fields().number(lines.length-3).number(Integer.parseInt(header[3]));
+        for(int i=2;i<lines.length-1;i++){
+            String[] row=lines[i].split(" ");
+            if(row.length!=6 || !row[0].matches("[012]") || !row[2].matches("[012]") ||
+               !row[3].matches("[012]") || !row[4].matches("[02345]") || !row[5].matches("[A-Za-z0-9._-]{1,64}"))
+                throw new IOException("Invalid ENET inventory row");
+            fields.text(row[1]).text(row[5]).number(Integer.parseInt(row[2])).number(Integer.parseInt(row[3]))
+                .number(row[4].equals("5")?4:Integer.parseInt(row[4])).number(Integer.parseInt(row[0]));
+        }
+        return decodeInventory(new CompanionProtocol.Reader(fields.data()));
+    }
+    private static Inventory decodeInventory(CompanionProtocol.Reader r)throws IOException{
         int count=r.count(32),omitted=r.count(4096);List<Plugin> plugins=new ArrayList<>();Set<String> keys=new HashSet<>();
         for(int i=0;i<count;i++){
             String id=r.text(64),version=r.text(73);

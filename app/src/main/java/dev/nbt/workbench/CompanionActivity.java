@@ -1382,6 +1382,67 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         else if(screen.selectedTab()==0)onStoreVisible();
     }
 
+    private WorkbenchSession inventoryOwner;
+    private long inventoryEpoch=-1;
+    private boolean wiredPluginsCurrent(){
+        return inventoryOwner!=null && inventoryOwner==EnetWorkspace.peek() && EnetWorkspace.connected()
+                && inventoryOwner.ssh.generation()==inventoryEpoch && session.pluginLink==null;
+    }
+
+    private static String wiredPluginRequest(WorkbenchSession owner,long epoch,String op,
+            CompanionClient.Plugin plugin,String action)throws Exception{
+        SshClient ssh=owner.ssh;
+        ssh.requireWiredInstall();
+        if(owner!=EnetWorkspace.peek() || epoch!=ssh.generation())throw new IOException("ENET connection changed.");
+        SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+        if(node.exitCode()!=0)throw new IOException("Cannot identify the connected head unit.");
+        boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+        String command=CompanionRamTarget.pluginCommand(remote,op,action,plugin==null?"":plugin.id(),
+                plugin==null?0:plugin.source(),plugin==null?"":plugin.version());
+        ssh.requireWiredInstall();
+        if(owner!=EnetWorkspace.peek() || epoch!=ssh.generation())throw new IOException("ENET connection changed.");
+        SshClient.Result answer=ssh.execute(command,null,plugin==null?15000:45000);
+        if(owner!=EnetWorkspace.peek() || epoch!=ssh.generation())throw new IOException("ENET changed. Refresh installed apps.");
+        String output=answer.output().replace("\r\n","\n");
+        if(answer.exitCode()!=0 || plugin!=null && !("\n"+output+"\n").contains("\nstatus=complete\n")){
+            String detail=(answer.stderr()+"\n"+output).trim();
+            if(plugin==null)throw new IOException("Update Store on the HU to read plugins over ENET. "+detail);
+            int status=output.indexOf("status=");
+            if(status>=0)detail=output.substring(status).split("\n",2)[0];
+            throw new IOException("HU did not confirm "+action+". "+detail.substring(0,Math.min(detail.length(),240)));
+        }
+        return output;
+    }
+
+    private void readWiredPlugins(boolean requested,boolean manage){
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(wired==null || wired.busy || session.taskBusy || pendingStoreReads>0)return;
+        long epoch=wired.ssh.generation();
+        pendingStoreReads++;
+        nextStoreSync=android.os.SystemClock.elapsedRealtime()+10000;
+        worker.execute(()->{
+            try{
+                String request=ManagerSetup.newOperation();
+                var fresh=CompanionClient.wiredInventory(wiredPluginRequest(wired,epoch,request,null,"inventory"),request);
+                postCurrent(owner->{
+                    if(wired!=EnetWorkspace.peek() || epoch!=wired.ssh.generation() || !EnetWorkspace.connected())return;
+                    owner.inventoryOwner=wired;owner.inventoryEpoch=epoch;
+                    owner.applyInventory(null,request,fresh);
+                    if(manage)owner.showPlugins(null,request,fresh);
+                    else if(requested && fresh.omitted()>0)owner.screen.showMessage("Some installed plugins could not be read.");
+                });
+            }catch(Exception e){
+                session.sessionLog.record("ENET","Plugin list",safeMessage(e));
+                postCurrent(owner->{
+                    if(wired!=EnetWorkspace.peek() || epoch!=wired.ssh.generation())return;
+                    session.inventoryConfirmed=false;session.inventory=Map.of();
+                    owner.screen.showInventory(null,false);owner.screen.refreshPluginDetails();
+                    if(requested)owner.showFailure(safeMessage(e));
+                });
+            }finally{main.post(()->pendingStoreReads--);}
+        });
+    }
+
     private int pendingStoreReads;
     private long nextStoreSync;
     @Override public void onStoreVisible(){syncPlugins(false,false,null);}
@@ -1391,6 +1452,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     // Serialise reads with mutations on the existing worker. A passive snapshot
     // must not replace a newer action or follow the user to another vehicle.
     private void syncPlugins(boolean requested,boolean manage,CompanionClient.Offer installed){
+        if(EnetWorkspace.connected() && installed==null){readWiredPlugins(requested,manage);return;}
         BluetoothCompanion link=session.bluetooth;
         if(link==null || !link.isConnected()){
             if(requested)screen.showMessage("Connect to the car to read installed plugins.");
@@ -1406,7 +1468,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try{
                 if(session.bluetooth!=link || (!requested && session.task.snapshot().busy()))return;
                 CompanionClient.Status known=session.status;
-                CompanionClient.Status status=known!=null && !manage && installed==null?known:
+                CompanionClient.Status status=known!=null && !requested && !manage && installed==null?known:
                         link.call(()->link.client().status(),15000);
                 CompanionClient.Inventory fresh=link.call(()->link.client().inventory(),15000);
                 if(requested || !fresh.equals(session.pluginList)){
@@ -1415,7 +1477,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         session.sessionLog.record("BLUETOOTH","Plugin",p.id()+" source="+p.source()+" version="+p.version()+" enabled="+p.enabled()+" autostart="+p.autostart());
                 }
                 postCurrent(owner->{
-                    if(session.bluetooth!=link || !link.isConnected() ||
+                    if(session.bluetooth!=link || !link.isConnected() || EnetWorkspace.connected() ||
                        (!requested && (owner!=this || revision!=foregroundRevision || session.task.snapshot().busy())))return;
                     session.status=status;
                     owner.applyInventory(link,status.storeDigest(),fresh);
@@ -1454,8 +1516,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean changed=session.pluginLink!=link || !fresh.equals(session.pluginList)
                 || !session.inventoryConfirmed || !kit.equals(session.pluginKit);
         session.pluginList=fresh;session.pluginLink=link;session.pluginKit=kit;
-        session.inventory=fresh.omitted()==0?pluginVersions(fresh):Map.of();
-        session.inventoryConfirmed=fresh.omitted()==0;
+        session.inventory=pluginVersions(fresh);
+        session.inventoryConfirmed=fresh.omitted()==0 || !fresh.plugins().isEmpty();
         screen.showInventory(session.inventory,session.inventoryConfirmed);
         if(changed)screen.refreshPluginDetails();
     }
@@ -1473,7 +1535,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return plugin.id().equals("NbtAad")?"Android Auto":plugin.id();
     }
     private void showPlugins(BluetoothCompanion link,String kit,CompanionClient.Inventory list){
-        if(link!=session.bluetooth || !link.isConnected())return;
+        if(link==null?!wiredPluginsCurrent():link!=session.bluetooth || !link.isConnected())return;
         if(list.plugins().isEmpty()){
             screen.showMessage(list.omitted()==0?"No plugins found.":"Could not read the plugins on this HU.");
             return;
@@ -1481,7 +1543,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         List<String> rows=new ArrayList<>();
         for(CompanionClient.Plugin plugin:list.plugins()){
             String version=plugin.version().equals("unknown")?"Version unavailable":plugin.version();
-            if(plugin.kind()==2){rows.add(pluginName(plugin)+" В· "+version+"\nInstalled program");continue;}
+            if(plugin.kind()==2){rows.add(pluginName(plugin)+" \u00b7 "+version+"\nInstalled program");continue;}
             rows.add(pluginName(plugin)+" \u00b7 "+version+"\n"+(plugin.source()==0?"Application":"Data")+
                 " \u00b7 "+(plugin.enabled()==1?"Enabled":plugin.enabled()==0?"Disabled":"State unavailable")+
                 (plugin.autostart()==1?" \u00b7 Autostart on":plugin.autostart()==0?" \u00b7 Autostart off":""));
@@ -1492,7 +1554,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
     @Override public CompanionClient.Plugin pluginState(String id){
         CompanionClient.Inventory list=session.pluginList;
-        if(!session.inventoryConfirmed || list==null || session.pluginLink!=session.bluetooth)return null;
+        if(!session.inventoryConfirmed || list==null || (EnetWorkspace.connected()?!wiredPluginsCurrent():session.pluginLink==null || session.pluginLink!=session.bluetooth))return null;
         CompanionClient.Plugin fallback=null;
         for(CompanionClient.Plugin p:list.plugins())if(p.id().equals(id)){
             if(p.source()==0)return p;
@@ -1501,7 +1563,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return fallback;
     }
     @Override public void onPluginAction(CompanionClient.Plugin plugin,String action){
-        if(!plugin.equals(pluginState(plugin.id())) || session.pluginLink==null || session.taskBusy){
+        if(!plugin.equals(pluginState(plugin.id())) || session.taskBusy){
             screen.showMessage("Refresh installed apps before changing this plugin.");return;
         }
         pluginMenu(session.pluginLink,session.pluginKit,plugin,action);
@@ -1511,12 +1573,15 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         pluginMenu(link,kit,plugin,null);
     }
     private void pluginMenu(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String requested){
-        if(link!=session.bluetooth || !link.isConnected())return;
+        if(!kit.equals(session.pluginKit) || !plugin.equals(pluginState(plugin.id())) ||
+                (link==null?!wiredPluginsCurrent():link!=session.bluetooth || !link.isConnected())){
+            screen.showMessage("Refresh installed apps before changing this plugin.");return;
+        }
         if(plugin.kind()==2){screen.showMessage(pluginName(plugin)+" "+plugin.version()+" is installed. Running state unavailable.");return;}
-        if(HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
+        if(link!=null && HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
             screen.showMessage("Update the Bluetooth agent to manage plugins.");return;
         }
-        if(kit.isEmpty() || session.status==null || !kit.equals(session.status.storeDigest())){
+        if(link!=null && (kit.isEmpty() || session.status==null || !kit.equals(session.status.storeDigest()))){
             screen.showMessage("Refresh Manage HU to verify the installed Store.");return;
         }
         Map<String,String> options=new java.util.LinkedHashMap<>();
@@ -1547,6 +1612,29 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,w)->applyPlugin(link,kit,plugin,action)).show();
     }
     private void applyPlugin(BluetoothCompanion link,String kit,CompanionClient.Plugin plugin,String action){
+        if(!kit.equals(session.pluginKit) || !plugin.equals(pluginState(plugin.id())) || session.taskBusy)return;
+        if(link==null){
+            if(!wiredPluginsCurrent() || inventoryOwner.busy)return;
+            WorkbenchSession wired=inventoryOwner;
+            long epoch=inventoryEpoch;
+            runWorker(pluginName(plugin)+" \u00b7 "+action,()->{
+                wiredPluginRequest(wired,epoch,ManagerSetup.newOperation(),plugin,action);
+                try{
+                    String request=ManagerSetup.newOperation();
+                    var fresh=CompanionClient.wiredInventory(wiredPluginRequest(wired,epoch,request,null,"inventory"),request);
+                    postCurrent(owner->{
+                        if(wired==EnetWorkspace.peek() && wired.ssh.generation()==epoch && EnetWorkspace.connected()){
+                            owner.inventoryOwner=wired;owner.inventoryEpoch=epoch;owner.applyInventory(null,request,fresh);
+                        }
+                    });
+                }catch(Exception e){
+                    session.sessionLog.record("ENET","After plugin action",safeMessage(e));
+                    return "HU accepted the action. Refresh installed apps to check the result.";
+                }
+                return "HU accepted "+action+" for "+pluginName(plugin)+".";
+            },null);
+            return;
+        }
         if(link!=session.bluetooth || !link.isConnected() || session.taskBusy)return;
         runWorker(pluginName(plugin)+" \u00b7 "+action,()->{
             String result=link.call(()->link.client().applyAction(kit,action,plugin),130000);
@@ -2005,6 +2093,19 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private void openLog(int filter) {
         if(session.taskBusy)return;
         runWorker("Opening session log",()->{
+            WorkbenchSession wired=EnetWorkspace.peek();
+            if(filter==0 && wired!=null && !wired.busy && EnetWorkspace.connected()){
+                long epoch=wired.ssh.generation();
+                try{
+                    var node=wired.ssh.execute(BootstrapPreflight.NODE_PROBE,null,3000);
+                    if(node.exitCode()==0 && wired.ssh.generation()==epoch && wired==EnetWorkspace.peek()){
+                        boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+                        var log=wired.ssh.execute(CompanionRamTarget.storeLog(remote),null,4000);
+                        if(wired.ssh.generation()==epoch && log.exitCode()==0 && !log.output().isBlank())
+                            session.sessionLog.record("ENET","Store reader and plugin actions",log.output());
+                    }
+                }catch(Exception e){session.sessionLog.record("ENET","Store log unavailable",safeMessage(e));}
+            }
             File copy=File.createTempFile("session-view-", ".log",getCacheDir());
             try(FileOutputStream output=new FileOutputStream(copy)){
                 session.sessionLog.exportTo(output,diagnosticSummary(),filter);
@@ -2216,20 +2317,21 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         // Inventory can be absent or partial on a healthy, authenticated link.
         screen.setConnection(connected?"Bluetooth connected":"Bluetooth disconnected",connected,!connected);
         screen.setAgentState(session.lease!=null&&!session.lease.expired(),session.lease==null?"":leaseExpiry(session.lease));
-        screen.showInventory(session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
+        boolean wired=EnetWorkspace.connected();
+        screen.setEnetStatus(wired,wired?"ENET connected - "+enet.ssh.verifiedEndpoint():"ENET not connected");
+        boolean currentInventory=session.inventoryConfirmed && (wired?wiredPluginsCurrent():connected && session.pluginLink==session.bluetooth);
+        screen.showInventory(currentInventory?session.inventory:null,currentInventory);
 
         if(session.catalogBusy)screen.setCatalogLoading();
-        else if(session.catalogLoaded)screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,session.inventoryConfirmed&&connected);
+        else if(session.catalogLoaded)screen.showCatalog(session.releases,currentInventory?session.inventory:null,currentInventory);
         if(session.catalogFailed)screen.showCatalogError(githubMessage("Could not refresh apps. Check your connection."));
         NativeRelease savedKit=NativeRelease.current();
         screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"No saved release":
                 (savedKit.preview?"Pre-release ":"Stable ")+savedKit.version+" \u00b7 Saved offline");
         if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary(),!session.nbtpkg.manifest.laterFormat);
         else screen.setNbtpkg(null,false);
-        boolean wired=EnetWorkspace.connected();
         if(wired)session.lastHost=enet.ssh.verifiedFingerprint();
         session.renderedRoute=wired?enet.ssh.generation():-1;
-        screen.setEnetStatus(wired,wired?"ENET connected - "+EnetWorkspace.peek().ssh.verifiedEndpoint():"ENET not connected");
         screen.setInstalledAgent(session.lease!=null&&session.lease.persistent(),wired?session.agentState:null);
         if(wired&&enet!=null){
             String target=enet.ssh.verifiedEndpoint()+"|"+enet.ssh.verifiedFingerprint();

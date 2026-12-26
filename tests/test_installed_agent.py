@@ -30,6 +30,13 @@ public class InstalledAgentDriver {
   for(String invalid:new String[]{state(false,true),state(true,false),state(true,true)+"extra\n"}){try{InstalledAgentControl.parse(invalid,"enable");throw new AssertionError("bad result accepted");}catch(IOException expected){checks++;}}
   SshClient enet=new SshClient();enet.reply=state(true,true);ok(InstalledAgentControl.execute(enet,"enable").autostart());ok(enet.sent.contains("control enable")&&!enet.sent.contains("http"));
   enet=new SshClient();enet.reply=state(false,false);enet.changed=true;try{InstalledAgentControl.execute(enet,"remove");throw new AssertionError("changed ENET accepted");}catch(IOException expected){checks++;}
+  String request="a".repeat(32);
+  ok(CompanionRamTarget.pluginCommand(true,request,"inventory","",0,"").contains("phone-inventory "+request));
+  ok(CompanionRamTarget.pluginCommand(false,request,"start","NpmVehicleMonitor",0,"0.2.0").contains("phone-plugin start"));
+  for(String id:java.util.List.of("NpmManager","NpmBad/Path","NpmBad;echo")){
+    try{CompanionRamTarget.pluginCommand(false,request,"start",id,0,"0.1.2");throw new AssertionError();}
+    catch(IllegalArgumentException expected){}
+  }
   String command=CompanionRamTarget.installedControl(true,"remove");ok(command.startsWith("on -f /net/hu-omap"));ok(command.contains("/fs/sda1/opt/nbtpm-bt/agent"));
   try{CompanionRamTarget.installedControl(false,"remove; injected");throw new AssertionError("arbitrary shell accepted");}catch(IllegalArgumentException expected){checks++;}
   SshClient launch=new SshClient();

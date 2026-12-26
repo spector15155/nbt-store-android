@@ -14,6 +14,20 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
             "[ \"$(uname -s)\" = QNX ] || exit 40\ncase \"$(uname -n)\" in hu-omap|hu-omap.*) ;; *) exit 41;; esac\n"+BootstrapPreflight.ROOT_CHECK+
             "[ -d /dev/shmem ] && [ ! -L /dev/shmem ] || exit 43\n";}
     private String command(String body){return (remote?"on -f /net/hu-omap /bin/sh -c ":"/bin/sh -c ")+quote(prefix()+body);}
+    static String pluginCommand(boolean remote,String op,String action,String id,int source,String version){
+        if(!op.matches("[a-f0-9]{32}"))throw new IllegalArgumentException("Invalid operation");
+        String args="phone-inventory "+op;
+        if(!action.equals("inventory")){
+            if(!action.matches("start|stop|enable|disable|auto-on|auto-off|remove") ||
+               !id.matches("NbtAad|Npm(?!Manager)[A-Za-z0-9]{1,37}") || (source!=0 && source!=2) ||
+               !version.matches("[A-Za-z0-9._-]{1,64}"))throw new IllegalArgumentException("Invalid plugin action");
+            args="phone-plugin "+action+" "+quote(id)+" "+source+" "+quote(version)+" "+op;
+        }
+        String exe="/fs/sda0/opt/nbtpm/nbtpm";
+        return new CompanionRamTarget(op,remote,"agent","0".repeat(64),1).command(
+                "[ -f "+exe+" ] && [ -x "+exe+" ] && [ ! -L "+exe+" ] || exit 52\n"+
+                "LD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+exe+" "+args+"\n");
+    }
     private String metadata(String file,int expected,boolean executable){return "[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+") || exit 45\nset -- $m\ncase \"$1\" in "+(executable?"-rwx------|nrwx------":"-rw-------|nrw-------")+") ;; *) exit 46;; esac\n[ \"$3\" = 0 ] && [ \"$5\" = "+expected+" ] || exit 47\n";}
     private String owned(){return metadata(claim(),identity().length()+1,false)+"[ \"$(cat "+quote(claim())+")\" = "+quote(identity())+" ] || exit 48\n";}
     String create(){return command("[ ! -e "+quote(path())+" ] && [ ! -L "+quote(path())+" ] && [ ! -e "+quote(claim())+" ] && [ ! -L "+quote(claim())+" ] || exit 49\nset -C\necho "+quote(identity())+" > "+quote(claim())+"\n"+owned()+"echo NBTPM-BT-FILE-READY\n");}
@@ -58,6 +72,14 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
     String readCertificate(){return read("server.pem",32768);}
     String readLog(){String file="/dev/shmem/nbtpm-bt-"+session+"-log";return command("if [ ! -e "+quote(file)+" ]; then exit 0; fi\n[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+"); set -- $m\ncase \"$1\" in -rw-------|nrw-------) ;; *) exit 46;; esac\n[ \"$3\" = 0 ] || exit 47\ncase \"$5\" in ''|*[!0-9]*) exit 47;; esac\n[ \"$5\" -le 65536 ] || exit 47\nexec tail -n 60 "+quote(file)+"\n");}
     /** Read an existing lease log. This target is not an upload. */
+    static String storeLog(boolean remote){
+        return new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1).command(
+                "dir=/var/opt/nbtpm\n[ -d \"$dir\" ] && [ ! -L \"$dir\" ] || exit 0\n"+
+                "for name in manager.log plugin-control; do\n"+
+                "f=\"$dir/$name\"\n[ -f \"$f\" ] && [ ! -L \"$f\" ] || continue\n"+
+                "m=$(ls -ldn \"$f\"); set -- $m\n[ \"$1\" = -rw------- ] && [ \"$2\" = 1 ] && [ \"$3\" = 0 ] || continue\n"+
+                "echo \"$name\"\ntail -n 18 \"$f\" | cut -c 1-240\ndone\n");
+    }
     static String agentLog(String session,boolean remote){return new CompanionRamTarget(session,remote,"agent","0000000000000000000000000000000000000000000000000000000000000000",1).readLog();}
     private String read(String suffix,int maximum){String file="/dev/shmem/nbtpm-bt-"+session+"-"+suffix;return command("if [ ! -e "+quote(file)+" ]; then echo NBTPM-BT-PENDING; exit 0; fi\n[ ! -L "+quote(file)+" ] || exit 44\nm=$(ls -ldn "+quote(file)+"); set -- $m\ncase \"$1\" in -rw-------|nrw-------) ;; *) exit 46;; esac\n[ \"$3\" = 0 ] || exit 47\ncase \"$5\" in ''|*[!0-9]*) exit 47;; esac\n[ \"$5\" -le "+maximum+" ] || exit 47\nexec cat "+quote(file)+"\n");}
 }
