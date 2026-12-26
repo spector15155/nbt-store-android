@@ -31,7 +31,7 @@ public final class CompanionScreen {
         default void onChooseBluetoothHeadUnit(){}
         default void onReadHuOverview(){}
         default void onStoreVisible(){}
-        default void onRepositories(){} default CompanionClient.Plugin pluginState(String id){return null;}
+        default void onPluginChannel(boolean enabled){} default void onRepositories(){} default CompanionClient.Plugin pluginState(String id){return null;}
         default void onPluginAction(CompanionClient.Plugin plugin,String action){}
         void onRefreshCatalog();void onRefreshInventory();void onDownload(String id);
         void onInstall(String id);void onUpdate(String id);void onRemove(String id);
@@ -61,7 +61,7 @@ public final class CompanionScreen {
     private final Button installAgent,removeAgent,startSsh,startAgent;
     private final TextView installedAgentState;
     private final TextView routeBadge,androidStatus,kitNotice;
-    private final Switch androidChannel;
+    private final Switch androidChannel,pluginChannel;
     private final Button androidCheck,androidInstall;
     private final TextView sshLine,bluetoothLine,bluetoothStage,managerInstalled,agentVersion,operationState;
     private final Button kitMenu,chooseHeadUnit,addPackage;
@@ -254,6 +254,8 @@ public final class CompanionScreen {
         debugPage.setPadding(dp(20),0,dp(20),dp(24));
         debugScroll.addView(debugPage);
         LinearLayout sources=flatSection(debugPage,"Plugins",StoreIcon.STORE);
+        pluginChannel=autostartCheck("Include unstable releases",listener::onPluginChannel);
+        space(sources,pluginChannel,8);
         Button repositories=button("Repositories",false);
         repositories.setOnClickListener(v->listener.onRepositories());
         space(sources,repositories,8);
@@ -436,6 +438,14 @@ public final class CompanionScreen {
         androidChannel.setEnabled(!busy);
         androidCheck.setEnabled(!busy);
         androidInstall.setEnabled(!busy);
+    }
+
+    void setPluginChannel(List<CatalogSource> sources){
+        boolean all=CatalogSource.allUnstable(sources);
+        boolean mixed=!all && sources.stream().anyMatch(s->s.unstable);
+        pluginChannel.setText(mixed?"Unstable releases \u00b7 Some repositories":"Include unstable releases");
+        pluginChannel.setEnabled(!sources.isEmpty());
+        bindSwitch(pluginChannel,all);
     }
 
     public void setUnstable(boolean enabled){bindSwitch(unstable,enabled);}

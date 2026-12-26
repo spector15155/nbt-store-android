@@ -58,6 +58,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(!reattached)loadLease();
         screen=new CompanionScreen(this,this);
         screen.setUnstable(unstable());
+        screen.setPluginChannel(repositories());
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
         screen.setConnection("Bluetooth is not connected",false,true);
@@ -513,13 +514,21 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return CatalogSource.read(prefs().getString("plugin.repositories",null));
     }
 
+    @Override public void onPluginChannel(boolean enabled){
+        saveRepositories(CatalogSource.withChannel(repositories(),enabled),enabled?"*":"");
+    }
+
+    private void saveRepositories(List<CatalogSource> sources,String refresh){
+        prefs().edit().putString("plugin.repositories",CatalogSource.encode(sources)).apply();
+        screen.setPluginChannel(sources);
+        session.releases=new ArrayList<>();
+        screen.showCatalog(session.releases,session.inventoryConfirmed?session.inventory:null,
+                session.inventoryConfirmed);
+        refreshSource(refresh);
+    }
+
     @Override public void onRepositories(){
-        new RepositoryDialog(this,session.catalog,repositories(),(sources,refresh)->{
-            prefs().edit().putString("plugin.repositories",CatalogSource.encode(sources)).apply();
-            session.releases=new ArrayList<>();
-            screen.showCatalog(session.releases,null,false);
-            refreshSource(refresh);
-        }).show();
+        new RepositoryDialog(this,session.catalog,repositories(),this::saveRepositories).show();
     }
 
     private void refreshSource(String refresh){

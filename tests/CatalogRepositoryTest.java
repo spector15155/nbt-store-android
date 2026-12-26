@@ -131,6 +131,16 @@ public class CatalogRepositoryTest {
         assert !results.get(0).key().equals(results.get(2).key());
         assert repo.hasRejectedReleases();
         assert repo.load(dir,List.of(beta),"").size()==3;
+        var mixed=List.of(beta,other);
+        assert !CatalogSource.allUnstable(mixed);
+        var previews=CatalogSource.read(CatalogSource.encode(CatalogSource.withChannel(mixed,true)));
+        assert CatalogSource.allUnstable(previews);
+        var visible=repo.load(dir,previews,"");
+        assert visible.size()==6 && visible.get(0).prerelease && visible.get(0).version.equals("3.0.0");
+        var stable=CatalogSource.withChannel(previews,false);
+        assert repo.load(dir,stable,"").size()==4 && stable.stream().noneMatch(s->s.unstable);
+        assert !CatalogSource.withChannel(List.of(new CatalogSource("Off",link,false,false)),true).get(0).enabled;
+        assert !CatalogSource.allUnstable(CatalogSource.read(null));
         assert repo.load(dir,List.of(new CatalogSource("Off",link,false,true)),"").isEmpty();
         File file=new File(dir,"asset");
         byte[] data={1,2,3};

@@ -46,6 +46,16 @@ final class CatalogSource {
         return out;
     }
 
+    static boolean allUnstable(List<CatalogSource> sources){
+        return !sources.isEmpty() && sources.stream().allMatch(s->s.unstable);
+    }
+
+    static List<CatalogSource> withChannel(List<CatalogSource> sources,boolean unstable){
+        List<CatalogSource> next=new ArrayList<>();
+        for(CatalogSource s:sources)next.add(new CatalogSource(s.name,s.location,s.enabled,unstable));
+        return next;
+    }
+
     static String encode(List<CatalogSource> sources){
         JSONArray list=new JSONArray();
         try{
