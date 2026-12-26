@@ -35,7 +35,7 @@ def embed(manager_root: Path, assets_dir: Path, version: str) -> tuple[str, str]
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manager-root", required=True, type=Path,
-                        help="Adjacent nbt-plugin-manager checkout")
+                        help="Adjacent nbt-store-manager checkout")
     parser.add_argument("--assets-dir", type=Path,
                         default=ROOT / "app/src/main/assets/store",
                         help="APK asset destination")

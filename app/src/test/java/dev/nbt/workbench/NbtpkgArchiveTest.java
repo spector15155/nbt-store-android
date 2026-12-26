@@ -86,7 +86,7 @@ public final class NbtpkgArchiveTest {
     private static File aaSample(){
         String[] candidates={
             System.getenv("NBTPKG_AA_SAMPLE"),
-            ".." + File.separator + ".." + File.separator + ".." + File.separator + ".." + File.separator + ".." + File.separator + "nbt-plugin-manager" + File.separator + "tests" + File.separator + "fixtures" + File.separator + "aa-1.9.117.nbtpkg",
+            ".." + File.separator + ".." + File.separator + ".." + File.separator + ".." + File.separator + ".." + File.separator + "nbt-store-manager" + File.separator + "tests" + File.separator + "fixtures" + File.separator + "aa-1.9.117.nbtpkg",
             System.getProperty("java.io.tmpdir")+File.separator+"nbtpkg-sample"+File.separator+"aa.nbtpkg",
             "C:"+File.separator+"Users"+File.separator+"SPC"+File.separator+"AppData"+File.separator+"Local"+File.separator+"Temp"+File.separator+"nbtpkg-sample"+File.separator+"aa.nbtpkg"
         };

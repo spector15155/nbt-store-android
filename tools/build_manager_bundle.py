@@ -37,7 +37,7 @@ def build(manager_root: Path, output: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manager-root", required=True, type=Path, help="Adjacent nbt-plugin-manager checkout")
+    parser.add_argument("--manager-root", required=True, type=Path, help="Adjacent nbt-store-manager checkout")
     parser.add_argument("--output", required=True, type=Path, help="Output .zip path")
     args = parser.parse_args()
     build(args.manager_root.resolve(), args.output.resolve())

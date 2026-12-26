@@ -17,7 +17,7 @@ ANDROID = ROOT / "nbt-workbench-android"
 JAVA_SOURCE = ANDROID / "app" / "src" / "main" / "java" / "dev" / "nbt" / "workbench" / "bluetooth" / "BluetoothTlsStream.java"
 HOST_TEST = ANDROID / "tests" / "BluetoothTlsHostTest.java"
 NATIVE_CLIENT_TEST = ANDROID / "tests" / "NativeTlsClientHostTest.java"
-NATIVE_BUILDER = ROOT / "nbt-plugin-manager" / "tools" / "build_companion_tls.py"
+NATIVE_BUILDER = ROOT / "nbt-store-manager" / "tools" / "build_companion_tls.py"
 
 
 class BluetoothTlsHostTest(unittest.TestCase):
@@ -95,7 +95,7 @@ class BluetoothTlsHostTest(unittest.TestCase):
 
             enrolled_store, enrolled_der, enrolled_pem = make_identity("phone", "phone")
             attacker_store, _, _ = make_identity("attacker", "attacker")
-            native_binary = ROOT / "nbt-plugin-manager" / "build" / "companion-tls" / "host" / "native_tls_server"
+            native_binary = ROOT / "nbt-store-manager" / "build" / "companion-tls" / "host" / "native_tls_server"
 
             def posix_path(path):
                 if os.name != "nt": return str(path)

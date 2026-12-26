@@ -7,7 +7,7 @@ import java.util.*;
 
 /** Only public releases with a complete set of assets are candidates. */
 final class ReleaseChannel {
-    private static final String API="https://api.github.com/repos/spector15155/nbt-plugin-manager/releases?per_page=100";
+    private static final String API="https://api.github.com/repos/spector15155/nbt-store-manager/releases?per_page=100";
     final String tag;
     final boolean preview;
 

@@ -52,4 +52,4 @@ def build(manager):
     (output/'kit.sha256').write_text(digest+'\n',newline='\n')
     print('Bundled store 0.1.14-dev:',digest,'installer bytes:',len(binary))
 
-if __name__=='__main__':build(ROOT.parent/'nbt-plugin-manager')
+if __name__=='__main__':build(ROOT.parent/'nbt-store-manager')

@@ -42,6 +42,6 @@ Tap a plugin to choose a version or change its startup settings. Pull down to re
 
 ## Related projects
 
-The [Plugin Manager](https://github.com/spector15155/nbt-plugin-manager) provides the Store and Bluetooth agent. [Store Plugins](https://github.com/spector15155/nbt-store-plugins) publishes plugin packages. [NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) supplies Android Auto.
+The [Plugin Manager](https://github.com/spector15155/nbt-store-manager) provides the Store and Bluetooth agent. [Store Plugins](https://github.com/spector15155/nbt-store-plugins) publishes plugin packages. [NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) supplies Android Auto.
 
 The Bluetooth connection flow draws on [nbtapps](https://github.com/tom-pryor/nbtapps). See [project notices](NOTICE.md) for additional references and dependencies.

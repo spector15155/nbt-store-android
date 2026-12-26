@@ -17,4 +17,4 @@ def build(binary,output):
     digest=hashlib.sha256(raw).hexdigest();(output/'metadata.properties').write_text(f'NBTPM-TRANSPORT-ASSET-1\nsha256={digest}\nsize={len(raw)}\n',newline='\n')
     print('Pinned unload-only helper:',len(raw),digest)
 
-if __name__=='__main__':build(ROOT.parent/'nbt-plugin-manager/build/lab/nbtpm-store-unload',ROOT/'app/src/main/assets/store-unload')
+if __name__=='__main__':build(ROOT.parent/'nbt-store-manager/build/lab/nbtpm-store-unload',ROOT/'app/src/main/assets/store-unload')

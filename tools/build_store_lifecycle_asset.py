@@ -5,7 +5,7 @@ import hashlib
 import struct
 
 ROOT = Path(__file__).resolve().parents[1]
-binary = (ROOT.parent / 'nbt-plugin-manager/build/lab/nbtpm-store-lifecycle').read_bytes()
+binary = (ROOT.parent / 'nbt-store-manager/build/lab/nbtpm-store-lifecycle').read_bytes()
 assert 52 <= len(binary) <= 1024 * 1024
 assert binary[:7] == b'\x7fELF\x01\x01\x01' and struct.unpack_from('<HH', binary, 16) == (2, 40)
 for marker in (b'NBTPM-STORE-LIFECYCLE-1', b'enable-store-autostart', b'disable-store-autostart', b'remove-store'):

@@ -36,7 +36,7 @@ import java.util.function.Consumer;
 
 /** Catalog launcher. All vehicle operations use the enrolled TLS service; no implicit startup. */
 public final class CompanionActivity extends Activity implements CompanionScreen.Listener {
-    private static final int EXPORT_OWNER=506,IMPORT_OWNER=507;
+    private static final int EXPORT_OWNER=508,IMPORT_OWNER=507;
     private static final int SAVE_LOG=502,SAVE_LAST=505, BLUETOOTH_PERMISSION=503, PICK_NBTPKG=504, PICK_RELEASE=506;
     private static final String PREFS="nbt_companion_activity";
     private CompanionSession session;
@@ -1051,7 +1051,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         manageAgent(enabled?"enable":"disable");
     }
     @Override public void onRemoveAgent(){
-        if(storeAccessOnly()){screen.showMessage("Import an owner key in Tools to manage the agent.");return;}
         WorkbenchSession current=EnetWorkspace.peek();
         if(session.taskBusy||current==null||!EnetWorkspace.connected())return;
         long generation=current.ssh.generation();
@@ -1060,7 +1059,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             .setNegativeButton("Cancel",null).setPositiveButton("Remove agent",(d,w)->{if(current==EnetWorkspace.peek()&&generation==current.ssh.generation())manageAgent("remove");}).show();
     }
     private void manageAgent(String action){
-        if(storeAccessOnly()){screen.showMessage("Import an owner key in Tools to manage the agent.");return;}
+        if(!"remove".equals(action) && storeAccessOnly()){screen.showMessage("Import an owner key in Tools to manage the agent.");return;}
         WorkbenchSession enet=EnetWorkspace.peek();
         if(session.taskBusy||(enet!=null&&enet.busy))return;
         if(!EnetWorkspace.connected())return;
@@ -1508,8 +1507,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
             screen.showMessage("Update the Bluetooth agent to manage plugins.");return;
         }
-        if(kit.isEmpty() || !kit.equals(session.bundledDigest)){
-            screen.showMessage("Install the downloaded store to manage plugins.");return;
+        if(kit.isEmpty() || session.status==null || !kit.equals(session.status.storeDigest())){
+            screen.showMessage("Refresh Manage HU to verify the installed Store.");return;
         }
         Map<String,String> options=new java.util.LinkedHashMap<>();
         if(plugin.source()==0 && plugin.enabled()==1){

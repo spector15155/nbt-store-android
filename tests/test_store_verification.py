@@ -162,7 +162,7 @@ class StoreVerificationTests(unittest.TestCase):
 
     def test_actual_previous_xml_is_hashed_with_independent_budget(self):
         with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as selected:
-            with zipfile.ZipFile(ROOT.parent/'nbt-plugin-manager/build/ui-preview/previous-manager.zip') as archive:
+            with zipfile.ZipFile(ROOT.parent/'nbt-store-manager/build/ui-preview/previous-manager.zip') as archive:
                 archive.extractall(old)
             xml_size=(Path(old)/'NpmManager.xml').stat().st_size
             self.assertGreater(xml_size,4096)
@@ -173,7 +173,7 @@ class StoreVerificationTests(unittest.TestCase):
             self.assertNotIn('check failed',result.stdout)
 
     def test_recent_predecessor_and_mixed_versions_are_distinguished(self):
-        manager=ROOT.parent/'nbt-plugin-manager/build/ui-preview'
+        manager=ROOT.parent/'nbt-store-manager/build/ui-preview'
         with tempfile.TemporaryDirectory() as installed, tempfile.TemporaryDirectory() as selected:
             with zipfile.ZipFile(manager/'recent-manager.zip') as archive:archive.extractall(installed)
             def collect():return subprocess.run(['java','-cp',str(self.root),'dev.nbt.workbench.VerificationDriver','baseline',selected,installed],check=True,capture_output=True,text=True).stdout

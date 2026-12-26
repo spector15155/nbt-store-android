@@ -11,7 +11,7 @@ class StoreInstallerAssetTests(unittest.TestCase):
     with zipfile.ZipFile(ASSETS/'store/manager.zip') as z:
         self.assertEqual(hashlib.sha256(z.read('bootstrap.npm')).hexdigest(),digest)
         self.assertIn(b'<autoStart>no</autoStart>',z.read('NpmManager.manifest'))
-        header=(ROOT.parent/'nbt-plugin-manager/src/store_install_pins.hpp').read_text()
+        header=(ROOT.parent/'nbt-store-manager/src/store_install_pins.hpp').read_text()
         names=re.search(r'storeNames\[\]=\{(.*?)\}',header).group(1)
         hashes=re.search(r'storeHashes\[\]=\{(.*?)\}',header).group(1)
         for name,sha in zip(re.findall(r'"([^"]+)"',names),re.findall(r'"([^"]+)"',hashes)):

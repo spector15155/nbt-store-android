@@ -1053,7 +1053,6 @@ public final class CompanionScreen {
     AlertDialog requestStoreInstall(){
         if(busy)return null;
         if(upgradeStore){listener.onBluetoothUpgrade(false);return null;}
-        if(!reviewRequired && storeUnknown){listener.onReadHuOverview();return null;}
         if(!reviewRequired && storeNewer)return null;
         if(reviewRequired && reviewOverBluetooth && canInstallBluetooth())listener.onUpdateStore();
         else if(enetConnected){
@@ -1083,7 +1082,7 @@ public final class CompanionScreen {
         boolean fetchStore=remote&&upgradeStore,fetchAgent=remote&&upgradeAgent&&!storeOnly&&enrolled;
         boolean installAvailable=enetConnected||canInstallBluetooth();
         boolean installed=installAvailable&&!reviewRequired&&!installedStoreVersion.isEmpty();
-        installStore.setText(fetchStore?"Update":reviewRequired?(storePresent?"Update":"Install"):installed?"Installed":storeUnknown?"Refresh":
+        installStore.setText(fetchStore?"Update":reviewRequired?(storePresent?"Update":"Install"):installed?"Installed":storeUnknown?"Install / update":
                 storeNewer?"Newer version":storePresent?"Update":"Install");
         startAgent.setVisibility(!storeOnly && enetConnected && (agentCurrent || agentNewer) && enrolled?View.VISIBLE:View.GONE);
         startAgent.setText(enetConnected && agentPid>0 && enrolled?"Restart":"Start");
@@ -1103,7 +1102,7 @@ public final class CompanionScreen {
                 (enetConnected?!installedStoreVersion.isEmpty():connected && agentRestartCapable && !storeOnly);
         startStore.setText(storeRunning?"Restart":"Start");
         startStore.setEnabled(!busy&&(restart || enetConnected&&manualStartAllowed&&!absent&&!storeUnknown&&!storeRunning&&!storeNewer));
-        storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&storePresent&&!absent&&!storeUnknown);
+        storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&(storePresent||installed)&&!absent);
         advancedToggle.setEnabled(!busy);
         addPackage.setEnabled(!busy);
         pluginsButton.setVisibility(connected?View.VISIBLE:View.GONE);
@@ -1120,7 +1119,7 @@ public final class CompanionScreen {
                 !agentNewer && !(agentCurrent&&enrolled)));
         agentAutostart.setVisibility(!storeOnly&&enetConnected&&agentPresent&&agentAutostartKnown?View.VISIBLE:View.GONE);
         agentAutostart.setEnabled(!busy&&!storeOnly&&enetConnected&&agentAutostartKnown);
-        removeAgent.setEnabled(!busy&&!storeOnly&&!agentAbsent&&!agentUnknown&&enetConnected);
+        removeAgent.setEnabled(!busy && enetConnected && agentPresent);
         installAgent.setVisibility(fetchAgent||huLinked()&&!storeOnly&&!agentNewer&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
         startStore.setVisibility(restart || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);

@@ -13,7 +13,7 @@ import okhttp3.*;
 /** Only a complete, signed release can become the active set of native files. */
 final class NativeRelease {
     private static final String KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvXsELr8yVVLHmkN8IwQIWdZmjAj2SrZCbyU97J6HyKrNXT+nExny8/TFqgXwTs/5PM7yeOuC7wU/myulYfryUfa17YRW9ZuGyu6k9mhBsMjwHKzh2+HeyHn8PvqIhqq3PSDv2nB9UIfaSBT/s1o4KqVj8w0IljC9E44GGSypQUFgi/q6oEB3Br2Mgbljp+Iw9bBRlMD/L1dxuEDKr1WMQJT2FXWTwqtZcS17WEQujfy3PvLcyWNiPwWpSFmifqSz0HADLRTpbGjL/l0y2YrKO9Ch9n0uJxKM5xm8OM6KKbT8Q0q3NsuEWFofeIWldSuS5qQ7o/5hirsuPXnwJZ8DkwIDAQAB";
-    private static final String BASE = "https://github.com/spector15155/nbt-plugin-manager/releases/";
+    private static final String BASE = "https://github.com/spector15155/nbt-store-manager/releases/";
     private static final int LIMIT = 64 * 1024 * 1024;
     private static final String VER = "([0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:-dev)?)";
     private static final Pattern FORMAT = Pattern.compile("\\{\"agent\":\""+VER+"\",\"format\":1,\"sha256\":\"([a-f0-9]{64})\",\"size\":([0-9]{1,8}),\"store\":\""+VER+"\",\"version\":\""+VER+"\"\\}");
@@ -102,7 +102,7 @@ final class NativeRelease {
         try{return request(url,limit,false);}
         catch(IOException direct){
             if(!url.startsWith(BASE))throw direct;
-            String api="https://api.github.com/repos/spector15155/nbt-plugin-manager/releases/";
+            String api="https://api.github.com/repos/spector15155/nbt-store-manager/releases/";
             String path=url.substring(BASE.length());
             String[] parts=path.split("/");
             if(parts.length!=3)throw direct;

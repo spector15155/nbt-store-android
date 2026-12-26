@@ -102,11 +102,11 @@ final class WorkbenchUi {
         proxyPort=field(card,"HTTP proxy port","8080",false);proxyPort.setInputType(InputType.TYPE_CLASS_NUMBER);
         hint(card,"The optional proxy reaches only the SSH enable server. The car connection stays direct.");
 
-        page=page("Store on your HU","One place to install, update or check NBT Plugin Manager.");
+        page=page("Store on your HU","One place to install, update or check NBT Store Manager.");
         card=card(page,"Head unit","The connection is shared with the other ENET tools.");
         installConnection=text("Not connected ? ENET",16,INK);card.addView(installConnection);
         Button connectionDetails=button(card,"Connection details",false);connectionDetails.setOnClickListener(v->{select(CONNECT);});
-        card=card(page,"NBT Plugin Manager","Included with this app. No download required for the bundled version.");
+        card=card(page,"NBT Store Manager","Included with this app. No download required for the bundled version.");
         installedVersion=text("On HU: connect to read the kit reference",14,MUTED);card.addView(installedVersion);
         managerStatus=text("Verifying bundled store...",14,INK);managerStatus.setPadding(0,dp(8),0,dp(6));card.addView(managerStatus);
         packageOptions=column();packageOptions.setVisibility(View.GONE);

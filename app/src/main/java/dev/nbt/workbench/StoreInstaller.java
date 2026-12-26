@@ -75,7 +75,7 @@ final class StoreInstaller {
                 throw new IOException(reason);
             }
             completed=true;
-            return new Result("Store installed. The HU acknowledged the trial launch. Open NBT Plugin Manager in iDrive.\nAutostart is off. Previous files and trial records are retained. UI operation still needs your check on the HU.",true);
+            return new Result("Store installed. The HU acknowledged the trial launch. Open NBT Store Manager in iDrive.\nAutostart is off. Previous files and trial records are retained. UI operation still needs your check on the HU.",true);
         }finally {
             // Unknown completion can mean the native process still uses its RAM inputs.
             if((!executed || result!=null && result.exitCode()>=0 && result.exitCode()<=255) && generation==ssh.generation() && ssh.isEthernetConnection()){

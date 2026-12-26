@@ -19,7 +19,7 @@ Debug and release builds use the same application ID, `dev.nbt.workbench`. Use a
 | Component | Source and delivery |
 | --- | --- |
 | Android client | Built here. Android verifies the APK signature during installation. In-app updates also check the release digest, package identity, version and signing certificate. |
-| Store, agent and helpers | Published together by [NBT Plugin Manager](https://github.com/spector15155/nbt-plugin-manager/releases). The phone checks the signed manifest and archive before selecting a kit. Building the APK requires no QNX checkout. |
+| Store, agent and helpers | Published together by [NBT Store Manager](https://github.com/spector15155/nbt-store-manager/releases). The phone checks the signed manifest and archive before selecting a kit. Building the APK requires no QNX checkout. |
 | Plugins | Distributed as individual `.nbtpkg` files through GitHub Releases. See the [package repository](https://github.com/spector15155/nbt-store-plugins). |
 
 The launcher is [CompanionActivity](../app/src/main/java/dev/nbt/workbench/CompanionActivity.java). [CompanionScreen](../app/src/main/java/dev/nbt/workbench/CompanionScreen.java) controls which actions appear for each connection and access level. Older reports describe a different activity and may refer to screens that the current launcher does not expose.
