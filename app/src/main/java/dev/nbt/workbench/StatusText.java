@@ -34,6 +34,16 @@ final class StatusText {
         return "Agent action failed. Open Tools for details. (BT011)";
     }
 
+    private static String storeInstallError(String detail){
+        if(detail.contains("insufficient free space"))return "Not enough space on the HU for Store and its backup. (PM029)";
+        if(detail.contains("mapping remained") || detail.contains("store is loaded"))
+            return "Could not confirm Store stopped. Open the iDrive home screen and retry. (PM029)";
+        if(detail.contains("hmi changed"))return "iDrive restarted during installation. Reconnect and retry. (PM029)";
+        if(detail.contains("journal") || detail.contains("unresolved installation") || detail.contains("pending transaction"))
+            return "Previous Store installation is unconfirmed. Refresh Manage HU. (PM029)";
+        return "Store installation stopped. See the installation log in Tools. (PM029)";
+    }
+
     static String summary(String message,boolean failure){
         String text=message.strip();
         String lower=text.toLowerCase(Locale.ROOT);
@@ -41,7 +51,7 @@ final class StatusText {
         if(code.find()){
             String id=code.group();
             return switch(id){
-                case "PM029" -> "Close NBT Store on iDrive and retry. If it persists, restart the HU. (PM029)";
+                case "PM029" -> storeInstallError(lower);
                 case "PM028" -> "Could not change autostart. Refresh HU details and retry. (PM028)";
                 case "BT011" -> agentError(lower);
                 default -> "Operation stopped ("+id+"). See Tools for details.";
