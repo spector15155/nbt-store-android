@@ -1305,6 +1305,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             HuOverview observed=readBluetoothOverview(connection,status);
             if(connection==session.bluetooth&&connection.isConnected()){
                 session.status=status;
+                reconcileInstalledStore(connection,status);
                 if(observed.storeAbsent() && status.storeDigest().isEmpty() && session.lease!=null && !connection.storeOnly()){
                     StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
                     StoreOperationState previous=journal.read();
@@ -1672,6 +1673,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return true;
     }
 
+    private void reconcileInstalledStore(BluetoothCompanion link,CompanionClient.Status live)throws IOException{
+        if(link!=session.bluetooth || !link.isConnected() || link.storeOnly() || session.lease==null ||
+                session.lease.expired() || live.storeDigest().isEmpty() || live.storeMapping()==2)return;
+        StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
+        StoreOperationState state=journal.read();
+        if(!state.blocksInstall() || !state.kit.equals(live.storeDigest()) ||
+                !(state.target.equals("BT:"+session.lease.serverCertificateSha256()) || sameEnrolledCar(state)))return;
+        PendingReceipt receipt=PendingReceipt.read(prefs());
+        if(pendingStore(receipt)){
+            if(receipt.offer==null || !receipt.offer.operation().equals(state.operation) ||
+                    !receipt.leaseSession.equals(session.lease.session()) || !"COMMIT_SENT".equals(receipt.phase))return;
+            if(!receipt.withQuery("complete",Instant.now().toString()).save(prefs()))throw new IOException("Could not save Store status.");
+        }
+        // Verified files permit package management even when Store was intentionally left stopped.
+        journal.save(state.with(live.storeMapping()==1?StoreOperationState.Phase.COMPLETE:StoreOperationState.Phase.ALREADY_INSTALLED));
+        session.sessionLog.record("STORE","Verified installed Store on this HU",state.operation);
+    }
+
     private String queryUncertainOperation(BluetoothCompanion connection) {
         PendingReceipt receipt=PendingReceipt.read(prefs());
         if(receipt==null||receipt.phase.equals("COMPLETE"))return "";
@@ -1793,7 +1812,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onInstallNbtpkg(){installPackage(session.nbtpkg);}
     private void installPackage(NbtpkgArchive.Verified pkg){
         if(session.bluetooth!=null && session.bluetooth.storeOnly()){screen.showMessage("Local packages require owner access.");return;}
-        if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){screen.showMessage("A store operation is unresolved. Resolve it first. No nbtpkg bytes were sent.");return;}
         if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
         BluetoothCompanion connection=session.bluetooth;
         if(pkg==null){screen.showMessage("Choose and verify a .nbtpkg first.");return;}
@@ -1803,6 +1821,22 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         if(pkg.size>CompanionProtocol.MAX_ARCHIVE){screen.showMessage("This package exceeds the Bluetooth offer limit.");return;}
+        if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){
+            runWorker("Checking installed Store",()->{
+                CompanionClient.Status live=connection.call(()->connection.client().status(),15000);
+                reconcileInstalledStore(connection,live);
+                if(connection!=session.bluetooth || !connection.isConnected())throw new IOException("Reconnect and select Install again.");
+                StoreOperationState remaining=new StoreOperationJournal(getApplicationContext()).read();
+                if(remaining.blocksInstall()){
+                    session.sessionLog.record("STORE","Package installation paused",remaining.operation+" "+remaining.phase);
+                    throw new IOException("Could not verify the previous Store installation. Open Manage HU and select Store > Install / update on the original connection.");
+                }
+                session.catalogLink=connection;
+                session.catalogInstall=pkg;
+                return null;
+            },null);
+            return;
+        }
         PendingReceipt old=PendingReceipt.read(prefs());
         if(old!=null&&!old.phase.equals("COMPLETE")&&old.offer!=null&&old.offer.kind().equals("nbtpkg")){
             if(!Objects.equals(old.leaseSession,session.lease.session())){screen.showMessage("A previous nbtpkg operation belongs to another Bluetooth agent.");return;}
