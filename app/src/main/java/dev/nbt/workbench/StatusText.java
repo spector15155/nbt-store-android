@@ -47,6 +47,12 @@ final class StatusText {
     static String summary(String message,boolean failure){
         String text=message.strip();
         String lower=text.toLowerCase(Locale.ROOT);
+        int conflict=text.indexOf("serialServices conflict: ");
+        if(conflict>=0){
+            String service=text.substring(conflict+"serialServices conflict: ".length()).split("[\\r\\n]",2)[0];
+            if(service.endsWith(" (1)"))service=service.substring(0,service.length()-4);
+            return "Service already in use: "+service;
+        }
         Matcher code=CODE.matcher(text);
         if(code.find()){
             String id=code.group();

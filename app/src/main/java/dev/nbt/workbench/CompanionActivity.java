@@ -1759,6 +1759,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             PendingReceipt queried=receipt.withQuery(result,Instant.now().toString());
             if(queried.phase.equals("COMPLETE")){StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());StoreOperationState s=journal.read();if(s.operation.equals(receipt.offer.operation())&&s.target.equals("BT:"+session.lease.serverCertificateSha256()))journal.save(s.with(StoreOperationState.Phase.COMPLETE));}
             if(!queried.save(prefs()))return "State queried but the phone receipt update failed; no operation was replayed.";
+            if("nbtpkg".equals(receipt.offer.kind()) && CompanionReceiptState.serialConflict(result))
+                return "Package not installed. "+result.substring(result.indexOf("serialServices")).trim()+". Retry Install after updating the agent.";
             if(queried.phase.equals("COMPLETE")&&receipt.offer.kind().equals("nbtpkg"))session.refreshPluginsAfterCommit=receipt.offer;
             session.sessionLog.record("BLUETOOTH","Queried prior operation",receipt.offer.operation()+"\nHU state: "+result);
             return "Operation "+receipt.offer.operation()+" ("+receipt.offer.app()+" "+receipt.offer.version()+")\n"+result.trim();
@@ -1939,7 +1941,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         PendingReceipt sent=new PendingReceipt(offer,"COMMIT_SENT","",Instant.now().toString(),"",sessionId);
         if(!sent.save(prefs()))throw new IOException("Could not save the receipt. No install command was sent.");
         session.task.message("Installing "+offer.app());
-        String reply=connection.call(()->connection.client().commit(offer),180000);
+        String reply;
+        try{reply=connection.call(()->connection.client().commit(offer),180000);}
+        catch(CompanionClient.ReplyException refused){
+            if(CompanionReceiptState.serialConflict(refused.getMessage()) && PendingReceipt.sameState(sent,PendingReceipt.read(prefs()))){
+                if(!sent.withQuery(refused.getMessage(),Instant.now().toString()).save(prefs()))
+                    throw new IOException("Could not save package rejection.",refused);
+                throw new IOException("Package not installed. "+refused.getMessage(),refused);
+            }
+            throw refused;
+        }
         PendingReceipt completed=new PendingReceipt(offer,CompanionReceiptState.afterQuery("COMMIT_SENT",reply),reply,Instant.now().toString(),"",sessionId);
         boolean saved=completed.save(prefs());
         session.sessionLog.record("NBTPKG","Bluetooth commit response",offer.operation()+"\nHU state: "+reply+"\nPhone receipt saved: "+saved);
@@ -2687,7 +2698,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             try {
                 CompanionClient.Offer offer=new CompanionClient.Offer(operation,p.getString("receipt_digest",""),p.getInt("receipt_size",0),
                         p.getString("receipt_kind",""),p.getString("receipt_app",""),p.getString("receipt_version",""));
-                return new PendingReceipt(offer,p.getString("receipt_phase","UNKNOWN"),p.getString("receipt_reply",""),p.getString("receipt_updated",""),p.getString("receipt_query",""),p.getString("receipt_session",""));
+                String reply=p.getString("receipt_reply","");
+                if("nbtpkg".equals(offer.kind()) && CompanionReceiptState.serialConflict(reply))return null;
+                return new PendingReceipt(offer,p.getString("receipt_phase","UNKNOWN"),reply,p.getString("receipt_updated",""),p.getString("receipt_query",""),p.getString("receipt_session",""));
             } catch(Exception e) { return new PendingReceipt(null,"CORRUPT","","","",""); }
         }
         static boolean sameState(PendingReceipt left,PendingReceipt right){

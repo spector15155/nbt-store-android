@@ -50,6 +50,10 @@ public class CompanionClientHostTest {
   check(wired.omitted()==1 && wired.plugins().get(0).kind()==4 && wired.plugins().get(0).enabled()==1);
   refuses(()->CompanionClient.wiredInventory(inventory,"d".repeat(32)));
   refuses(()->CompanionClient.wiredInventory(inventory.replace("NpmVehicleMonitor","NpmManager"),op));
+  check(CompanionReceiptState.serialConflict("unknown\nInstaller error: BT011: serialServices conflict: AndroidAuto\n"));
+  check(CompanionReceiptState.serialConflict("HU: BT011: serialServices conflict: AndroidAuto (owner: com.example.other) (1)"));
+  check(!CompanionReceiptState.serialConflict("unknown\nCommit intent exists; never resend automatically\n"));
+  check(!CompanionReceiptState.serialConflict("unknown\nInstaller error: BT011: Cannot publish member\n"));
   check(CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Unsafe path component\n"));
   check(CompanionReceiptState.storeDidNotStart("not_started\nBT009: Cannot reserve private installer RAM\n"));
   check(!CompanionReceiptState.storeDidNotStart("unknown\nInstaller error: PM003: Symlink rejected\n"));
