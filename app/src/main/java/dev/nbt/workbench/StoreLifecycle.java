@@ -111,7 +111,10 @@ final class StoreLifecycle {
             sent=true;reply=ssh.execute(command,null,120000);
             record.accept("Store lifecycle: "+action+"\nExit: "+reply.exitCode()+"\n"+reply.output()+"\n"+reply.stderr());check(ssh,generation);
             if(reply.exitCode()!=0)throw new IOException("Store action stopped: "+failure(reply.stderr(),"completion unknown"));
-            return parse(reply.output(),action,operation,currentKit);
+            Result result=parse(reply.output(),action,operation,currentKit);
+            if(!confirmedRemovalKit.isEmpty() && !confirmedRemovalKit.equals(result.kit()))
+                throw new IOException("Removal result differs from the verified HU installation.");
+            return result;
         }finally{
             if(claimed&&generation==ssh.generation()&&ssh.isEthernetConnection()&&(!sent||reply!=null)){
                 try{SshClient.Result cleanup=ssh.execute(ram.cleanup(),null,15000);record.accept("Lifecycle RAM cleanup\n"+cleanup.output()+"\n"+cleanup.stderr());}catch(Exception ignored){}

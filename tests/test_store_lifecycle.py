@@ -20,6 +20,11 @@ public class LifecycleDriver {
   ok(StoreLifecycle.parse(frame("enable","complete",KIT),"enable",OP,KIT).summary().contains("enabled"));
   ok(StoreLifecycle.parse(frame("disable","already_disabled",KIT),"disable",OP,KIT).summary().contains("disabled"));
   ok(StoreLifecycle.parse(frame("remove","complete",StoreBaseline.HASHES.get("bootstrap.npm")),"remove",OP,KIT).summary().contains("removed"));
+  for(var previous:java.util.List.of(StoreBaseline.RELEASE_0125,StoreBaseline.RELEASE_0126)){
+   String installed=previous.get("bootstrap.npm");
+   ok(StoreLifecycle.parse(frame("remove","complete",installed),"remove",OP,KIT).kit().equals(installed));
+   rejected(frame("enable","complete",installed),"enable");
+  }
   String valid=frame("remove","complete",KIT);
   for(String bad:new String[]{valid.replace(OP,"3".repeat(32)),valid.replace(KIT,"4".repeat(64)),valid.replace("files_removed=9","files_removed=8"),valid.replace("autostart=off","autostart=on"),valid.replace("status=complete","status=already_enabled"),valid.replace("remove-store","enable-store-autostart"),valid+"trailing\n"})rejected(bad,"remove");
   rejected(frame("enable","complete",StoreBaseline.HASHES.get("bootstrap.npm")),"enable");

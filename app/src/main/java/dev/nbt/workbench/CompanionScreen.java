@@ -457,9 +457,12 @@ public final class CompanionScreen {
         }
     }
     public void setLatest(NativeRelease latest,boolean standardKit){
+        setLatest(latest,standardKit,false);
+    }
+    public void setLatest(NativeRelease latest,boolean standardKit,boolean replaceUpload){
         NativeRelease current=NativeRelease.current();
         boolean switchBack=current!=null && current.preview && !unstable.isChecked();
-        boolean available=latest!=null && !reviewRequired && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
+        boolean available=latest!=null && (!reviewRequired || replaceUpload) && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
         getLatest.setVisibility(available&&kitNotice.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
         if(!huLinked() && latest!=null){
             managerInstalled.setText("Available "+latest.store);

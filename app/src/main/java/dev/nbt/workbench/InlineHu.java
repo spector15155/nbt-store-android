@@ -205,6 +205,7 @@ final class InlineHu {
         run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
             TransportProbeBinary.Verified binary=lifecycleAsset();
             String kit;try(InputStream input=NativeRelease.open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            if(action.equals("remove") && !removalKit.isEmpty())kit=removalKit;
             String operation=ManagerSetup.newOperation();
             StoreLifecycleJournal.Pending pending=new StoreLifecycleJournal.Pending(operation,action,kit,original);
             lifecycleJournal.begin(target,pending);

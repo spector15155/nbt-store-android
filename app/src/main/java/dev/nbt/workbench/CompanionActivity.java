@@ -238,7 +238,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     @Override public void onManageOpened(){
-        if(session.releaseChecked || (EnetWorkspace.connected() && NativeRelease.current()==null))return;
+        if(session.kitChecking)return;
+        long age=android.os.SystemClock.elapsedRealtime()-session.releaseCheckedAt;
+        if(session.releaseChecked && age>=0 && age<GitHubLimit.REFRESH_MS)return;
         checkKitRelease();
     }
 
@@ -256,6 +258,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void checkKitRelease(){
+        session.releaseCheckedAt=android.os.SystemClock.elapsedRealtime();
         session.releaseChecked=true;
         session.kitChecking=true;
         session.kitCheckFailed=false;
@@ -323,6 +326,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return null;
         },null);
     }
+    private boolean replaceableStoreUpload(PendingReceipt receipt){
+        return pendingStore(receipt) && receipt.offer!=null &&
+                CompanionReceiptState.canResumeTransfer(receipt.phase) &&
+                !new StoreOperationJournal(getApplicationContext()).read().blocksInstall();
+    }
+
     private boolean pendingInstall(){
         PendingReceipt receipt=PendingReceipt.read(prefs());
         return receipt!=null&&!"COMPLETE".equals(receipt.phase)
@@ -436,7 +445,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private void downloadRelease(File saved,Consumer<CompanionActivity> resume,Uri local,ReleaseChannel requested){
         WorkbenchSession wired=EnetWorkspace.peek();
         if(session.taskBusy || session.task.snapshot().busy() || (wired!=null&&wired.busy))return;
-        if(resume==null && pendingInstall()){
+        PendingReceipt upload=PendingReceipt.read(prefs());
+        boolean replaceUpload=resume==null && saved==null && local==null && requested==null && replaceableStoreUpload(upload);
+        if(resume==null && pendingInstall() && !replaceUpload){
             screen.showMessage("Finish the pending installation before changing versions.");
             return;
         }
@@ -475,6 +486,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 }
             }
             if(resume==null)NativeRelease.pin(dir,release);
+            if(replaceUpload && PendingReceipt.sameState(upload,PendingReceipt.read(prefs())) && replaceableStoreUpload(upload)){
+                if(!prefs().edit().putString("superseded_store_upload",upload.offer.operation()).remove("receipt_operation").commit())
+                    throw new IOException("Kit downloaded. Could not retire the previous upload.");
+                session.sessionLog.record("STORE","Replaced uncommitted upload",upload.offer.operation());
+            }
             return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline \u00b7 ")+release.version+" \u00b7 Store "+release.store+" \u00b7 Agent "+release.agent:null;
         },null);
     }
@@ -2395,7 +2411,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean running=wired?overview.managerState().equals("running"):connected && session.status!=null && session.status.storeMapping()==1;
         screen.setHuOverview(HuOverview.storeVersion(overview.storeKit(),session.bundledDigest,session.bundledVersion),
                 session.bundledVersion,session.bundledAgentVersion,overview,observed,session.agentStopped,running);
-        screen.setLatest(session.latestRelease,session.deferredArchive==null);
+        screen.setLatest(session.latestRelease,session.deferredArchive==null,replaceableStoreUpload(pending));
         renderAutostartState();
         if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
         screen.syncDownloads(session.downloads);
