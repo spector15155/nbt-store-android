@@ -664,6 +664,32 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override public void onReinstallStore(){installStore(true);}
     private void installStore(boolean reinstall){
         if(reinstall&&(!EnetWorkspace.connected()||!matchesSelection(currentWiredOverview().storeKit())))return;
+        // A rejected preflight can leave a pending receipt that prevents switching
+        // Store versions. Use the fixed installer only for the identical Store payload.
+        NativeRelease active=NativeRelease.current();
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(wired!=null && EnetWorkspace.connected() && active!=null && session.deferredArchive==null &&
+                NativeRelease.compare(active.version,"0.2.9")<0 && active.kit.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm"))){
+            StoreOperationState previous=new StoreOperationJournal(getApplicationContext()).read();
+            if(previous.phase==StoreOperationState.Phase.MAY_HAVE_RUN && active.kit.equals(previous.kit) &&
+                    StoreReviewTarget.canAssociate(previous,wired.ssh.verifiedEndpoint()+"|"+wired.ssh.verifiedFingerprint(),false)){
+                if(session.taskBusy || wired.busy || session.task.snapshot().busy())return;
+                long generation=wired.ssh.generation();
+                session.afterRelease=current->{
+                    current.showRelease(NativeRelease.current(),true);
+                    if(wired==EnetWorkspace.peek() && generation==wired.ssh.generation() && EnetWorkspace.connected() &&
+                            previous.encode().equals(new StoreOperationJournal(current.getApplicationContext()).read().encode()))
+                        current.onInstallStore();
+                    else current.screen.showMessage("Connection or Store status changed. Select Install again.");
+                };
+                runWorker("Updating Store installer",()->{
+                    NativeRelease fixed=NativeRelease.latest("v0.2.9",false);
+                    NativeRelease.fetchMatchingInstaller(getFilesDir(),fixed,previous.kit);
+                    return null;
+                },null);
+                return;
+            }
+        }
         if(!prepareKit(CompanionActivity::onInstallStore))return;
         if(session.taskBusy)return;
         PendingReceipt receipt=PendingReceipt.read(prefs());

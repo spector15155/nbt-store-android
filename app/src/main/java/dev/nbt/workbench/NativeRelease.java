@@ -288,6 +288,13 @@ final class NativeRelease {
         return fetchSelected(dir,release);
     }
 
+    static synchronized void fetchMatchingInstaller(File dir,NativeRelease patch,String expectedKit)throws IOException{
+        if(active==null || !expectedKit.equals(active.kit) || !patch.newerThan(active))
+            throw new IOException("Selected Store kit changed. Select Install again.");
+        byte[] archive=download(BASE+"download/v"+patch.version+"/components.zip",patch.size);
+        save(dir,patch.signedManifest,patch.signedSignature,archive,expectedKit);
+    }
+
     static synchronized NativeRelease fetchSelected(File dir,NativeRelease release)throws IOException{
         byte[] archive=download(BASE+"download/v"+release.version+"/components.zip",release.size);
         NativeRelease selected=save(dir,release.signedManifest,release.signedSignature,archive);
@@ -296,7 +303,13 @@ final class NativeRelease {
     }
 
     static synchronized NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive)throws IOException{
+        return save(dir,manifest,signature,archive,null);
+    }
+
+    private static NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive,String expectedKit)throws IOException{
         NativeRelease release=new NativeRelease(manifest,signature).unpack(archive);
+        if(expectedKit!=null && !expectedKit.equals(release.kit))
+            throw new IOException("Installer update requires a different Store version.");
         int next=1-selected;
         Path tmp=slot(dir,4);
         try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(tmp))){
