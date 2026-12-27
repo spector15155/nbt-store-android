@@ -286,6 +286,9 @@ final class InlineHu {
     void review(ManagerBundle.ImportedBundle bundle){
         review(bundle,false,null);
     }
+    void reviewForSelection(ManagerBundle.ImportedBundle bundle,Runnable resume){
+        review(bundle,false,resume);
+    }
     private void review(ManagerBundle.ImportedBundle bundle,boolean sameVehicleConfirmed,Runnable afterBaseline){
         if(bundle==null){show("The bundled store kit is not ready.");return;}
         session.managerBundle=bundle;
@@ -304,6 +307,15 @@ final class InlineHu {
         boolean[] baselineReady={false};
         run("Checking installation result",()->{
             StoreVerification.Result check=StoreVerification.collect(ssh,bundle,session.appVersion,this::show);
+            if(afterBaseline!=null && check.recoveryClear() && receipt.kit.equals(check.kitDigest())
+                    && !receipt.kit.equals(bundle.digest()) && StoreReviewTarget.canAssociate(receipt,current,false)){
+                if(generation!=ssh.generation() || !current.equals(target()) || !receipt.encode().equals(journal.read().encode()))
+                    throw new IOException("Connection or installation changed during review.");
+                // All nine files match the prior build. This confirms files only, not a launch.
+                journal.save(receipt.with(StoreOperationState.Phase.ALREADY_INSTALLED));
+                baselineReady[0]=true;
+                return "Previous Store verified. Continuing with the selected release.";
+            }
             TransportProbeBinary.Verified checker=TransportProbeBinary.load(NativeRelease.open("store-lifecycle/lifecycle.bin"),NativeRelease.open("store-lifecycle/metadata.properties"));
             SshClient.Result artifacts=StoreLifecycle.reviewArtifacts(ssh,checker,receipt,reportText->session.sessionLog.record("REVIEW","Original operation artifacts",reportText));
             String report=retain(new StoreVerification.Result(check.summary(),check.report()+"\n--- ORIGINAL OPERATION ARTIFACTS ---\n"+artifacts.output()+"\n"+artifacts.stderr(),check.filesConfirmed(),check.kitState(),check.recoveryClear(),check.history()));
@@ -333,9 +345,15 @@ final class InlineHu {
         if(!recover && !allowed(false))return;
         run("Install / update store",()->{
             show("Installing \u00b7 2% \u00b7 1/4 Checking Store");
+            NativeRelease installer=NativeRelease.current();
+            if(installer==null || !selected.digest().equals(installer.kit))throw new IOException("Selected Store changed. Try again.");
+            if(recover && NativeRelease.compare(installer.version,"0.2.9")<0 &&
+                    previous.kit.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm"))){
+                show("Checking the matching Store installer");
+                installer=NativeRelease.fetchMatchingInstaller(NativeRelease.latest("v0.2.9",false),previous.kit);
+            }
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(
-                NativeRelease.open("store-install/installer.bin"),
-                NativeRelease.open("store-install/metadata.properties"));
+                installer.installerFile("installer.bin"),installer.installerFile("metadata.properties"));
             if(generation!=ssh.generation() || !current.equals(target()))
                 throw new IOException("ENET changed before installation.");
             if(recover){

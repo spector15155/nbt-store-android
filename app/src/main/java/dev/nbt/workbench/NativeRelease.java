@@ -288,11 +288,19 @@ final class NativeRelease {
         return fetchSelected(dir,release);
     }
 
-    static synchronized void fetchMatchingInstaller(File dir,NativeRelease patch,String expectedKit)throws IOException{
+    static synchronized NativeRelease fetchMatchingInstaller(NativeRelease patch,String expectedKit)throws IOException{
         if(active==null || !expectedKit.equals(active.kit) || !patch.newerThan(active))
             throw new IOException("Selected Store kit changed. Select Install again.");
         byte[] archive=download(BASE+"download/v"+patch.version+"/components.zip",patch.size);
-        save(dir,patch.signedManifest,patch.signedSignature,archive,expectedKit);
+        // The helper is temporary. Keep the chosen kit and its agent selected on disk.
+        NativeRelease verified=new NativeRelease(patch.signedManifest,patch.signedSignature).unpack(archive);
+        if(!expectedKit.equals(verified.kit))throw new IOException("Installer does not match the selected Store.");
+        return verified;
+    }
+
+    InputStream installerFile(String name)throws IOException{
+        if(!name.equals("installer.bin") && !name.equals("metadata.properties"))throw new IOException("Unknown installer file");
+        return new ByteArrayInputStream(files.get("store-install/"+name));
     }
 
     static synchronized NativeRelease fetchSelected(File dir,NativeRelease release)throws IOException{
@@ -303,13 +311,7 @@ final class NativeRelease {
     }
 
     static synchronized NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive)throws IOException{
-        return save(dir,manifest,signature,archive,null);
-    }
-
-    private static NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive,String expectedKit)throws IOException{
         NativeRelease release=new NativeRelease(manifest,signature).unpack(archive);
-        if(expectedKit!=null && !expectedKit.equals(release.kit))
-            throw new IOException("Installer update requires a different Store version.");
         int next=1-selected;
         Path tmp=slot(dir,4);
         try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(tmp))){

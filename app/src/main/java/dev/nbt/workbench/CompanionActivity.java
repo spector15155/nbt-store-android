@@ -332,6 +332,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 !new StoreOperationJournal(getApplicationContext()).read().blocksInstall();
     }
 
+    private boolean retireUpload(PendingReceipt upload){
+        if(!PendingReceipt.sameState(upload,PendingReceipt.read(prefs())) || !replaceableStoreUpload(upload))return false;
+        if(!prefs().edit().putString("superseded_store_upload",upload.offer.operation()).remove("receipt_operation").commit())return false;
+        session.sessionLog.record("STORE","Replaced uncommitted upload",upload.offer.operation());
+        return true;
+    }
+
     private boolean pendingInstall(){
         PendingReceipt receipt=PendingReceipt.read(prefs());
         return receipt!=null&&!"COMPLETE".equals(receipt.phase)
@@ -446,11 +453,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         WorkbenchSession wired=EnetWorkspace.peek();
         if(session.taskBusy || session.task.snapshot().busy() || (wired!=null&&wired.busy))return;
         PendingReceipt upload=PendingReceipt.read(prefs());
-        boolean replaceUpload=resume==null && saved==null && local==null && requested==null && replaceableStoreUpload(upload);
-        if(resume==null && pendingInstall() && !replaceUpload){
-            screen.showMessage("Finish the pending installation before changing versions.");
-            return;
-        }
+        // Selecting a signed release changes only the phone. A sent commit is reconciled at install time.
+        boolean replaceUpload=resume==null && replaceableStoreUpload(upload);
         long generation=wired==null?-1:wired.ssh.generation();
         BluetoothCompanion link=session.bluetooth;
         session.afterRelease=current->{
@@ -467,15 +471,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         final boolean includePreviews=unstable();
         runWorker(local!=null?"Verifying test release":saved!=null?"Checking saved download":"Getting Store components",()->{
             File dir=getFilesDir();
+            NativeRelease release=resume==null?null:NativeRelease.current();
             if(local!=null){
                 try(InputStream input=getContentResolver().openInputStream(local)){
                     if(input==null)throw new IOException("Cannot read the selected file.");
-                    NativeRelease test=NativeRelease.importKit(dir,input);
-                    NativeRelease.pin(dir,test);
-                    return "Test kit "+test.version+" ready. Open Manage HU to install.";
+                    release=NativeRelease.importKit(dir,input);
                 }
             }
-            NativeRelease release=resume==null?null:NativeRelease.current();
             if(release==null){
                 if(saved!=null)release=NativeRelease.choose(saved);
                 else{
@@ -485,12 +487,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                     markChannel(release,latest.preview);
                 }
             }
-            if(resume==null)NativeRelease.pin(dir,release);
-            if(replaceUpload && PendingReceipt.sameState(upload,PendingReceipt.read(prefs())) && replaceableStoreUpload(upload)){
-                if(!prefs().edit().putString("superseded_store_upload",upload.offer.operation()).remove("receipt_operation").commit())
-                    throw new IOException("Kit downloaded. Could not retire the previous upload.");
-                session.sessionLog.record("STORE","Replaced uncommitted upload",upload.offer.operation());
+            if(resume==null){
+                NativeRelease.pin(dir,release);
+                prefs().edit().putString("selected_release_hash",release.hash).apply();
             }
+            if(replaceUpload)retireUpload(upload);
             return resume==null?(prefs().getBoolean(previewKey(release),false)?"Pre-release ":"Ready offline \u00b7 ")+release.version+" \u00b7 Store "+release.store+" \u00b7 Agent "+release.agent:null;
         },null);
     }
@@ -663,9 +664,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private boolean setupAfterPermission;
 
     @Override public void onSetup(){
-        if(session.taskBusy || storeAccessOnly() || pendingInstall()){
-            screen.showMessage("Finish pending operations and use the owner phone for setup.");return;
-        }
+        if(session.taskBusy || storeAccessOnly())return;
+        if(!EnetWorkspace.connected() && pendingInstall()){screen.showMessage("Refresh the previous installation first.");return;}
         if(!EnetWorkspace.connected()){bluetoothSetup();return;}
         if(session.deferredArchive!=null){screen.showMessage("Select a signed Store and agent release for setup.");return;}
         if(!BluetoothCompanion.permitted(this)){
@@ -675,6 +675,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(!prepareKit(CompanionActivity::onSetup))return;
         WorkbenchSession wired=EnetWorkspace.peek();
         if(wired.busy)return;
+        if(checkBeforeSetup(CompanionActivity::onSetup))return;
         if(session.lease!=null && !session.lease.persistent() && !session.lease.expired()){
             screen.showMessage("Stop the temporary Bluetooth agent first.");return;
         }
@@ -821,38 +822,81 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             .setNegativeButton("Cancel",null).show();
     }
 
+    private boolean checkBeforeSetup(Consumer<CompanionActivity> next){
+        if(!pendingInstall())return false;
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(wired==null || !EnetWorkspace.connected() || wired.busy)return true;
+        PendingReceipt receipt=PendingReceipt.read(prefs());
+        StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
+        StoreOperationState previous=journal.read();
+        if(receipt!=null && !"COMPLETE".equals(receipt.phase) && !pendingStore(receipt)){
+            screen.showMessage("A plugin installation is pending. Reconnect to check its result.");return true;
+        }
+        if(replaceableStoreUpload(receipt)){
+            if(!retireUpload(receipt)){screen.showMessage("Could not save the selected version. Try again.");return true;}
+            return false;
+        }
+        if(!previous.blocksInstall() || !StoreReviewTarget.identified(previous)){
+            screen.showMessage("Reconnect to the original HU to check the previous installation.");return true;
+        }
+        long generation=wired.ssh.generation();
+        ManagerBundle.ImportedBundle selected=session.storeBundle;
+        Runnable resume=()->postCurrent(current->{
+            if(wired==EnetWorkspace.peek() && generation==wired.ssh.generation() && EnetWorkspace.connected()
+                    && selected==session.storeBundle && !current.pendingInstall())next.accept(current);
+        });
+        String target=wired.ssh.verifiedEndpoint()+"|"+wired.ssh.verifiedFingerprint();
+        if(previous.target.startsWith("BT:")){
+            if(session.lease==null || !previous.target.equals("BT:"+session.lease.serverCertificateSha256())
+                    || !wired.ssh.verifiedFingerprint().equals(prefs().getString("lease_host",""))
+                    || !pendingStore(receipt) || receipt.offer==null || !"COMMIT_SENT".equals(receipt.phase)
+                    || !receipt.leaseSession.equals(session.lease.session()) || !previous.operation.equals(receipt.offer.operation())){
+                screen.showMessage("Reconnect to the original Bluetooth agent to check the last install.");return true;
+            }
+        }else if(pendingStore(receipt) || !StoreReviewTarget.canAssociate(previous,target,false)){
+            screen.showMessage("Check the previous installation on its original HU.");return true;
+        }
+        hu().readOverview(info->{
+            if(wired!=EnetWorkspace.peek() || !EnetWorkspace.connected() || generation!=wired.ssh.generation()
+                    || selected!=session.storeBundle || !previous.encode().equals(journal.read().encode())
+                    || !PendingReceipt.sameState(receipt,PendingReceipt.read(prefs())))return;
+            session.wiredOverviewGeneration=generation;
+            showWiredOverview(info);
+            StoreOperationState.Phase phase=previous.observedResult(info.storeKit(),info.managerState());
+            if(phase!=null){
+                try{
+                    if(pendingStore(receipt) && !receipt.withQuery("complete",Instant.now().toString()).save(prefs()))
+                        throw new IOException("Could not save the previous Bluetooth result.");
+                    journal.save(previous.with(phase));
+                    resume.run();
+                }catch(IOException error){showFailure(error.getMessage());}
+            }else if(previous.target.startsWith("BT:")){
+                screen.showMessage("The last Bluetooth install is unconfirmed. Reconnect over Bluetooth to check it.");
+            }else if(previous.phase==StoreOperationState.Phase.MAY_HAVE_RUN && previous.kit.equals(selected.digest())
+                    && (info.storeAbsent() || !info.storeKit().isEmpty() && !info.storeKit().equals(previous.kit))){
+                new StoreSheet(this).setTitle("Resume Store installation?")
+                    .setMessage("The last installation stopped before the selected Store was detected. Check the HU and continue only if it confirms that recovery is safe.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Continue",(d,w)->{
+                        if(wired==EnetWorkspace.peek() && generation==wired.ssh.generation() && EnetWorkspace.connected()
+                                && !wired.busy && !session.taskBusy && selected==session.storeBundle
+                                && previous.encode().equals(journal.read().encode()) && !pendingStore(PendingReceipt.read(prefs())))
+                            new InlineHu(this,wired,resume).install(selected);
+                    }).show();
+            }else hu().reviewForSelection(selected,resume);
+        });
+        return true;
+    }
+
     @Override public void onInstallStore(){installStore(false);}
     @Override public void onReinstallStore(){installStore(true);}
     private void installStore(boolean reinstall){
         if(reinstall&&(!EnetWorkspace.connected()||!matchesSelection(currentWiredOverview().storeKit())))return;
-        // A rejected preflight can leave a pending receipt that prevents switching
-        // Store versions. Use the fixed installer only for the identical Store payload.
-        NativeRelease active=NativeRelease.current();
-        WorkbenchSession wired=EnetWorkspace.peek();
-        if(wired!=null && EnetWorkspace.connected() && active!=null && session.deferredArchive==null &&
-                NativeRelease.compare(active.version,"0.2.9")<0 && active.kit.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm"))){
-            StoreOperationState previous=new StoreOperationJournal(getApplicationContext()).read();
-            if(previous.phase==StoreOperationState.Phase.MAY_HAVE_RUN && active.kit.equals(previous.kit) &&
-                    StoreReviewTarget.canAssociate(previous,wired.ssh.verifiedEndpoint()+"|"+wired.ssh.verifiedFingerprint(),false)){
-                if(session.taskBusy || wired.busy || session.task.snapshot().busy())return;
-                long generation=wired.ssh.generation();
-                session.afterRelease=current->{
-                    current.showRelease(NativeRelease.current(),true);
-                    if(wired==EnetWorkspace.peek() && generation==wired.ssh.generation() && EnetWorkspace.connected() &&
-                            previous.encode().equals(new StoreOperationJournal(current.getApplicationContext()).read().encode()))
-                        current.onInstallStore();
-                    else current.screen.showMessage("Connection or Store status changed. Select Install again.");
-                };
-                runWorker("Updating Store installer",()->{
-                    NativeRelease fixed=NativeRelease.latest("v0.2.9",false);
-                    NativeRelease.fetchMatchingInstaller(getFilesDir(),fixed,previous.kit);
-                    return null;
-                },null);
-                return;
-            }
-        }
         if(!prepareKit(CompanionActivity::onInstallStore))return;
         if(session.taskBusy)return;
+        StoreOperationState prior=new StoreOperationJournal(getApplicationContext()).read();
+        if(!reinstall && EnetWorkspace.connected() && (pendingStore(PendingReceipt.read(prefs())) ||
+                prior.phase==StoreOperationState.Phase.PREPARING || !prior.kit.equals(session.storeBundle.digest()))
+                && checkBeforeSetup(CompanionActivity::onInstallStore))return;
         PendingReceipt receipt=PendingReceipt.read(prefs());
         if(pendingStore(receipt) && !new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){
             screen.showMessage("Reconnect over Bluetooth to check the previous store installation.");
@@ -2148,17 +2192,38 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         },()->{screen.setStoreKit("Selected ZIP unavailable \u00b7 choose it again");screen.showMessage("The previous ZIP could not be restored. Open store setup to choose it again or select the downloaded version. Nothing was sent to the HU.");});
     }
 
+    private void resolveForBluetoothInstall(BluetoothCompanion link){
+        ManagerBundle.ImportedBundle selected=session.storeBundle;
+        BluetoothCompanion.Lease lease=session.lease;
+        if(lease==null || link.storeOnly() || EnetWorkspace.connected()){
+            screen.showMessage("Reconnect the owner phone over Bluetooth to check the last install.");return;
+        }
+        runWorker("Checking previous Store installation",()->{
+            CompanionClient.Status live=link.call(()->link.client().status(),15000);
+            if(link!=session.bluetooth || lease!=session.lease || !link.isConnected())throw new IOException("Bluetooth connection changed.");
+            reconcileInstalledStore(link,live);
+            String result=pendingStore(PendingReceipt.read(prefs()))?queryUncertainOperation(link):"";
+            if(pendingInstall())return result.isEmpty()?"Previous install still unconfirmed. Reconnect to the original HU.":result;
+            CompanionClient.Status refreshed=link.call(()->link.client().status(),15000);
+            if(link!=session.bluetooth || lease!=session.lease || !link.isConnected())throw new IOException("Bluetooth connection changed.");
+            session.status=refreshed;
+            session.refreshAfterAction=false;
+            session.afterKitReady=current->{
+                if(link==session.bluetooth && link.isConnected() && lease==session.lease && !EnetWorkspace.connected()
+                        && selected==session.storeBundle && !current.pendingInstall())current.onUpdateStore();
+            };
+            return null;
+        },null);
+    }
+
     @Override public void onUpdateStore() {
         if(!prepareKit(CompanionActivity::onUpdateStore))return;
         if(session.taskBusy) { screen.showMessage("Wait for the current operation to finish."); return; }
         StoreOperationState previous=new StoreOperationJournal(getApplicationContext()).read();
         if(previous.blocksInstall()){
             BluetoothCompanion link=session.bluetooth;
-            if(previous.target.startsWith("BT:") && link!=null && link.isConnected()){
-                runWorker("Checking installation result",()->{
-                    String result=queryUncertainOperation(link);
-                    return result.isEmpty()?"Installation needs review. Open Tools for its saved status.":result;
-                },null);
+            if(link!=null && link.isConnected() && (previous.target.startsWith("BT:") || sameEnrolledCar(previous))){
+                resolveForBluetoothInstall(link);
             }else screen.showMessage("Reconnect using the transport that started the installation to check its result.");
             return;
         }
@@ -2173,7 +2238,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         if(resume && !CompanionReceiptState.canResumeTransfer(old.phase)){
-            runWorker("Checking installation result",()->queryUncertainOperation(connection),null);
+            resolveForBluetoothInstall(connection);
             return;
         }
         if(!resume && matchesSelection(observed.storeDigest())){
@@ -2610,7 +2675,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         boolean running=wired?overview.managerState().equals("running"):connected && session.status!=null && session.status.storeMapping()==1;
         screen.setHuOverview(HuOverview.storeVersion(overview.storeKit(),session.bundledDigest,session.bundledVersion),
                 session.bundledVersion,session.bundledAgentVersion,overview,observed,session.agentStopped,running);
-        screen.setLatest(session.latestRelease,session.deferredArchive==null,replaceableStoreUpload(pending));
+        boolean explicit=savedKit!=null && savedKit.hash.equals(prefs().getString("selected_release_hash",""));
+        screen.setLatest(session.latestRelease,session.deferredArchive==null&&!explicit);
         renderAutostartState();
         if(!session.selectionError.isEmpty())screen.showMessage(session.selectionError);
         screen.syncDownloads(session.downloads);

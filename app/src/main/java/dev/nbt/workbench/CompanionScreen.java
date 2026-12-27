@@ -461,12 +461,9 @@ public final class CompanionScreen {
         }
     }
     public void setLatest(NativeRelease latest,boolean standardKit){
-        setLatest(latest,standardKit,false);
-    }
-    public void setLatest(NativeRelease latest,boolean standardKit,boolean replaceUpload){
         NativeRelease current=NativeRelease.current();
         boolean switchBack=current!=null && current.preview && !unstable.isChecked();
-        boolean available=latest!=null && (!reviewRequired || replaceUpload) && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
+        boolean available=latest!=null && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
         getLatest.setVisibility(available&&kitNotice.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
         if(!huLinked() && latest!=null){
             managerInstalled.setText("Available "+latest.store);
@@ -1061,8 +1058,7 @@ public final class CompanionScreen {
         if(busy)return null;
         if(upgradeStore){listener.onBluetoothUpgrade(false);return null;}
         if(!reviewRequired && storeNewer)return null;
-        if(reviewRequired && reviewOverBluetooth && canInstallBluetooth())listener.onUpdateStore();
-        else if(enetConnected){
+        if(enetConnected){
             listener.onInstallStore();
         }else if(canInstallBluetooth())listener.onUpdateStore();
         return null;
@@ -1102,7 +1098,7 @@ public final class CompanionScreen {
                 agentAbsent||!storePresent?"Finish setup":
                 agentCurrent&&installed&&(agentPid==0||!storeRunning)?"Start Store + Bluetooth":
                 agentCurrent&&installed?"Startup settings":"Set up Store + Bluetooth");
-        setup.setEnabled(!busy && !reviewRequired && (enetConnected || agentPresent&&storePresent));
+        setup.setEnabled(!busy && (enetConnected || !reviewRequired&&agentPresent&&storePresent));
         installStore.setEnabled(!busy && (fetchStore || installAvailable && !installed && (!storeNewer || reviewRequired)));
         String installNote=reviewRequired||!installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
         if(connected&&!enetConnected&&storeOnly)installNote="Store access only. Import the owner key in Tools to update the agent.";

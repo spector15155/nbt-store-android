@@ -37,6 +37,14 @@ public class HuSetupTest {
         expect(new HuSetup(true),state("unknown","off",11,"running"),REVIEW);
         expect(new HuSetup(true),HuOverview.empty(),REVIEW);
         expect(new HuSetup(true),new HuOverview(KIT,"off","0.2.57-dev","off",false),REVIEW);
+        expect(new HuSetup(true),new HuOverview(KIT,"on","0.2.57-dev","on",false,false,10,"running","unknown"),READY);
+        String old=StoreBaseline.RELEASE_0125.get("bootstrap.npm");
+        StoreOperationState previous=new StoreOperationState(StoreOperationState.Phase.MAY_HAVE_RUN,"a".repeat(32),old,"host|key");
+        if(previous.observedResult(KIT,"running")!=null || previous.observedResult(old,"unknown")!=null
+                || previous.observedResult(old,"inactive")!=StoreOperationState.Phase.ALREADY_INSTALLED
+                || previous.observedResult(old,"running")!=StoreOperationState.Phase.COMPLETE
+                || previous.with(StoreOperationState.Phase.PREPARING).observedResult("","unknown")!=StoreOperationState.Phase.FAILED_BEFORE_EXECUTION)
+            throw new AssertionError("Previous installation must be checked against its original digest");
         expect(new HuSetup(true),new HuOverview("a".repeat(64),"off",AGENT,"off",false),REVIEW);
         expect(new HuSetup(true),new HuOverview(KIT,"on","Absent","unknown",false),INSTALL_AGENT);
         expect(new HuSetup(true),new HuOverview(KIT,"on","0.2.55-dev","on",false),INSTALL_AGENT);

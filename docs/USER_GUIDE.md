@@ -2,6 +2,8 @@
 
 ## Set up Store and Bluetooth together (0.3 beta)
 
+To switch versions, open **Store and agent releases** and tap the release you want, including a saved download. You can do this after an interrupted transfer. The app keeps your selection while checking the previous install. If the HU may already have applied an update, reconnect to the same vehicle for verification. A newer enrolled agent stays installed.
+
 With the vehicle parked, connect the owner phone over ENET. Open the HU management screen and select the top setup action. Choose a signed Store and agent release, grant Nearby devices access and review the versions. Turn on **Start both when the HU boots** if desired, then tap **Apply**. Existing mixed settings stay separate until you change the switch.
 
 Keep the cable connected. The app checks each change before continuing. It skips current components and pauses for unverified builds or uncertain results. If interrupted, reconnect to the same HU, review any pending operation and run setup again. Check the Store menu in iDrive and confirm Bluetooth connectivity separately. After a normal HU reboot, check both components again.

@@ -7,6 +7,15 @@ final class StoreOperationState {
     StoreOperationState(Phase phase,String operation,String kit,String target){this.phase=phase;this.operation=operation;this.kit=kit;this.target=target;}
     static StoreOperationState none(){return new StoreOperationState(Phase.NONE,"","","");}
     boolean blocksInstall(){return phase==Phase.PREPARING||phase==Phase.MAY_HAVE_RUN||phase==Phase.FILES_CHECKED_START_UNKNOWN;}
+    // Called after confirming the original vehicle, operation and connection.
+    Phase observedResult(String observedKit,String manager){
+        if(!blocksInstall() || !kit.matches("[0-9a-f]{64}"))return null;
+        // The installer saves MAY_HAVE_RUN before sending its execution request.
+        if(phase==Phase.PREPARING && !target.startsWith("BT:"))return Phase.FAILED_BEFORE_EXECUTION;
+        if(!kit.equals(observedKit))return null;
+        if("running".equals(manager))return Phase.COMPLETE;
+        return "inactive".equals(manager)?Phase.ALREADY_INSTALLED:null;
+    }
     boolean allowsManualStart(){return phase!=Phase.BASELINE_INTACT&&phase!=Phase.REMOVED&&(!blocksInstall()||phase==Phase.FILES_CHECKED_START_UNKNOWN);}
     String display(){
         return switch(phase){

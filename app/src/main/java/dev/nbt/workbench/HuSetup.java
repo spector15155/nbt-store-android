@@ -15,8 +15,8 @@ final class HuSetup {
         if(!matches && !hu.storeAbsent() &&
                 HuOverview.compare(HuOverview.storeVersion(hu.storeKit(),digest,store),store)!=HuOverview.Version.OLDER)
             return Step.REVIEW;
-        if(av==HuOverview.Version.UNKNOWN || av==HuOverview.Version.NEWER)return Step.REVIEW;
-        if(av!=HuOverview.Version.CURRENT || !owner)return once(Step.INSTALL_AGENT);
+        if(av==HuOverview.Version.UNKNOWN || av==HuOverview.Version.NEWER && !owner)return Step.REVIEW;
+        if(av==HuOverview.Version.ABSENT || av==HuOverview.Version.OLDER || !owner)return once(Step.INSTALL_AGENT);
         if(hu.agentPid()<0)return Step.REVIEW;
         if(hu.agentPid()==0)return sent.contains(Step.INSTALL_AGENT)?Step.REVIEW:once(Step.START_AGENT);
         if(!matches)return once(Step.INSTALL_STORE);
