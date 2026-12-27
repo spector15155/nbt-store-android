@@ -1,5 +1,13 @@
 # NBT Store user guide
 
+## Set up Store and Bluetooth together (0.3 beta)
+
+With the vehicle parked, connect the owner phone over ENET. Open the HU management screen and select the top setup action. Choose a signed Store and agent release, grant Nearby devices access and review the versions. Turn on **Start both when the HU boots** if desired, then tap **Apply**. Existing mixed settings stay separate until you change the switch.
+
+Keep the cable connected. The app checks each change before continuing. It skips current components and pauses for unverified builds or uncertain results. If interrupted, reconnect to the same HU, review any pending operation and run setup again. Check the Store menu in iDrive and confirm Bluetooth connectivity separately. After a normal HU reboot, check both components again.
+
+On an owner Bluetooth connection, **Store + Bluetooth autostart** changes both settings without reinstalling anything. The changes are sequential. If the connection drops, refresh the HU details to check each setting. Disabling agent autostart may require ENET on the next boot. Individual component controls remain available.
+
 [First setup](../README.md#first-setup) · [Updates](#choose-an-update-channel) · [Owner backup](#move-owner-access-to-another-phone) · [Troubleshooting](#troubleshooting)
 
 ## Connect to a vehicle

@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView;
 public final class CompanionScreen {
     private static final int INK=0xfff1f3f5,MUTED=0xffa7b1bb,ACCENT=0xff8cd7c5,BG=0xff101417,SURFACE=0xff1a2025,FIELD=0xff252d34,LINE=0xff354049,AMBER=0xffffcf93,DANGER=0xffffa9a3;
     public interface Listener {
+        default void onSetup(){}
         void onConnectHu();default void onSaveProxy(String host,String port,boolean enabled){}void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStoreAutostart(boolean enabled);void onRemoveStoreFiles();
         void onCheckBluetooth();default void onStopStore(){}default void onRestartStore(){}default void onManagePlugins(){}void onUpdateStore();
@@ -58,7 +59,7 @@ public final class CompanionScreen {
     private final LinearLayout notice;
     private final Button dismissNotice;
     private final Runnable hideNotice=this::clearNotice;
-    private final Button installAgent,removeAgent,startSsh,startAgent;
+    private final Button installAgent,removeAgent,startSsh,startAgent,setup;
     private final TextView installedAgentState;
     private final TextView routeBadge,androidStatus,kitNotice;
     private final Switch androidChannel,pluginChannel;
@@ -174,6 +175,9 @@ public final class CompanionScreen {
         enetLine=text("ENET: not detected",14,MUTED);
         sshLine=text("SSH: not connected",14,MUTED);
         bluetoothLine=text("Bluetooth: disconnected",14,MUTED);
+        setup=button("Set up Store + Bluetooth",true);
+        setup.setOnClickListener(v->listener.onSetup());
+        space(installPage,setup,16);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
         managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
         installKitState=text("Store components",13,MUTED);
@@ -1092,6 +1096,13 @@ public final class CompanionScreen {
         startAgent.setEnabled(!busy && !storeOnly && enetConnected);
         installAgent.setText(fetchAgent?"Update":NativeRelease.current()==null?"Install":agentUnknown?"Refresh":agentNewer?"Newer version":agentCurrent && enrolled?"Installed":
                 agentCurrent?"Connect":agentPresent?(enetConnected||supportsAgentUpdate?"Update":"Use ENET"):"Install");
+        setup.setVisibility(huLinked()&&!storeOnly?View.VISIBLE:View.GONE);
+        setup.setText(!enetConnected?"Store + Bluetooth autostart":
+                agentAbsent&&!storePresent?"Install Store + Bluetooth":
+                agentAbsent||!storePresent?"Finish setup":
+                agentCurrent&&installed&&(agentPid==0||!storeRunning)?"Start Store + Bluetooth":
+                agentCurrent&&installed?"Startup settings":"Set up Store + Bluetooth");
+        setup.setEnabled(!busy && !reviewRequired && (enetConnected || agentPresent&&storePresent));
         installStore.setEnabled(!busy && (fetchStore || installAvailable && !installed && (!storeNewer || reviewRequired)));
         String installNote=reviewRequired||!installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
         if(connected&&!enetConnected&&storeOnly)installNote="Store access only. Import the owner key in Tools to update the agent.";

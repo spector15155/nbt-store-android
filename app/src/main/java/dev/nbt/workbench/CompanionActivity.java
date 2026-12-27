@@ -660,6 +660,167 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         return false;
     }
 
+    private boolean setupAfterPermission;
+
+    @Override public void onSetup(){
+        if(session.taskBusy || storeAccessOnly() || pendingInstall()){
+            screen.showMessage("Finish pending operations and use the owner phone for setup.");return;
+        }
+        if(!EnetWorkspace.connected()){bluetoothSetup();return;}
+        if(session.deferredArchive!=null){screen.showMessage("Select a signed Store and agent release for setup.");return;}
+        if(!BluetoothCompanion.permitted(this)){
+            setupAfterPermission=true;
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},BLUETOOTH_PERMISSION);return;
+        }
+        if(!prepareKit(CompanionActivity::onSetup))return;
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(wired.busy)return;
+        if(session.lease!=null && !session.lease.persistent() && !session.lease.expired()){
+            screen.showMessage("Stop the temporary Bluetooth agent first.");return;
+        }
+        NativeRelease release=NativeRelease.current();
+        long generation=wired.ssh.generation();
+        if(hu().checkPendingLifecycle(()->postCurrent(CompanionActivity::onSetup)))return;
+        hu().readOverview(info->{
+            if(!sameSetup(wired,generation,release))return;
+            session.wiredOverviewGeneration=generation;
+            showWiredOverview(info);
+            String summary="Store "+release.store+" and Bluetooth agent "+release.agent+
+                ". Install missing components, update older versions and start stopped services. "+
+                "This phone will be enrolled if needed. Keep ENET connected.\n\n"+
+                "Autostart now: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+".";
+            java.util.function.Consumer<Boolean> begin=auto->{
+                if(sameSetup(wired,generation,release))
+                    new SetupRun(wired,generation,release,new HuSetup(auto)).refresh();
+            };
+            android.widget.Switch toggle=new android.widget.Switch(this);
+            toggle.setText("Start both when the HU boots");
+            toggle.setChecked(info.storeAutostart().equals("on") && info.agentAutostart().equals("on"));
+            int pad=Math.round(24*getResources().getDisplayMetrics().density);
+            toggle.setPadding(pad,pad/2,pad,pad/2);
+            boolean[] changed={false};
+            toggle.setOnCheckedChangeListener((button,value)->changed[0]=true);
+            boolean preserve=!info.storeAutostart().equals(info.agentAutostart()) || info.storeAutostart().equals("unknown");
+            if(preserve)summary+="\nExisting settings are kept unless you change the switch.";
+            new StoreSheet(this).setTitle("Set up NBT Store").setMessage(summary).setView(toggle)
+                .setPositiveButton("Apply",(d,w)->begin.accept(preserve&&!changed[0]?null:Boolean.valueOf(toggle.isChecked())))
+                .setNegativeButton("Cancel",null).show();
+        });
+    }
+
+    private boolean sameSetup(WorkbenchSession wired,long generation,NativeRelease release){
+        boolean valid=!isDestroyed()&&!isFinishing() && wired==EnetWorkspace.peek() && EnetWorkspace.connected()
+                && generation==wired.ssh.generation() && !wired.busy && !session.taskBusy && !storeAccessOnly()
+                && release!=null && NativeRelease.current()==release && session.deferredArchive==null
+                && session.storeBundle!=null && release.kit.equals(session.storeBundle.digest()) && !pendingInstall();
+        if(!valid)screen.showMessage("Setup paused. Check the connection, release and pending operations.");
+        return valid;
+    }
+
+    private final class SetupRun {
+        final WorkbenchSession wired;
+        final long generation;
+        final NativeRelease release;
+        final HuSetup plan;
+        final InlineHu actions;
+        boolean listening;
+        SetupRun(WorkbenchSession wired,long generation,NativeRelease release,HuSetup plan){
+            this.wired=wired;this.generation=generation;this.release=release;this.plan=plan;
+            actions=new InlineHu(CompanionActivity.this,wired,this::refresh);
+        }
+        void refresh(){
+            if(!sameSetup(wired,generation,release))return;
+            session.wiredOverviewGeneration=-1;
+            actions.readOverview(this::advance);
+        }
+        void advance(HuOverview info){
+            if(!sameSetup(wired,generation,release))return;
+            session.wiredOverviewGeneration=generation;
+            showWiredOverview(info);
+            boolean owner=session.lease!=null && session.lease.persistent() &&
+                    wired.ssh.verifiedFingerprint().equals(prefs().getString("lease_host",""));
+            HuSetup.Step step=plan.next(info,release.kit,release.store,release.agent,owner);
+            session.sessionLog.record("SETUP","Next step",step.name());
+            switch(step){
+                case INSTALL_AGENT -> {
+                    if(session.listening.get()){
+                        session.listenerRevision++;session.bluetoothAttempts=0;session.restartRequested=false;
+                        BluetoothCompanion.stopListening();
+                    }
+                    actions.installAgent(value->{
+                        if(!sameSetup(wired,generation,release))return;
+                        if(!saveLease(value)){showFailure("Could not save phone enrollment. Check the agent before continuing.");return;}
+                        session.bluetoothPairingProblem=false;session.bluetoothPhase=null;session.agentState=null;
+                        closeBluetooth();agentReady();
+                    });
+                }
+                case START_AGENT -> actions.startAgent(session.lease.session(),false,this::agentReady);
+                case INSTALL_STORE -> actions.install(session.storeBundle);
+                case START_STORE -> {
+                    if(new StoreOperationJournal(getApplicationContext()).read().allowsManualStart())
+                        actions.startInstalled(session.storeBundle);
+                    else screen.showMessage("Check the previous Store operation before starting.");
+                }
+                case AGENT_AUTO -> actions.agentControl(plan.auto?"enable":"disable",state->{session.agentState=state;refresh();});
+                case STORE_AUTO -> actions.storeAutostart(plan.auto);
+                case REVIEW -> screen.showMessage("Setup paused. Check versions and running status below. No automatic retry.");
+                case READY -> {
+                    screen.showMessage("Store and agent running. Autostart: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+". Check Store in iDrive.");
+                    if(listening){
+                        if(session.selectedAddress==null)chooseBluetoothHeadUnit();else resumePublishedListener();
+                    }
+                }
+            }
+        }
+        void agentReady(){
+            listening=true;session.agentStopped=false;session.bluetoothNeedsAttention=false;refresh();
+        }
+    }
+
+    private void bluetoothSetup(){
+        BluetoothCompanion link=session.bluetooth;
+        HuOverview info=session.bluetoothOverview;
+        HuOverview.Version support=HuOverview.compare(info.agentVersion(),"0.2.31-dev");
+        if(link==null || !link.isConnected() || link.storeOnly() || session.lease==null || !session.lease.persistent()
+                || !session.bluetoothOverviewRead || info.storeKit().isEmpty()
+                || support==HuOverview.Version.OLDER || support==HuOverview.Version.UNKNOWN){
+            screen.showMessage("Connect the owner phone over ENET or refresh Bluetooth details.");return;
+        }
+        java.util.function.Consumer<Boolean> apply=enabled->{
+            if(link!=session.bluetooth || EnetWorkspace.connected() || pendingInstall() || info!=session.bluetoothOverview)return;
+            runWorker("Updating autostart",()->{
+                String wanted=enabled?"on":"off";
+                boolean agentSent=false,storeSent=false;
+                for(int pass=0;pass<3;pass++){
+                    if(link!=session.bluetooth || !link.isConnected() || EnetWorkspace.connected())throw new IOException("Connection changed. Refresh HU details.");
+                    HuOverview live=link.call(()->HuOverview.parse(link.client().manageAgent("details").message()),15000);
+                    if(!info.storeKit().equals(live.storeKit()) || !info.agentVersion().equals(live.agentVersion()) ||
+                            live.storeAutostart().equals("unknown") || live.agentAutostart().equals("unknown"))
+                        throw new IOException("HU state changed or unknown. Refresh HU details.");
+                    if(!agentSent && !storeSent && !wanted.equals(live.agentAutostart())){
+                        agentSent=true;
+                        link.call(()->link.client().manageAgent(enabled?"enable":"disable"),15000);continue;
+                    }
+                    if(!wanted.equals(live.agentAutostart()))break;
+                    if(!storeSent && !wanted.equals(live.storeAutostart())){
+                        storeSent=true;
+                        link.call(()->link.client().applyAction(info.storeKit(),enabled?"store-auto-on":"store-auto-off",null),130000);
+                        continue;
+                    }
+                    if(!wanted.equals(live.storeAutostart()))break;
+                    session.bluetoothOverview=live;session.lastObservedOverview=live;
+                    return "Store and Bluetooth autostart: "+wanted;
+                }
+                throw new IOException("Autostart change incomplete. Refresh HU details.");
+            },()->session.bluetoothOverviewRead=false);
+        };
+        new StoreSheet(this).setTitle("Autostart both components?")
+            .setMessage("Store: "+info.storeAutostart()+" · Bluetooth: "+info.agentAutostart()+". Disabling both may require ENET after reboot.")
+            .setPositiveButton("Enable both",(d,w)->apply.accept(true))
+            .setNeutralButton("Disable both",(d,w)->apply.accept(false))
+            .setNegativeButton("Cancel",null).show();
+    }
+
     @Override public void onInstallStore(){installStore(false);}
     @Override public void onReinstallStore(){installStore(true);}
     private void installStore(boolean reinstall){
@@ -1220,7 +1381,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             boolean install=installAgentAfterPermission,choose=chooseHuAfterPermission;
             installAgentAfterPermission=false;chooseHuAfterPermission=false;
             session.bluetoothPermissionDenied=grantResults.length==0||grantResults[0]!=android.content.pm.PackageManager.PERMISSION_GRANTED;
-            if(!session.bluetoothPermissionDenied){if(install)onInstallAgent();else if(choose)chooseBluetoothHeadUnit();else onCheckBluetooth();}
+            boolean setup=setupAfterPermission;setupAfterPermission=false;
+            if(!session.bluetoothPermissionDenied){if(setup)onSetup();else if(install)onInstallAgent();else if(choose)chooseBluetoothHeadUnit();else onCheckBluetooth();}
             else showFailure("Allow Nearby devices in Android to check the Bluetooth connection.");
             renderLinkDetails(EnetWorkspace.connected(),false);
         }

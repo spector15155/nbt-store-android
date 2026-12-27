@@ -269,7 +269,7 @@ final class InlineHu {
                 }
                 result[0]=new HuOverview(store.kit(),store.status(),details.exitCode()==52?"Absent":"Unreported",autostart,false);
             }
-            if(result[0].storeKit().isEmpty() && generation==ssh.generation()){
+            if(!result[0].storeAbsent() && result[0].storeKit().isEmpty() && generation==ssh.generation()){
                 SshClient.Result presence=ssh.execute(CompanionRamTarget.storePresence(remote),null,5000);
                 if(presence.exitCode()==0 && presence.output().trim().equals("absent"))result[0]=result[0].withoutStore();
             }
