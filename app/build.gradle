@@ -5,7 +5,7 @@ android {
  // Installation uses the selected release. Recovery tools ship offline in the APK.
  sourceSets.main.assets.srcDirs = []
  sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/recoveryRes')
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 167; versionName '0.3.0-beta.4'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 168; versionName '0.4.0-beta.1'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
  buildTypes {
      debug { versionNameSuffix '-dev' }
  }
@@ -18,19 +18,19 @@ dependencies {
 }
 
 def recoveryDir = layout.buildDirectory.dir('generated/recoveryRes/raw')
-def recoveryKit = rootProject.file('../nbt-store-manager/dist/v0.2.12/components.zip')
-def recoveryCache = rootProject.file('build/recovery-0.2.12.zip')
+def recoveryKit = rootProject.file('../nbt-store-manager/dist/v0.2.13/components.zip')
+def recoveryCache = rootProject.file('build/recovery-0.2.13.zip')
 def offlineBuild = gradle.startParameter.offline
-def recoverySha = 'b13f6043c329e6e804b084e96ecde8c8b1752a416b0febb44f884ee6e907420f'
+def recoverySha = '12a38903420f8e1a3390652d599e6e473abb2e28bde56575ec59a6a875eb2570'
 tasks.register('prepareRemovalTools') {
     inputs.property('componentsSha256', recoverySha)
     outputs.dir(recoveryDir)
     doLast {
         def zip = recoveryKit.isFile() ? recoveryKit : recoveryCache
         if (!zip.isFile()) {
-            if (offlineBuild) throw new GradleException('Cache the signed 0.2.12 components.zip before building offline')
+            if (offlineBuild) throw new GradleException('Cache the signed 0.2.13 components.zip before building offline')
             zip.parentFile.mkdirs()
-            def conn = new URI('https://github.com/spector15155/nbt-store-manager/releases/download/v0.2.12/components.zip').toURL().openConnection()
+            def conn = new URI('https://github.com/spector15155/nbt-store-manager/releases/download/v0.2.13/components.zip').toURL().openConnection()
             conn.connectTimeout = 15000
             conn.readTimeout = 60000
             def bytes = conn.inputStream.withCloseable { it.readNBytes(4855169) }

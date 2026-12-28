@@ -687,13 +687,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(!sameSetup(wired,generation,release))return;
             session.wiredOverviewGeneration=generation;
             showWiredOverview(info);
-            String summary="Store "+release.store+" and Bluetooth agent "+release.agent+
+            String summary="NBT Core "+release.agent+" and optional iDrive Store "+release.store+
                 ". Install missing components, update older versions and start stopped services. "+
                 "This phone will be enrolled if needed. Keep ENET connected.\n\n"+
                 "Autostart now: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+".";
+            android.widget.CheckBox store=new android.widget.CheckBox(this);
+            store.setText("Include iDrive Store (leave unchecked to keep it unchanged)");
+            store.setChecked(true);
             java.util.function.Consumer<Boolean> begin=auto->{
                 if(sameSetup(wired,generation,release))
-                    new SetupRun(wired,generation,release,new HuSetup(auto)).refresh();
+                    new SetupRun(wired,generation,release,new HuSetup(auto,store.isChecked())).refresh();
             };
             android.widget.Switch toggle=new android.widget.Switch(this);
             toggle.setText("Start both when the HU boots");
@@ -704,11 +707,19 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             toggle.setOnCheckedChangeListener((button,value)->changed[0]=true);
             boolean preserve=!info.storeAutostart().equals(info.agentAutostart()) || info.storeAutostart().equals("unknown");
             if(preserve)summary+="\nExisting settings are kept unless you change the switch.";
-            AlertDialog.Builder setupDialog=new StoreSheet(this).setTitle("Set up NBT Store").setMessage(summary).setView(toggle)
-                .setPositiveButton("Apply",(d,w)->begin.accept(preserve&&!changed[0]?null:Boolean.valueOf(toggle.isChecked())))
+            android.widget.LinearLayout choices=new android.widget.LinearLayout(this);
+            choices.setOrientation(android.widget.LinearLayout.VERTICAL);
+            choices.addView(store);choices.addView(toggle);
+            store.setOnCheckedChangeListener((button,include)->{
+                toggle.setText(include?"Start both when the HU boots":"Start Core when the HU boots");
+                toggle.setChecked(info.agentAutostart().equals("on") && (!include || info.storeAutostart().equals("on")));
+                changed[0]=false;
+            });
+            AlertDialog.Builder setupDialog=new StoreSheet(this).setTitle("Set up NBT Core").setMessage(summary).setView(choices)
+                .setPositiveButton("Apply",(d,w)->begin.accept((store.isChecked()?preserve:info.agentAutostart().equals("unknown"))&&!changed[0]?null:Boolean.valueOf(toggle.isChecked())))
                 .setNegativeButton("Cancel",null);
-            if(!info.storeAbsent() && (info.storeKit().equals(release.kit) || info.storeKit().isEmpty())){
-                setupDialog.setNeutralButton("Reinstall",(d,w)->{
+            if(!info.storeAbsent()){
+                setupDialog.setNeutralButton("Replace Store",(d,w)->{
                     if(!sameSetup(wired,generation,release))return;
                     boolean auto=toggle.isChecked();
                     new StoreSheet(this).setTitle("Replace Store files?")
@@ -722,7 +733,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         }).show();
                 });
             }
-            setupDialog.show();
+            android.app.AlertDialog dialog=setupDialog.show();
+            android.widget.Button replace=dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
+            if(replace!=null)store.setOnClickListener(v->replace.setEnabled(store.isChecked()));
         });
     }
 
@@ -783,7 +796,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 case STORE_AUTO -> actions.storeAutostart(plan.auto);
                 case REVIEW -> screen.showMessage("Setup could not verify the next step. Open Component controls for status, or use Remove Store + Bluetooth over ENET.");
                 case READY -> {
-                    screen.showMessage("Store and agent running. Autostart: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+". Check Store in iDrive.");
+                    screen.showMessage(!plan.includeStore?"Core running. Store unchanged. Autostart: "+info.agentAutostart(): "Store and agent running. Autostart: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+". Check Store in iDrive.");
                     if(listening){
                         if(session.selectedAddress==null)chooseBluetoothHeadUnit();else resumePublishedListener();
                     }
@@ -1888,12 +1901,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             screen.showMessage("Refresh installed apps before changing this plugin.");return;
         }
         if(plugin.kind()==2){screen.showMessage(pluginName(plugin)+" "+plugin.version()+" is installed. Running state unavailable.");return;}
-        if(link!=null && HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
-            screen.showMessage("Update the Bluetooth agent to manage plugins.");return;
-        }
-        if(link!=null && (kit.isEmpty() || session.status==null || !kit.equals(session.status.storeDigest()))){
-            screen.showMessage("Refresh Manage HU to verify the installed Store.");return;
-        }
         Map<String,String> options=new java.util.LinkedHashMap<>();
         if(plugin.source()==0 && plugin.enabled()==1){
             options.put("Start now","start");options.put("Stop now","stop");

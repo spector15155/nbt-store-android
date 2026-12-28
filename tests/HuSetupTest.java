@@ -18,6 +18,11 @@ public class HuSetupTest {
         HuOverview running=state("off","off",11,"running");
         HuOverview mixed=state("off","on",11,"running");
         HuOverview both=state("on","on",11,"running");
+        HuSetup core=new HuSetup(true,false);
+        expect(core,empty,INSTALL_AGENT);
+        expect(core,agent,AGENT_AUTO);
+        expect(core,mixed,READY);
+        expect(new HuSetup(false,false),agent,READY);
         HuSetup install=new HuSetup(true);
         expect(install,empty,INSTALL_AGENT);
         expect(install,agent,INSTALL_STORE);

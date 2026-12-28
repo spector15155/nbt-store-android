@@ -117,7 +117,23 @@ final class CompanionClient implements AutoCloseable {
     String commit(Offer o)throws IOException{var r=request(CompanionProtocol.COMMIT,identity(o));String state=r.message(8192);r.end();return state;}
     String operation(Offer o)throws IOException{var r=request(CompanionProtocol.OPERATION,identity(o));String state=r.message(8192);r.end();return state;}
     void stopAgent()throws IOException{var r=request(CompanionProtocol.STOP,new CompanionProtocol.Fields());r.end();close();}
+    private Boolean corePluginControl;
+    private boolean corePlugins()throws IOException{
+        if(corePluginControl==null){
+            if(!pingSupported)return false;
+            try{
+                var reply=request(CompanionProtocol.PING,new CompanionProtocol.Fields().text("capabilities"));
+                var features=java.util.Arrays.asList(reply.text(256).split(" "));
+                reply.end();
+                corePluginControl=features.contains("core/1") && features.contains("plugin-control/1");
+            }catch(ReplyException legacy){
+                corePluginControl=false;
+            }
+        }
+        return corePluginControl;
+    }
     String applyAction(String kit,String action,Plugin plugin)throws IOException{
+        if(plugin!=null && corePlugins())kit="";
         var fields=new CompanionProtocol.Fields().text(java.util.UUID.randomUUID().toString().replace("-",""))
                 .text(kit).text(action).number(plugin==null?0:plugin.source())
                 .text(plugin==null?"NpmManager":plugin.id()).text(plugin==null?"store":plugin.version());

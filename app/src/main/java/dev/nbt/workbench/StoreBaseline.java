@@ -2,7 +2,7 @@ package dev.nbt.workbench;
 import java.util.*;
 /** Exact approved predecessors, paired with native store_baseline.hpp. Never accepts generic files. */
 final class StoreBaseline {
-    static final Map<String,String> HASHES, RECENT, RELEASE_018, RELEASE_019, RELEASE_0110, RELEASE_0111, RELEASE_0112, RELEASE_0113, RELEASE_0114, RELEASE_0115, RELEASE_0116, RELEASE_0117, RELEASE_0119, RELEASE_0120, RELEASE_0121, RELEASE_0122, RELEASE_0123, RELEASE_0124, RELEASE_0125, RELEASE_0126;
+    static final Map<String,String> HASHES, RECENT, RELEASE_018, RELEASE_019, RELEASE_0110, RELEASE_0111, RELEASE_0112, RELEASE_0113, RELEASE_0114, RELEASE_0115, RELEASE_0116, RELEASE_0117, RELEASE_0119, RELEASE_0120, RELEASE_0121, RELEASE_0122, RELEASE_0123, RELEASE_0124, RELEASE_0125, RELEASE_0126, RELEASE_0127;
     static final List<Map<String,String>> PREDECESSORS;
     static {Map<String,String> m=new LinkedHashMap<>();
         m.put("libNpmManager.so","5e1c76788e4d2ed76b9178e43d1a778e653ad9efd908d127c657de98ee7593d0");
@@ -211,7 +211,17 @@ final class StoreBaseline {
             "NpmManager.xml","036413e0ad923842b11a72cf218d51774ebfa2ca42a527dfbdcba6e6b7311639",
             "NpmManager_ALL_Texts.zip","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166",
             "NpmManager_ALL_Images.zip","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945");
-        PREDECESSORS=List.of(HASHES,RECENT,RELEASE_018,RELEASE_019,RELEASE_0110,RELEASE_0111,RELEASE_0112,RELEASE_0113,RELEASE_0114,RELEASE_0115,RELEASE_0116,RELEASE_0117,RELEASE_0119,RELEASE_0120,RELEASE_0121,RELEASE_0122,RELEASE_0123,RELEASE_0124,RELEASE_0125,RELEASE_0126);
+        RELEASE_0127=Map.of(
+            "bootstrap.npm","100633bf426ddeb5a7298030433df8d5bf386710026c0fc22b822047de9fe209",
+            "nbtpm-inspect","668ea13e150e98ed49396f6f524935e5958077243d71f2ea60d25c44942455bd",
+            "nbtpm","4a0c7b80a6e7ce54ed336ebad2be2dc5807b3b089c49e93714e57925d9ffe29d",
+            "nbtpm-boot-guard","83acc5b2f641bb3c9b9a10dc1ae9abff08f5d60bcc8a7d133d0a5e699ecbb107",
+            "libNpmManager.so","b8a530e674da9cb1e19096933bb6edd92f7751801647a37ab69ff6b7e82e63e1",
+            "NpmManager.manifest","f1ebeb58de1442dd86a4735d73453e51e8d9025b00c01db23de772efa9c10094",
+            "NpmManager.xml","036413e0ad923842b11a72cf218d51774ebfa2ca42a527dfbdcba6e6b7311639",
+            "NpmManager_ALL_Texts.zip","b506b0a9d964559443fa66698d6e135ef7ace1c7406522942fb867b6b2a7b166",
+            "NpmManager_ALL_Images.zip","e596ad148c8dbd9143283739ed74b2e68397564e9367885f4e1d0dbfc2ea5945");
+        PREDECESSORS=List.of(HASHES,RECENT,RELEASE_018,RELEASE_019,RELEASE_0110,RELEASE_0111,RELEASE_0112,RELEASE_0113,RELEASE_0114,RELEASE_0115,RELEASE_0116,RELEASE_0117,RELEASE_0119,RELEASE_0120,RELEASE_0121,RELEASE_0122,RELEASE_0123,RELEASE_0124,RELEASE_0125,RELEASE_0126,RELEASE_0127);
     }
     static boolean containsKit(String kit){return PREDECESSORS.stream().anyMatch(candidate->candidate.get("bootstrap.npm").equals(kit));}
     static Map<String,String> forTrial(String trial,String fp){

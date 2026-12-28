@@ -419,10 +419,13 @@ final class InlineHu {
             show("Installing \u00b7 2% \u00b7 1/4 Checking Store");
             NativeRelease installer=NativeRelease.current();
             if(installer==null || !selected.digest().equals(installer.kit))throw new IOException("Selected Store changed. Try again.");
-            if(recover && NativeRelease.compare(installer.version,"0.2.9")<0 &&
-                    previous.kit.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm"))){
-                show("Checking the matching Store installer");
-                installer=NativeRelease.fetchMatchingInstaller(NativeRelease.latest("v0.2.9",false),previous.kit);
+            if(recover){
+                String minimum=previous.kit.equals(StoreBaseline.RELEASE_0127.get("bootstrap.npm"))?"0.2.13":
+                        previous.kit.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm"))?"0.2.9":null;
+                if(minimum!=null && NativeRelease.compare(installer.version,minimum)<0){
+                    show("Checking the matching Store installer");
+                    installer=NativeRelease.fetchMatchingInstaller(NativeRelease.latest("v"+minimum,false),previous.kit);
+                }
             }
             TransportProbeBinary.Verified binary=TransportProbeBinary.load(
                 installer.installerFile("installer.bin"),installer.installerFile("metadata.properties"));

@@ -18,6 +18,21 @@ public class CompanionClientHostTest {
  interface Checked {void run()throws Exception;}
  static void refuses(Checked action)throws Exception{try{action.run();throw new AssertionError("Accepted");}catch(IOException expected){}}
  public static void main(String[] args)throws Exception{
+  for(boolean core:List.of(false,true)){
+   var replies=new ByteArrayOutputStream();
+   var state=new CompanionProtocol.Fields().text(SESSION).text(DIGEST).number(30).text("").number(1).number(2).number(0);
+   replies.write(response(1,1,0,"OK PING",state.data()));
+   replies.write(response(CompanionProtocol.PING,2,core?0:1,core?"OK":"unsupported",core?result("core/1 plugin-control/1"):new byte[0]));
+   replies.write(response(CompanionProtocol.APPLY,3,0,"OK",result("stopped")));
+   var sent=new ByteArrayOutputStream();
+   var client=new CompanionClient(new ByteArrayInputStream(replies.toByteArray()),sent,new Transport(),SESSION);
+   client.status();
+   check(client.applyAction(DIGEST,"stop",new CompanionClient.Plugin("NpmDemo","1",1,0,0,0)).equals("stopped"));
+   var frames=new ByteArrayInputStream(sent.toByteArray());
+   CompanionProtocol.read(frames);CompanionProtocol.read(frames);
+   var fields=new CompanionProtocol.Reader(CompanionProtocol.read(frames).data());
+   fields.text(32);check(fields.text(64).equals(core?"":DIGEST) && frames.available()==0);
+  }
   var offer=new CompanionClient.Offer("a".repeat(32),DIGEST,6,"store","NpmManager","0.1.4-dev");
   for(boolean modern:List.of(false,true)){
    var status=new CompanionProtocol.Fields().text(SESSION).text(DIGEST).number(30).text("").number(1).number(0).number(1);
