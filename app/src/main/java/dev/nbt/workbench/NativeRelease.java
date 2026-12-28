@@ -25,7 +25,54 @@ final class NativeRelease {
     String kit;
     private final Map<String,byte[]> files = new HashMap<>();
 
+    final boolean independent;
+    private boolean persisted;
+    private SystemPackage corePart,storePart;
+    private NativeRelease(SystemPackage core,SystemPackage hmi)throws IOException{
+        if(!"nbt-core".equals(core.id) || !"nbt-store-hmi".equals(hmi.id))throw new IOException("Unexpected component roles.");
+        independent=true;
+        corePart=core;storePart=hmi;
+        agent=core.version;store=hmi.version;
+        version="0.2.13"; // Last legacy catalog baseline, used only for the old update channel.
+        hash=SystemPackage.sha((core.digest+hmi.digest).getBytes(StandardCharsets.US_ASCII));
+        size=core.archive.length+hmi.archive.length;
+        files.putAll(core.files);files.putAll(hmi.files);
+        validateFiles();
+        Properties manager=new Properties();
+        manager.load(new ByteArrayInputStream(files.get("store/metadata.properties")));
+        if(!SystemPackage.sha(files.get("store/manager.zip")).equals(manager.getProperty("archive.sha256")))
+            throw new IOException("Store archive differs from its signed metadata.");
+    }
+    static SystemPackage verifySystem(InputStream in)throws IOException{return SystemPackage.verify(in,KEY);}
+    static synchronized NativeRelease components(File dir,InputStream core,InputStream store,SystemPackage replacement)throws IOException{
+        if(replacement==null && active!=null)return active;
+        SystemPackage c=active!=null && active.independent?active.corePart:verifySystem(core);
+        SystemPackage h=active!=null && active.independent?active.storePart:verifySystem(store);
+        if(replacement!=null){
+            if(replacement.id.equals("nbt-core"))c=replacement;else h=replacement;
+        }
+        NativeRelease next=new NativeRelease(c,h);
+        if(replacement==null)return active=next;
+        if(active!=null && active.persisted && active.hash.equals(next.hash))return active;
+        return saveComponents(dir,next);
+    }
+    private static NativeRelease saveComponents(File dir,NativeRelease next)throws IOException{
+        SystemPackage c=next.corePart,h=next.storePart;
+        Path tmp=slot(dir,4);
+        try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(tmp))){
+            out.writeShort(0);out.writeInt(c.archive.length);out.write(c.archive);out.write(h.archive);
+        }
+        return publish(dir,next,tmp);
+    }
+    private static NativeRelease readComponents(DataInputStream in)throws IOException{
+        int len=in.readInt();
+        if(len<=0 || len>SystemPackage.LIMIT)throw new IOException("Invalid Core size.");
+        byte[] bytes=new byte[len];in.readFully(bytes);
+        return new NativeRelease(verifySystem(new ByteArrayInputStream(bytes)),verifySystem(in));
+    }
+
     private NativeRelease(byte[] manifest, byte[] signature) throws IOException {
+        independent=false;
         try {
             Signature verifier = Signature.getInstance("SHA256withRSA");
             verifier.initVerify(KeyFactory.getInstance("RSA").generatePublic(
@@ -67,6 +114,9 @@ final class NativeRelease {
                 files.put(name,data);remaining-=data.length;
             }
         }
+        return validateFiles();
+    }
+    private NativeRelease validateFiles()throws IOException{
         for(String name:REQUIRED)if(!files.containsKey(name))throw new IOException("Missing release file: "+name);
         kit=new String(files.get("store-install/kit.sha256"),StandardCharsets.US_ASCII).trim();
         Properties manager=new Properties(), companion=new Properties();
@@ -98,6 +148,9 @@ final class NativeRelease {
         return new ByteArrayInputStream(data);
     }
 
+    static byte[] componentAsset(String url)throws IOException{
+        return request(url,SystemPackage.LIMIT,true);
+    }
     static byte[] download(String url,int limit)throws IOException{
         try{return request(url,limit,false);}
         catch(IOException direct){
@@ -174,6 +227,7 @@ final class NativeRelease {
     private static NativeRelease load(Path path)throws IOException{
         try(DataInputStream in=new DataInputStream(Files.newInputStream(path))){
             int length=in.readUnsignedShort();
+            if(length==0)return readComponents(in);
             if(length>2048)throw new IOException("Damaged release manifest.");
             byte[] manifest=new byte[length], signature=new byte[256];
             in.readFully(manifest);in.readFully(signature);
@@ -187,7 +241,7 @@ final class NativeRelease {
         Path pointer=slot(dir,2);
         if(!Files.exists(pointer))return null;
         selected="1".equals(new String(Files.readAllBytes(pointer),StandardCharsets.US_ASCII))?1:0;
-        try{return active=load(slot(dir,selected));}
+        try{NativeRelease saved=load(slot(dir,selected));saved.persisted=true;return active=saved;}
         catch(IOException damaged){return select(dir,1-selected,load(slot(dir,1-selected)));}
     }
 
@@ -195,13 +249,14 @@ final class NativeRelease {
         Path tmp=slot(dir,3);
         Files.write(tmp,new byte[]{(byte)('0'+index)});
         Files.move(tmp,slot(dir,2),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
-        selected=index;
+        selected=index;release.persisted=true;
         return active=release;
     }
 
     static NativeRelease header(File file)throws IOException{
         try(DataInputStream in=new DataInputStream(new FileInputStream(file))){
             int length=in.readUnsignedShort();
+            if(length==0)return readComponents(in);
             if(length>2048)throw new IOException("Damaged release manifest.");
             byte[] manifest=new byte[length], signature=new byte[256];
             in.readFully(manifest);in.readFully(signature);
@@ -210,7 +265,7 @@ final class NativeRelease {
     }
 
     static synchronized boolean isSelected(File file){
-        return active!=null && file.toPath().equals(slot(file.getParentFile(),selected));
+        return active!=null && active.persisted && file.toPath().equals(slot(file.getParentFile(),selected));
     }
 
     static synchronized void remove(File file)throws IOException{
@@ -224,7 +279,13 @@ final class NativeRelease {
     static synchronized NativeRelease choose(File file)throws IOException{
         File dir=file.getParentFile();
         for(int i=0;i<2;i++)if(file.toPath().equals(slot(dir,i)))return select(dir,i,load(file.toPath()));
-        try(InputStream in=new FileInputStream(file)){
+        try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
+            in.mark(2);
+            if(in.readUnsignedShort()==0){
+                NativeRelease split=readComponents(in);
+                return saveComponents(dir,split);
+            }
+            in.reset();
             return importKit(dir,in);
         }
     }
@@ -312,11 +373,14 @@ final class NativeRelease {
 
     static synchronized NativeRelease save(File dir,byte[] manifest,byte[] signature,byte[] archive)throws IOException{
         NativeRelease release=new NativeRelease(manifest,signature).unpack(archive);
-        int next=1-selected;
         Path tmp=slot(dir,4);
         try(DataOutputStream out=new DataOutputStream(Files.newOutputStream(tmp))){
             out.writeShort(manifest.length);out.write(manifest);out.write(signature);out.write(archive);
         }
+        return publish(dir,release,tmp);
+    }
+    private static NativeRelease publish(File dir,NativeRelease release,Path tmp)throws IOException{
+        int next=1-selected;
         Path old=slot(dir,next);
         if(Files.exists(old)){
             NativeRelease prior=null;

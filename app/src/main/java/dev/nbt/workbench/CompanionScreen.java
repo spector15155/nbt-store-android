@@ -185,6 +185,9 @@ public final class CompanionScreen {
         space(installPage,removeKit,8);
         Button controls=button("Component controls",false);
         space(installPage,controls,8);
+        Button chooseComponent=button("Core and Store versions",false);
+        chooseComponent.setOnClickListener(v->{if(!busy)listener.onVersions();});
+        space(installPage,chooseComponent,8);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
         managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
         installKitState=text("Store components",13,MUTED);

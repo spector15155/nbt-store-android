@@ -5,7 +5,7 @@ android {
  // Installation uses the selected release. Recovery tools ship offline in the APK.
  sourceSets.main.assets.srcDirs = []
  sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/recoveryRes')
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 168; versionName '0.4.0-beta.1'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 169; versionName '0.4.0-beta.2'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
  buildTypes {
      debug { versionNameSuffix '-dev' }
  }
@@ -18,35 +18,49 @@ dependencies {
 }
 
 def recoveryDir = layout.buildDirectory.dir('generated/recoveryRes/raw')
-def recoveryKit = rootProject.file('../nbt-store-manager/dist/v0.2.13/components.zip')
-def recoveryCache = rootProject.file('build/recovery-0.2.13.zip')
+def packages = [
+    [repo:'nbt-core', tag:'v0.2.58-preview.2', raw:'nbt_core', size:2254459, sha:'a4f08afb939ea12ceb939ddddedd50b4d4ebaa2af3ebae5b07102e696aee2db3'],
+    [repo:'nbt-store-hmi', tag:'v0.1.27-preview.2', raw:'nbt_store_hmi', size:2794292, sha:'068809300d472716ed2a6b712a69ea15bb6edee7818f667b9bdf849b94bf12bf']
+]
 def offlineBuild = gradle.startParameter.offline
-def recoverySha = '12a38903420f8e1a3390652d599e6e473abb2e28bde56575ec59a6a875eb2570'
 tasks.register('prepareRemovalTools') {
-    inputs.property('componentsSha256', recoverySha)
+    inputs.property('packages', packages.toString())
     outputs.dir(recoveryDir)
     doLast {
-        def zip = recoveryKit.isFile() ? recoveryKit : recoveryCache
-        if (!zip.isFile()) {
-            if (offlineBuild) throw new GradleException('Cache the signed 0.2.13 components.zip before building offline')
-            zip.parentFile.mkdirs()
-            def conn = new URI('https://github.com/spector15155/nbt-store-manager/releases/download/v0.2.13/components.zip').toURL().openConnection()
-            conn.connectTimeout = 15000
-            conn.readTimeout = 60000
-            def bytes = conn.inputStream.withCloseable { it.readNBytes(4855169) }
-            if (bytes.length != 4855168 || java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() != recoverySha)
-                throw new GradleException('Unexpected recovery download')
-            zip.bytes = bytes
-        }
-        if (java.security.MessageDigest.getInstance('SHA-256').digest(zip.bytes).encodeHex().toString() != recoverySha)
-            throw new GradleException('Recovery kit checksum mismatch')
         def raw = recoveryDir.get().asFile
         raw.mkdirs()
-        new java.util.zip.ZipFile(zip).withCloseable { archive ->
-            ['lifecycle','unload'].each { name ->
-                ["${name}.bin":"recovery_${name}.dat", 'metadata.properties':"recovery_${name}_meta.txt"].each { src,dest ->
-                    def entry = archive.getEntry("store-${name}/${src}")
-                    new File(raw,dest).bytes = archive.getInputStream(entry).withCloseable { it.bytes }
+        packages.each { part ->
+            def name = part.repo + '.nbtpkg'
+            def local = rootProject.file('../nbt-core/dist/v0.2.13/' + name)
+            def cache = rootProject.file('build/' + part.sha + '.nbtpkg')
+            def file = local.isFile() ? local : cache
+            if (!file.isFile()) {
+                if (offlineBuild) throw new GradleException('Missing offline package ' + name)
+                def conn = new URI("https://github.com/spector15155/${part.repo}/releases/download/${part.tag}/${name}").toURL().openConnection()
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                def bytes = conn.inputStream.withCloseable { it.readNBytes(part.size+1) }
+                if (bytes.length != part.size || java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() != part.sha)
+                    throw new GradleException('Unexpected download ' + name)
+                cache.parentFile.mkdirs()
+                cache.bytes = bytes
+            }
+            if (java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString() != part.sha)
+                throw new GradleException('Package checksum mismatch ' + name)
+            new File(raw,part.raw+'.dat').bytes=file.bytes
+            if (part.repo=='nbt-store-hmi') {
+                new java.util.zip.ZipFile(file).withCloseable { archive ->
+                    new java.util.zip.ZipInputStream(archive.getInputStream(archive.getEntry('payload.zip'))).withCloseable { payload ->
+                        def entry
+                        int found=0
+                        while ((entry=payload.nextEntry)!=null) {
+                            for (def tool : ['lifecycle','unload']) {
+                                def dest = [("store-${tool}/${tool}.bin".toString()):"recovery_${tool}.dat", ("store-${tool}/metadata.properties".toString()):"recovery_${tool}_meta.txt"][entry.name]
+                                if(dest){new File(raw,dest).bytes=payload.readAllBytes();found++}
+                            }
+                        }
+                        if(found!=4)throw new GradleException('Incomplete recovery tools')
+                    }
                 }
             }
         }

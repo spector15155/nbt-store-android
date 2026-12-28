@@ -78,7 +78,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             worker.execute(()->{
                 try{
                     UpdateProvider.cleanupInstalled(this);
-                    NativeRelease cached=NativeRelease.restore(getFilesDir());
+                    NativeRelease cached=restoreComponents();
                     if(cached!=null)postCurrent(current->{
                         if(cached==NativeRelease.current()){
                             current.showRelease(cached,false);
@@ -210,7 +210,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void showRelease(NativeRelease release,boolean reset){
-        if(release!=null)release.preview=prefs().getBoolean(previewKey(release),false);
+        if(release!=null)release.preview=release.independent?release.agent.endsWith("-dev")||release.store.endsWith("-dev"):prefs().getBoolean(previewKey(release),false);
         if(reset){
             session.storeBundle=null;
             session.storeArchive=null;
@@ -229,12 +229,35 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.storeVersion=session.deferredArchive==null?release.store:"Local ZIP";
     }
 
+    private NativeRelease useComponents(SystemPackage part)throws IOException{
+        try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
+            InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
+            return NativeRelease.components(getFilesDir(),core,store,part);
+        }
+    }
+
+    private NativeRelease restoreComponents()throws IOException{
+        try{
+            NativeRelease cached=NativeRelease.restore(getFilesDir());
+            if(cached!=null)return cached;
+        }catch(IOException damaged){
+            session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
+        }
+        return useComponents(null);
+    }
+
     private boolean needRelease(java.util.function.Consumer<CompanionActivity> resume){
         if(NativeRelease.current()!=null){
             if(session.bundledDigest.isEmpty())showRelease(NativeRelease.current(),false);
             return false;
         }
-        if(!session.taskBusy)downloadRelease(null,resume,null,null);
+        if(!session.taskBusy){
+            session.afterRelease=current->{
+                current.showRelease(NativeRelease.current(),true);
+                resume.accept(current);
+            };
+            runWorker("Checking offline components",()->{restoreComponents();return null;},null);
+        }
         return true;
     }
 
@@ -259,6 +282,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void checkKitRelease(){
+        if(NativeRelease.current()!=null && NativeRelease.current().independent){
+            session.releaseChecked=true;
+            session.releaseCheckedAt=android.os.SystemClock.elapsedRealtime();
+            session.latestRelease=null;
+            screen.setKitNotice("");
+            return;
+        }
         session.releaseCheckedAt=android.os.SystemClock.elapsedRealtime();
         session.releaseChecked=true;
         session.kitChecking=true;
@@ -358,6 +388,51 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     @Override public void onVersions(){
+        DownloadDialog dialog=new DownloadDialog(this,"Choose a component","Open .nbtpkg",this::onPickNbtpkg);
+        NativeRelease current=NativeRelease.current();
+        for(String repo:List.of("nbt-core","nbt-store-hmi")){
+            boolean core=repo.equals("nbt-core");
+            Runnable open=()->componentVersions(repo,core?"NBT Core":"iDrive Store");
+            dialog.row(core?"NBT Core":"iDrive Store",current==null?"Select version":"Selected "+(core?current.agent:current.store),open,"Versions",open);
+        }
+        dialog.row("Legacy releases","Saved downloads and .nbtkit files",this::legacyVersions,"Open",this::legacyVersions);
+    }
+
+    private void componentVersions(String repo,String title){
+        boolean previews=unstable();
+        DownloadDialog dialog=new DownloadDialog(this,title,"Open .nbtpkg",this::onPickNbtpkg);
+        TextView status=dialog.note("Checking GitHub…");
+        Runnable offline=()->loadComponent(repo,null);
+        dialog.row("Included in this APK","Available offline",offline,"Use",offline);
+        session.catalogWorker.execute(()->{
+            try{
+                List<ComponentRelease> releases=ComponentRelease.list(repo,previews);
+                main.post(()->{
+                    if(isDestroyed() || !dialog.dialog.isShowing())return;
+                    status.setText(releases.isEmpty()?(previews?"No published versions.":"Enable pre-releases to see test versions."):"Choose a signed package.");
+                    for(ComponentRelease r:releases){
+                        Runnable get=()->loadComponent(repo,r);
+                        dialog.row(r.tag(),r.preview()?"Pre-release":"Stable",get,"Download",get);
+                    }
+                });
+            }catch(IOException e){main.post(()->status.setText("GitHub unavailable. You can use the offline version."));}
+        });
+    }
+
+    private void loadComponent(String repo,ComponentRelease remote){
+        if(session.taskBusy)return;
+        runWorker("Checking signed component",()->{
+            SystemPackage part;
+            if(remote!=null)part=remote.fetch();
+            else try(InputStream input=getResources().openRawResource(repo.equals("nbt-core")?R.raw.nbt_core:R.raw.nbt_store_hmi)){
+                part=NativeRelease.verifySystem(input);
+            }
+            session.afterRelease=current->current.confirmSystemPackage(part);
+            return null;
+        },null);
+    }
+
+    private void legacyVersions(){
         boolean previews=unstable();
         DownloadDialog dialog=new DownloadDialog(this,"Store and agent","Import .nbtkit",this::onImportRelease);
         TextView status=dialog.note("Checking releases\u2026");
@@ -368,7 +443,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 for(DownloadStorage.Item item:kits){
                     if(item.kit==null)continue;
                     NativeRelease kit=item.kit;
-                    dialog.row(kit.version+(item.selected()?" \u2713":""),
+                    dialog.row((kit.independent?"Core + Store":kit.version)+(item.selected()?" \u2713":""),
                             "Store "+kit.store+" \u00b7 Agent "+kit.agent+"\nOffline \u00b7 "+item.size(this),
                             ()->downloadRelease(item.files.get(0),null,null,null),"Delete",()->confirmRemoval(java.util.Collections.singletonList(item),false));
                 }
@@ -1483,6 +1558,60 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             File dir=new File(getFilesDir(),"nbtpkg-cache");
             try(InputStream in=getContentResolver().openInputStream(uri)){
                 if(in==null)throw new IOException("Cannot open selected document");
+                try(java.io.BufferedInputStream buffered=new java.io.BufferedInputStream(in)){
+                    if(SystemPackage.system(buffered)){
+                        SystemPackage part=NativeRelease.verifySystem(buffered);
+                        session.afterRelease=current->current.confirmSystemPackage(part);
+                        return null;
+                    }
+                    return verifyPlugin(buffered,dir);
+                }
+            }
+        },null);
+    }
+
+    private void confirmSystemPackage(SystemPackage part){
+        boolean core=part.id.equals("nbt-core");
+        new StoreSheet(this).setTitle((core?"NBT Core ":"iDrive Store ")+part.version)
+            .setMessage("Signature verified. Save this version on the phone? You can start installation after saving.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Use version",(d,w)->{
+                WorkbenchSession target=EnetWorkspace.peek();
+                if(session.taskBusy || target!=null && target.busy){
+                    screen.showMessage("Wait for the HU operation to finish before changing components.");return;
+                }
+                session.afterRelease=current->{
+                    current.session.latestRelease=null;
+                    current.session.channelRevision++;
+                    current.session.kitChecking=false;
+                    current.session.deferredArchive=null;
+                    current.showRelease(NativeRelease.current(),true);
+                    current.renderSession();
+                    if(!EnetWorkspace.connected() && (current.session.bluetooth==null || !current.session.bluetooth.isConnected())){
+                        current.screen.showMessage("Saved offline. Connect ENET to install it.");return;
+                    }
+                    boolean wired=EnetWorkspace.connected();
+                    WorkbenchSession hu=EnetWorkspace.peek();
+                    long generation=wired?hu.ssh.generation():-1;
+                    BluetoothCompanion link=current.session.bluetooth;
+                    NativeRelease selected=NativeRelease.current();
+                    new StoreSheet(current).setTitle("Install "+(core?"NBT Core":"iDrive Store")+" "+part.version+"?")
+                        .setMessage(core?"Install only Core. Store stays unchanged.":"Install only Store on the connected HU. Core stays unchanged.")
+                        .setNegativeButton("Later",null).setPositiveButton("Install",(dialog,which)->{
+                            if(selected!=NativeRelease.current() || wired!=EnetWorkspace.connected() ||
+                                    (wired?(hu!=EnetWorkspace.peek() || generation!=hu.ssh.generation() || hu.busy):
+                                            (link!=current.session.bluetooth || link==null || !link.isConnected()))){
+                                current.screen.showMessage("Connection or selection changed. Open installation again.");return;
+                            }
+                            if(core)current.onInstallAgent();
+                            else if(EnetWorkspace.connected())current.onInstallStore();
+                            else current.onUpdateStore();
+                        }).show();
+                };
+                runWorker("Saving signed component",()->{useComponents(part);return null;},null);
+            }).show();
+    }
+
+    private String verifyPlugin(InputStream in,File dir)throws Exception{
                 NbtpkgArchive.Verified verified=NbtpkgArchive.verify(in,dir);
                 prefs().edit().remove("auto_"+verified.sha256).apply();
                 session.nbtpkg=verified;
@@ -1490,8 +1619,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.openVerifiedPackage=true;
                 if(verified.manifest.laterFormat) return "Package verified with later-format fields. Install is blocked until those fields are supported.\n"+verified.summary();
                 return "Package verified.\n"+verified.summary();
-            }
-        },null);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults) {
@@ -2702,6 +2829,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.catalogFailed)screen.showCatalogError(githubMessage("Could not refresh apps. Check your connection."));
         NativeRelease savedKit=NativeRelease.current();
         screen.setStoreKit(session.deferredArchive!=null?"Local ZIP selected":savedKit==null?"No saved release":
+                savedKit.independent?"Core "+savedKit.agent+" · Store "+savedKit.store+" · Offline":
                 (savedKit.preview?"Pre-release ":"Stable ")+savedKit.version+" \u00b7 Saved offline");
         if(session.nbtpkg!=null)screen.setNbtpkg(session.nbtpkg.summary(),!session.nbtpkg.manifest.laterFormat);
         else screen.setNbtpkg(null,false);
