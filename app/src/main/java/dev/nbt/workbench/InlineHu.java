@@ -130,6 +130,72 @@ final class InlineHu {
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         lifecycle(enabled?"enable":"disable",ssh.generation(),target(),SystemClock.elapsedRealtime()+60_000);
     }
+    private TransportProbeBinary.Verified recoveryTool(int program,int metadata)throws Exception{
+        try(InputStream executable=activity.getResources().openRawResource(program);
+            InputStream pin=activity.getResources().openRawResource(metadata)){
+            return TransportProbeBinary.load(executable,pin);
+        }
+    }
+
+    void removeKit(boolean removeBluetooth,Runnable done){
+        long generation=ssh.generation();
+        String identity=target();
+        run(removeBluetooth?"Removing Store and Bluetooth":"Preparing Store reinstall",()->{
+            ssh.requireWiredInstall();
+            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+            if(node.exitCode()!=0)throw new IOException("Cannot identify the HU. Reconnect ENET.");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+            return KitRemoval.run(new KitRemoval.Target(){
+                void check()throws IOException{
+                    if(generation!=ssh.generation() || !identity.equals(target()) || !ssh.isEthernetConnection())
+                        throw new IOException("ENET changed. Reconnect to the same HU before continuing.");
+                }
+                public boolean storePresent()throws Exception{
+                    check();
+                    show("Checking Store files on the HU");
+                    SshClient.Result presence=ssh.execute(CompanionRamTarget.storePresence(remote),null,8000);
+                    check();
+                    if(presence.exitCode()!=0 || !presence.output().trim().matches("absent|present"))
+                        throw new IOException("Cannot inspect the Store directories. Bluetooth was kept.");
+                    boolean present=presence.output().trim().equals("present");
+                    if(!present){
+                        StoreLifecycleJournal.Pending pending=lifecycleJournal.pending(identity);
+                        if(pending!=null && pending.action().equals("remove")){
+                            // A lost reply can leave all files gone but the phone receipt open.
+                            TransportProbeBinary.Verified tool=recoveryTool(R.raw.recovery_lifecycle,R.raw.recovery_lifecycle_meta);
+                            StoreLifecycle.Result previous=StoreLifecycle.checkReceipt(ssh,tool,ManagerSetup.newOperation(),
+                                    "remove",pending.operation(),pending.kit(),InlineHu.this::recordLifecycle);
+                            check();
+                            finishLifecycle(identity,pending,previous);
+                        }
+                    }
+                    return present;
+                }
+                public void removeStore()throws Exception{
+                    check();
+                    TransportProbeBinary.Verified tool=recoveryTool(R.raw.recovery_lifecycle,R.raw.recovery_lifecycle_meta);
+                    StoreLifecycle.RemovalCheck ready=removalReadiness(tool,generation,identity);
+                    check();
+                    String op=ManagerSetup.newOperation();
+                    StoreLifecycleJournal.Pending intent=new StoreLifecycleJournal.Pending(op,"remove",ready.kit(),journal.read());
+                    lifecycleJournal.begin(identity,intent);
+                    StoreLifecycle.Result result=StoreLifecycle.execute(ssh,tool,"remove",op,ready.kit(),ready.kit(),
+                            InlineHu.this::show,InlineHu.this::recordLifecycle);
+                    check();
+                    finishLifecycle(identity,intent,result);
+                }
+                public void removeAgent()throws Exception{
+                    check();
+                    show("Stopping Bluetooth and removing the agent");
+                    InstalledAgentControl.execute(ssh,"remove");
+                    check();
+                    session.connectionRevision++;
+                    session.installedResult=false;session.alreadyInstalledResult=false;
+                }
+            },removeBluetooth);
+        },done);
+    }
+
     void removeStoreFiles(){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
         long generation=ssh.generation();
@@ -144,24 +210,26 @@ final class InlineHu {
         StoreLifecycle.RemovalCheck[] result={null};
         session.removalReadiness="";
         run("Checking store removal readiness",()->{
-            TransportProbeBinary.Verified lifecycle=lifecycleAsset();
-            result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
-            if(result[0].detail().startsWith("PM036: Store is loaded.")){
+            result[0]=removalReadiness(lifecycleAsset(),generation,target);
+            return null;
+        },()->lifecycle("remove",generation,target,SystemClock.elapsedRealtime()+60_000,result[0].kit()));
+    }
+    private StoreLifecycle.RemovalCheck removalReadiness(TransportProbeBinary.Verified lifecycle,long generation,String target)throws Exception{
+            StoreLifecycle.RemovalCheck ready=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
+            if(ready.detail().startsWith("PM036: Store is loaded.")){
                 if(generation!=ssh.generation() || !target.equals(target()))
                     throw new IOException("ENET changed before stopping Store.");
-                TransportProbeBinary.Verified unload=TransportProbeBinary.load(
-                        NativeRelease.open("store-unload/unload.bin"),NativeRelease.open("store-unload/metadata.properties"));
+                TransportProbeBinary.Verified unload=recoveryTool(R.raw.recovery_unload,R.raw.recovery_unload_meta);
                 StoreUnloadProbe.Result stopped=StoreUnloadProbe.collect(ssh,unload,ManagerSetup.newOperation(),this::show);
                 recordLifecycle(stopped.report());
                 if(!stopped.unmapped())throw new IOException(stopped.summary());
                 if(generation!=ssh.generation() || !target.equals(target()))
                     throw new IOException("ENET changed after stopping Store. Check the HU again.");
-                result[0]=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
+                ready=StoreLifecycle.checkRemoval(ssh,lifecycle,ManagerSetup.newOperation(),this::recordLifecycle);
             }
-            session.removalReadiness=result[0].detail();
-            if(!result[0].ready())throw new IOException(result[0].detail());
-            return null;
-        },()->lifecycle("remove",generation,target,SystemClock.elapsedRealtime()+60_000,result[0].kit()));
+            session.removalReadiness=ready.detail();
+            if(!ready.ready())throw new IOException(ready.detail());
+            return ready;
     }
     boolean checkPendingLifecycle(Runnable refresh){
         String target=target();
@@ -170,7 +238,9 @@ final class InlineHu {
         long generation=ssh.generation();
         run("Checking previous store action",()->{
             try{
-                StoreLifecycle.Result result=StoreLifecycle.checkReceipt(ssh,lifecycleAsset(),ManagerSetup.newOperation(),
+                TransportProbeBinary.Verified tool=pending.action().equals("remove")?
+                        recoveryTool(R.raw.recovery_lifecycle,R.raw.recovery_lifecycle_meta):lifecycleAsset();
+                StoreLifecycle.Result result=StoreLifecycle.checkReceipt(ssh,tool,ManagerSetup.newOperation(),
                         pending.action(),pending.operation(),pending.kit(),this::recordLifecycle);
                 if(generation!=ssh.generation()||!target.equals(target()))throw new IOException("ENET changed while checking the store action.");
                 finishLifecycle(target,pending,result);
@@ -183,6 +253,7 @@ final class InlineHu {
         return true;
     }
     private TransportProbeBinary.Verified lifecycleAsset()throws Exception{
+        if(NativeRelease.current()==null)return recoveryTool(R.raw.recovery_lifecycle,R.raw.recovery_lifecycle_meta);
         return TransportProbeBinary.load(NativeRelease.open("store-lifecycle/lifecycle.bin"),NativeRelease.open("store-lifecycle/metadata.properties"));
     }
     private void recordLifecycle(String detail){session.sessionLog.record("STORE LIFECYCLE","Store helper",detail);}
@@ -204,8 +275,9 @@ final class InlineHu {
         StoreOperationState original=journal.read();
         run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
             TransportProbeBinary.Verified binary=lifecycleAsset();
-            String kit;try(InputStream input=NativeRelease.open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
+            String kit;
             if(action.equals("remove") && !removalKit.isEmpty())kit=removalKit;
+            else try(InputStream input=NativeRelease.open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();
             StoreLifecycleJournal.Pending pending=new StoreLifecycleJournal.Pending(operation,action,kit,original);
             lifecycleJournal.begin(target,pending);
@@ -755,6 +827,27 @@ final class InlineHu {
         return s!=null && s.busy && s.actionLabel!=null && java.util.Set.of("Connecting over ENET","Identify vehicle",
                 "Connecting to vehicle","Find SSH","Connect to HU").contains(s.actionLabel);
     }
+    private static final java.util.concurrent.ScheduledExecutorService deadlines=
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"HU deadline");t.setDaemon(true);return t;});
+
+    private String bounded(String label,Callable<String> job)throws Exception{
+        if(!ssh.isEthernetConnection())return job.call();
+        long generation=ssh.generation();
+        int seconds=label.equals("Reading head unit details")?45:300;
+        java.util.concurrent.atomic.AtomicBoolean finished=new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.ScheduledFuture<?> timer=deadlines.schedule(()->{
+            if(finished.compareAndSet(false,true)){
+                synchronized(ssh){if(generation==ssh.generation())ssh.close();}
+            }
+        },seconds,TimeUnit.SECONDS);
+        try{return job.call();}
+        finally{
+            timer.cancel(false);
+            if(!finished.compareAndSet(false,true))
+                throw new IOException(label+" timed out. Reconnect ENET to check the HU. No command was repeated.");
+        }
+    }
+
     private void run(String label,Callable<String> job,Runnable onSuccess){
         if(session.busy||session.task.snapshot().busy()){show("An operation is running");return;}
         session.busy=true;session.actionLabel=label;
@@ -762,7 +855,7 @@ final class InlineHu {
         boolean link=connecting(session);
         int epoch=session.unlockGeneration;
         boolean started=session.task.start(label,()->{
-            try{String result=job.call();return link&&epoch!=session.unlockGeneration?"Connection cancelled":result;}
+            try{String result=bounded(label,job);return link&&epoch!=session.unlockGeneration?"Connection cancelled":result;}
             catch(Exception error){if(link&&epoch!=session.unlockGeneration)return "Connection cancelled";session.sessionLog.record("ERROR",label,error.getClass().getSimpleName()+": "+error.getMessage());throw error instanceof IOException?(IOException)error:new IOException(error.getMessage(),error);}
             finally{session.sessionLog.elapsed("ENET · "+label,start);}
         },()->{session.busy=false;session.unlocking=false;if(onSuccess!=null&&(!link||epoch==session.unlockGeneration))onSuccess.run();});

@@ -2,6 +2,12 @@
 
 ## Set up Store and Bluetooth together (0.3 beta)
 
+**Remove Store + Bluetooth** works over ENET without a selected release or Internet access. Park, return to a standard iDrive screen, connect ENET and confirm removal. The app checks files on the HU, unloads Store if needed, verifies removal and then asks the installed agent to revoke its startup entry and remove itself. If Store is already absent, the agent can be removed alone. Plugins and operation history remain.
+
+The removal tools accept a partial Store when its library and all remaining files match a known build. Unknown files, unresolved volume changes or an unconfirmed unload stop removal. If the HU disconnected, reconnect to the same vehicle and tap Remove again. Do not disconnect while files are being changed.
+
+**Manage Store + Bluetooth → Reinstall** clears verified Store files before applying the selected release. Bluetooth enrollment is retained. If the new installation fails after removal, run setup again. Separate controls are under **Component controls**.
+
 To switch versions, open **Store and agent releases** and tap the release you want, including a saved download. You can do this after an interrupted transfer. The app keeps your selection while checking the previous install. If the HU may already have applied an update, reconnect to the same vehicle for verification. A newer enrolled agent stays installed.
 
 With the vehicle parked, connect the owner phone over ENET. Open the HU management screen and select the top setup action. Choose a signed Store and agent release, grant Nearby devices access and review the versions. Turn on **Start both when the HU boots** if desired, then tap **Apply**. Existing mixed settings stay separate until you change the switch.

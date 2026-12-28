@@ -18,6 +18,7 @@ public final class CompanionScreen {
     private static final int INK=0xfff1f3f5,MUTED=0xffa7b1bb,ACCENT=0xff8cd7c5,BG=0xff101417,SURFACE=0xff1a2025,FIELD=0xff252d34,LINE=0xff354049,AMBER=0xffffcf93,DANGER=0xffffa9a3;
     public interface Listener {
         default void onSetup(){}
+        default void onRemoveKit(){}
         void onConnectHu();default void onSaveProxy(String host,String port,boolean enabled){}void onInstallStore();default void onReinstallStore(){}void onReviewOperation();void onStartInstalledStore();void onOpenTetherSettings();
         void onStoreAutostart(boolean enabled);void onRemoveStoreFiles();
         void onCheckBluetooth();default void onStopStore(){}default void onRestartStore(){}default void onManagePlugins(){}void onUpdateStore();
@@ -178,6 +179,12 @@ public final class CompanionScreen {
         setup=button("Set up Store + Bluetooth",true);
         setup.setOnClickListener(v->listener.onSetup());
         space(installPage,setup,16);
+        Button removeKit=button("Remove Store + Bluetooth",false);
+        danger(removeKit);
+        removeKit.setOnClickListener(v->listener.onRemoveKit());
+        space(installPage,removeKit,8);
+        Button controls=button("Component controls",false);
+        space(installPage,controls,8);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
         managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
         installKitState=text("Store components",13,MUTED);
@@ -246,6 +253,14 @@ public final class CompanionScreen {
             else if(enetConnected)listener.onStartAgent();
         });
         componentActions(installedService,startAgent,installAgent);
+        installation.setVisibility(View.GONE);
+        installedService.setVisibility(View.GONE);
+        controls.setOnClickListener(v->{
+            boolean open=installation.getVisibility()!=View.VISIBLE;
+            installation.setVisibility(open?View.VISIBLE:View.GONE);
+            installedService.setVisibility(open?View.VISIBLE:View.GONE);
+            controls.setText(open?"Hide component controls":"Component controls");
+        });
         space(installPage,pluginsButton,8);
         animateChanges(installation);animateChanges(installedService);
 
@@ -1097,7 +1112,7 @@ public final class CompanionScreen {
                 agentAbsent&&!storePresent?"Install Store + Bluetooth":
                 agentAbsent||!storePresent?"Finish setup":
                 agentCurrent&&installed&&(agentPid==0||!storeRunning)?"Start Store + Bluetooth":
-                agentCurrent&&installed?"Startup settings":"Set up Store + Bluetooth");
+                agentCurrent&&installed?"Manage Store + Bluetooth":"Set up Store + Bluetooth");
         setup.setEnabled(!busy && (enetConnected || !reviewRequired&&agentPresent&&storePresent));
         installStore.setEnabled(!busy && (fetchStore || installAvailable && !installed && (!storeNewer || reviewRequired)));
         String installNote=reviewRequired||!installAvailable?"":!enetConnected&&storePresent&&!storeRunning?"Connect via ENET to start.":"";
@@ -1112,7 +1127,7 @@ public final class CompanionScreen {
                 (enetConnected?!installedStoreVersion.isEmpty():connected && agentRestartCapable && !storeOnly);
         startStore.setText(storeRunning?"Restart":"Start");
         startStore.setEnabled(!busy&&(restart || enetConnected&&manualStartAllowed&&!absent&&!storeUnknown&&!storeRunning&&!storeNewer));
-        storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&huLinked()&&(storePresent||installed)&&!absent);
+        storeAutostart.setEnabled(!busy&&huLinked()&&storeAutostartKnown&&!absent);removeStoreFiles.setEnabled(!busy&&(enetConnected||connected&&storePresent));
         advancedToggle.setEnabled(!busy);
         addPackage.setEnabled(!busy);
         pluginsButton.setVisibility(huLinked()?View.VISIBLE:View.GONE);
@@ -1129,7 +1144,7 @@ public final class CompanionScreen {
                 !agentNewer && !(agentCurrent&&enrolled)));
         agentAutostart.setVisibility(!storeOnly&&enetConnected&&agentPresent&&agentAutostartKnown?View.VISIBLE:View.GONE);
         agentAutostart.setEnabled(!busy&&!storeOnly&&enetConnected&&agentAutostartKnown);
-        removeAgent.setEnabled(!busy && enetConnected && agentPresent);
+        removeAgent.setEnabled(!busy && enetConnected);
         installAgent.setVisibility(fetchAgent||huLinked()&&!storeOnly&&!agentNewer&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
         startStore.setVisibility(restart || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);

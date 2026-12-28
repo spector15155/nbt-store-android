@@ -26,6 +26,10 @@ public class LifecycleDriver {
    rejected(frame("enable","complete",installed),"enable");
   }
   String valid=frame("remove","complete",KIT);
+  String partial=frame("remove","removed_partial_kit",KIT).replace("files_removed=9","files_removed=7");
+  ok(StoreLifecycle.parse(partial,"remove",OP,KIT).kit().equals(KIT));
+  rejected(partial.replace("files_removed=7","files_removed=0"),"remove");
+  rejected(partial.replace("files_removed=7","files_removed=9"),"remove");
   for(String bad:new String[]{valid.replace(OP,"3".repeat(32)),valid.replace(KIT,"4".repeat(64)),valid.replace("files_removed=9","files_removed=8"),valid.replace("autostart=off","autostart=on"),valid.replace("status=complete","status=already_enabled"),valid.replace("remove-store","enable-store-autostart"),valid+"trailing\n"})rejected(bad,"remove");
   rejected(frame("enable","complete",StoreBaseline.HASHES.get("bootstrap.npm")),"enable");
   for(String action:new String[]{"remove","disable"})ok(StoreLifecycle.parse(frame(action,"complete",StoreBaseline.RECENT.get("bootstrap.npm")),action,OP,KIT).status().equals("complete"));

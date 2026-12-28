@@ -704,9 +704,25 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             toggle.setOnCheckedChangeListener((button,value)->changed[0]=true);
             boolean preserve=!info.storeAutostart().equals(info.agentAutostart()) || info.storeAutostart().equals("unknown");
             if(preserve)summary+="\nExisting settings are kept unless you change the switch.";
-            new StoreSheet(this).setTitle("Set up NBT Store").setMessage(summary).setView(toggle)
+            AlertDialog.Builder setupDialog=new StoreSheet(this).setTitle("Set up NBT Store").setMessage(summary).setView(toggle)
                 .setPositiveButton("Apply",(d,w)->begin.accept(preserve&&!changed[0]?null:Boolean.valueOf(toggle.isChecked())))
-                .setNegativeButton("Cancel",null).show();
+                .setNegativeButton("Cancel",null);
+            if(!info.storeAbsent() && (info.storeKit().equals(release.kit) || info.storeKit().isEmpty())){
+                setupDialog.setNeutralButton("Reinstall",(d,w)->{
+                    if(!sameSetup(wired,generation,release))return;
+                    boolean auto=toggle.isChecked();
+                    new StoreSheet(this).setTitle("Replace Store files?")
+                        .setMessage("Close Store in iDrive. Verified Store files will be removed before installation. If interrupted, run setup again. Plugins and Bluetooth enrollment are kept.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Reinstall",(dialog,which)->{
+                            if(!sameSetup(wired,generation,release))return;
+                            hu().removeKit(false,()->{
+                                if(sameSetup(wired,generation,release))
+                                    new SetupRun(wired,generation,release,new HuSetup(preserve&&!changed[0]?null:Boolean.valueOf(auto))).refresh();
+                            });
+                        }).show();
+                });
+            }
+            setupDialog.show();
         });
     }
 
@@ -765,7 +781,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 }
                 case AGENT_AUTO -> actions.agentControl(plan.auto?"enable":"disable",state->{session.agentState=state;refresh();});
                 case STORE_AUTO -> actions.storeAutostart(plan.auto);
-                case REVIEW -> screen.showMessage("Setup paused. Check versions and running status below. No automatic retry.");
+                case REVIEW -> screen.showMessage("Setup could not verify the next step. Open Component controls for status, or use Remove Store + Bluetooth over ENET.");
                 case READY -> {
                     screen.showMessage("Store and agent running. Autostart: Store "+info.storeAutostart()+", agent "+info.agentAutostart()+". Check Store in iDrive.");
                     if(listening){
@@ -932,6 +948,45 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(!state.storeAutostart().equals(enabled?"off":"on"))return;
         invalidateAutostartState();
         hu().storeAutostart(enabled);
+    }
+    @Override public void onRemoveKit(){
+        WorkbenchSession wired=EnetWorkspace.peek();
+        if(session.taskBusy || wired!=null && wired.busy){
+            String action=wired!=null&&wired.busy?wired.task.snapshot().label():session.task.snapshot().label();
+            new StoreSheet(this).setTitle("HU operation in progress")
+                .setMessage(action+". No removal has been sent. Wait for this step to finish, then tap Remove again.")
+                .setPositiveButton("OK",null).show();return;
+        }
+        if(wired==null || !EnetWorkspace.connected()){
+            new StoreSheet(this).setTitle("Connect ENET for removal")
+                .setMessage("Removal stops Bluetooth. Connect the Ethernet cable to the parked vehicle, connect to the HU and tap Remove again.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,w)->{
+                    if(!EnetWorkspace.connected() && hasEthernet())onConnectHu();
+                    else if(!EnetWorkspace.connected())screen.showMessage("Connect the Ethernet cable first.");
+                }).show();
+            return;
+        }
+        long generation=wired.ssh.generation();
+        String host=wired.ssh.verifiedFingerprint();
+        new StoreSheet(this).setTitle("Remove Store and Bluetooth?")
+            .setMessage("Return to a standard iDrive screen. Store will be unloaded, then the agent and its phone pairing will be removed. Plugins and operation history stay on the HU. Keep ENET connected.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+                if(wired!=EnetWorkspace.peek() || !EnetWorkspace.connected() || generation!=wired.ssh.generation()
+                        || session.taskBusy || wired.busy){screen.showMessage("Connection changed or busy. Tap Remove again.");return;}
+                hu().removeKit(true,()->postCurrent(current->{
+                    if(!host.isEmpty() && host.equals(current.prefs().getString("lease_host",""))){
+                        try{current.retireRemovedStoreReceipt(current.prefs().getString("lease_session",""));}
+                        catch(IOException error){current.showFailure(error.getMessage());}
+                        current.clearAgentEnrollment();
+                        current.prefs().edit().remove("lease_host").remove("store_only_session").apply();
+                    }
+                    session.agentState=null;
+                    session.wiredOverviewGeneration=generation;
+                    session.wiredOverview=new HuOverview("","unknown","Absent","unknown",false,true,0,"absent","unknown");
+                    session.lastObservedOverview=session.wiredOverview;
+                    current.renderSession();
+                }));
+            }).show();
     }
     @Override public void onRemoveStoreFiles(){
         if(session.taskBusy)return;
@@ -1356,7 +1411,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         enet.task.attach(session.enetOwner,snap->{
             enet.busy=snap.busy();if(!snap.busy())enet.unlocking=false;
             if(snap.failed())refreshFailed=true;
-            if(snap.busy()||!session.task.snapshot().busy())screen.setBusy(snap.busy(),snap.busy()?progressLabel(snap):"");
+            boolean removal=snap.label().equals("Removing Store and Bluetooth")||snap.label().equals("Preparing Store reinstall");
+            if(snap.busy()||!session.task.snapshot().busy())screen.setBusy(snap.busy(),snap.busy()?
+                    removal&&!snap.message().isEmpty()?snap.message():progressLabel(snap):"");
             if(!snap.busy() && snap.message()!=null&&!snap.message().isEmpty()){
                 if(snap.failed())showFailure(snap.message());else screen.showMessage(snap.message());
             }
@@ -1538,7 +1595,6 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.taskBusy||(enet!=null&&enet.busy))return;
         invalidateAutostartState();
         if(EnetWorkspace.connected()){
-            if(needRelease(CompanionActivity::onReadHuOverview))return;
             long generation=enet.ssh.generation();
             Runnable refresh=()->postCurrent(current->{
                 if(EnetWorkspace.peek()==enet && EnetWorkspace.connected() && generation==enet.ssh.generation())

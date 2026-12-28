@@ -2,9 +2,10 @@ plugins { id 'com.android.application' }
 android {
  namespace 'dev.nbt.workbench'
  compileSdk 35
- // Native files and their version-specific metadata are shipped in signed GitHub releases.
+ // Installation uses the selected release. Recovery tools ship offline in the APK.
  sourceSets.main.assets.srcDirs = []
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 166; versionName '0.3.0-beta.3'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/recoveryRes')
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 167; versionName '0.3.0-beta.4'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
  buildTypes {
      debug { versionNameSuffix '-dev' }
  }
@@ -15,3 +16,40 @@ dependencies {
  implementation 'com.github.mwiede:jsch:0.2.26'
  implementation 'com.squareup.okhttp3:okhttp:3.14.9'
 }
+
+def recoveryDir = layout.buildDirectory.dir('generated/recoveryRes/raw')
+def recoveryKit = rootProject.file('../nbt-store-manager/dist/v0.2.12/components.zip')
+def recoveryCache = rootProject.file('build/recovery-0.2.12.zip')
+def offlineBuild = gradle.startParameter.offline
+def recoverySha = 'b13f6043c329e6e804b084e96ecde8c8b1752a416b0febb44f884ee6e907420f'
+tasks.register('prepareRemovalTools') {
+    inputs.property('componentsSha256', recoverySha)
+    outputs.dir(recoveryDir)
+    doLast {
+        def zip = recoveryKit.isFile() ? recoveryKit : recoveryCache
+        if (!zip.isFile()) {
+            if (offlineBuild) throw new GradleException('Cache the signed 0.2.12 components.zip before building offline')
+            zip.parentFile.mkdirs()
+            def conn = new URI('https://github.com/spector15155/nbt-store-manager/releases/download/v0.2.12/components.zip').toURL().openConnection()
+            conn.connectTimeout = 15000
+            conn.readTimeout = 60000
+            def bytes = conn.inputStream.withCloseable { it.readNBytes(4855169) }
+            if (bytes.length != 4855168 || java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString() != recoverySha)
+                throw new GradleException('Unexpected recovery download')
+            zip.bytes = bytes
+        }
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(zip.bytes).encodeHex().toString() != recoverySha)
+            throw new GradleException('Recovery kit checksum mismatch')
+        def raw = recoveryDir.get().asFile
+        raw.mkdirs()
+        new java.util.zip.ZipFile(zip).withCloseable { archive ->
+            ['lifecycle','unload'].each { name ->
+                ["${name}.bin":"recovery_${name}.dat", 'metadata.properties':"recovery_${name}_meta.txt"].each { src,dest ->
+                    def entry = archive.getEntry("store-${name}/${src}")
+                    new File(raw,dest).bytes = archive.getInputStream(entry).withCloseable { it.bytes }
+                }
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'prepareRemovalTools' }

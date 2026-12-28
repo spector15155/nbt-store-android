@@ -47,6 +47,17 @@ final class StatusText {
     static String summary(String message,boolean failure){
         String text=message.strip();
         String lower=text.toLowerCase(Locale.ROOT);
+        if(lower.contains("store is absent. bluetooth removal unconfirmed"))
+            return "Store is absent. Reconnect ENET and tap Remove again to finish removing Bluetooth.";
+        if(lower.contains("could not confirm that the store is unloaded") || lower.contains("remains mapped")
+                || lower.contains("live unload is unconfirmed") || lower.contains("live unload stopped"))
+            return "Store unload unconfirmed. Restart the HU normally, leave Store closed and retry Remove.";
+        if(lower.contains("unexpected files in the store folder") || lower.contains("unexpected file in the agent directory"))
+            return "Unrecognized files were kept. Check the removal log in Tools.";
+        if(lower.contains("store does not match a pinned") || lower.contains("unsafe store file"))
+            return "Store files could not be verified. No unrecognized files were deleted.";
+        if(lower.contains("timed out. reconnect enet"))
+            return "HU timeout. Reconnect ENET and check the result before retrying.";
         int conflict=text.indexOf("serialServices conflict: ");
         if(conflict>=0){
             String service=text.substring(conflict+"serialServices conflict: ".length()).split("[\\r\\n]",2)[0];
