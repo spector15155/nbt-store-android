@@ -55,6 +55,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.sessionLog=SessionLog.open(getFilesDir(),appVersion());
         if(session.catalog==null)session.catalog=new CatalogRepository();
         session.selectedAddress=getPreferences(MODE_PRIVATE).getString("selected_hu_address",null);
+        PendingReceipt.migrate(prefs());
         if(!reattached)loadLease();
         screen=new CompanionScreen(this,this);
         screen.setUnstable(unstable());
@@ -350,7 +351,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.taskBusy||session.task.snapshot().busy()||session.catalogBusy||(wired!=null&&wired.busy)){
             screen.showMessage("Wait for the current task to finish.");return true;
         }
-        if(pendingInstall()){
+        if(pendingInstall() || PendingReceipt.hasPendingPlugin(prefs())){
             screen.showMessage("Finish the pending installation before removing downloads.");return true;
         }
         return false;
@@ -829,14 +830,19 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         PendingReceipt receipt=PendingReceipt.read(prefs());
         StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
         StoreOperationState previous=journal.read();
-        if(receipt!=null && !"COMPLETE".equals(receipt.phase) && !pendingStore(receipt)){
-            screen.showMessage("A plugin installation is pending. Reconnect to check its result.");return true;
-        }
         if(replaceableStoreUpload(receipt)){
             if(!retireUpload(receipt)){screen.showMessage("Could not save the selected version. Try again.");return true;}
             return false;
         }
         if(!previous.blocksInstall() || !StoreReviewTarget.identified(previous)){
+            // The journal and Bluetooth receipt are separate durable writes. A process
+            // exit between them can leave an acknowledged install marked COMMIT_SENT.
+            if(receipt!=null && session.lease!=null && previous.phase==StoreOperationState.Phase.COMPLETE
+                    && previous.target.equals("BT:"+session.lease.serverCertificateSha256())
+                    && receipt.matchesStoreCommit(session.lease.session(),previous.operation)){
+                if(receipt.withQuery("complete",Instant.now().toString()).save(prefs()))return false;
+                screen.showMessage("Could not save the confirmed Store result.");return true;
+            }
             screen.showMessage("Reconnect to the original HU to check the previous installation.");return true;
         }
         long generation=wired.ssh.generation();
@@ -849,8 +855,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(previous.target.startsWith("BT:")){
             if(session.lease==null || !previous.target.equals("BT:"+session.lease.serverCertificateSha256())
                     || !wired.ssh.verifiedFingerprint().equals(prefs().getString("lease_host",""))
-                    || !pendingStore(receipt) || receipt.offer==null || !"COMMIT_SENT".equals(receipt.phase)
-                    || !receipt.leaseSession.equals(session.lease.session()) || !previous.operation.equals(receipt.offer.operation())){
+                    || pendingStore(receipt) && !receipt.matchesStoreCommit(session.lease.session(),previous.operation)){
                 screen.showMessage("Reconnect to the original Bluetooth agent to check the last install.");return true;
             }
         }else if(pendingStore(receipt) || !StoreReviewTarget.canAssociate(previous,target,false)){
@@ -1940,13 +1945,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private String queryUncertainOperation(BluetoothCompanion connection) {
-        PendingReceipt receipt=PendingReceipt.read(prefs());
+        return queryUncertainOperation(connection,PendingReceipt.read(prefs()));
+    }
+
+    private String queryUncertainOperation(BluetoothCompanion connection,PendingReceipt receipt) {
         if(receipt==null||receipt.phase.equals("COMPLETE"))return "";
         if(receipt.offer==null)return "A saved operation receipt is malformed. It cannot be replayed or queried; inspect the session log before another update.";
         if(session.lease==null||!receipt.leaseSession.equals(session.lease.session())) return "Previous operation belongs to another Bluetooth agent. No query or replay was attempted; inspect the phone receipt and HU state over ENET.";
         try {
-            StoreOperationJournal storeJournal=new StoreOperationJournal(getApplicationContext());
-            StoreOperationState prior=storeJournal.read();
+            StoreOperationJournal storeJournal="store".equals(receipt.offer.kind())?new StoreOperationJournal(getApplicationContext()):null;
+            StoreOperationState prior=storeJournal==null?StoreOperationState.none():storeJournal.read();
             if("COMMIT_SENT".equals(receipt.phase) && "store".equals(receipt.offer.kind()) &&
                     prior.operation.equals(receipt.offer.operation()) && prior.target.equals("BT:"+session.lease.serverCertificateSha256())){
                 CompanionClient.Status live=connection.call(()->connection.client().status(),15000);
@@ -1963,7 +1971,11 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             if(retireUnstartedStore(connection,receipt,result))
                 return "Store files unchanged. Update the agent first, then retry Store.";
             PendingReceipt queried=receipt.withQuery(result,Instant.now().toString());
-            if(queried.phase.equals("COMPLETE")){StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());StoreOperationState s=journal.read();if(s.operation.equals(receipt.offer.operation())&&s.target.equals("BT:"+session.lease.serverCertificateSha256()))journal.save(s.with(StoreOperationState.Phase.COMPLETE));}
+            if(storeJournal!=null && queried.phase.equals("COMPLETE")){
+                StoreOperationState s=storeJournal.read();
+                if(s.operation.equals(receipt.offer.operation())&&s.target.equals("BT:"+session.lease.serverCertificateSha256()))
+                    storeJournal.save(s.with(StoreOperationState.Phase.COMPLETE));
+            }
             if(!queried.save(prefs()))return "State queried but the phone receipt update failed; no operation was replayed.";
             if("nbtpkg".equals(receipt.offer.kind()) && CompanionReceiptState.serialConflict(result))
                 return "Package not installed. "+result.substring(result.indexOf("serialServices")).trim()+". Retry Install after updating the agent.";
@@ -2037,7 +2049,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.catalogLink=link;
             }
             DownloadStorage.remember(prefs(),selected,install,existed);
-            if(install&&!pendingInstall()){
+            if(install && !PendingReceipt.hasPendingPlugin(prefs())){
                 for(String digest:DownloadStorage.prune(this,prefs(),selected.id,selected.assetDigest))forgetDownload(digest);
             }
             session.downloads.put(selected.key(),selected.version);
@@ -2071,23 +2083,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             return;
         }
         if(pkg.size>CompanionProtocol.MAX_ARCHIVE){screen.showMessage("This package exceeds the Bluetooth offer limit.");return;}
-        if(new StoreOperationJournal(getApplicationContext()).read().blocksInstall()){
-            runWorker("Checking installed Store",()->{
-                CompanionClient.Status live=connection.call(()->connection.client().status(),15000);
-                reconcileInstalledStore(connection,live);
-                if(connection!=session.bluetooth || !connection.isConnected())throw new IOException("Reconnect and select Install again.");
-                StoreOperationState remaining=new StoreOperationJournal(getApplicationContext()).read();
-                if(remaining.blocksInstall()){
-                    session.sessionLog.record("STORE","Package installation paused",remaining.operation+" "+remaining.phase);
-                    throw new IOException("Could not verify the previous Store installation. Open Manage HU and select Store > Install / update on the original connection.");
-                }
-                session.catalogLink=connection;
-                session.catalogInstall=pkg;
-                return null;
-            },null);
-            return;
-        }
-        PendingReceipt old=PendingReceipt.read(prefs());
+        String leaseId=session.lease.session();
+        PendingReceipt old=PendingReceipt.plugin(prefs(),leaseId,pkg.manifest.id);
+        if(old!=null && old.offer==null){screen.showMessage("Cannot read the last operation for this plugin.");return;}
         if(old!=null&&!old.phase.equals("COMPLETE")&&old.offer!=null&&old.offer.kind().equals("nbtpkg")){
             if(!Objects.equals(old.leaseSession,session.lease.session())){screen.showMessage("A previous nbtpkg operation belongs to another Bluetooth agent.");return;}
             if(CompanionReceiptState.canResumeTransfer(old.phase)&&!old.phase.equals("TRANSFERRED")&&old.offer.digest().equals(pkg.sha256)&&old.offer.size()==pkg.size){
@@ -2095,10 +2093,9 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             }
             if(old.phase.equals("TRANSFERRED")&&old.offer.digest().equals(pkg.sha256)){runWorker("Installing package",()->commitNbtpkg(connection,old.offer),null);return;}
             if(!CompanionReceiptState.canResumeTransfer(old.phase)){
-                runWorker("Checking previous package",()->queryUncertainOperation(connection),null);return;
+                runWorker("Checking previous package",()->queryUncertainOperation(connection,old),null);return;
             }
         }
-        if(old!=null&&!old.phase.equals("COMPLETE") && (old.offer==null || old.offer.kind().equals("store") && (!CompanionReceiptState.canResumeTransfer(old.phase) || !old.leaseSession.equals(session.lease.session())))){screen.showMessage("A store Bluetooth operation is unresolved. Finish or query it first.");return;}
         CompanionClient.Offer offer;
         try{offer=new CompanionClient.Offer(ManagerSetup.newOperation(),pkg.sha256,(int)pkg.size,"nbtpkg",pkg.manifest.id,pkg.manifest.version);}
         catch(IllegalArgumentException e){screen.showMessage("This package cannot be offered: "+safeMessage(e));return;}
@@ -2115,7 +2112,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Install",(d,w)->{
                     if(session.taskBusy||connection!=session.bluetooth||!connection.isConnected()||session.lease==null||session.lease.expired()||
-                            !PendingReceipt.sameState(old,PendingReceipt.read(prefs()))){screen.showMessage("Connection or installation changed. Try again.");return;}
+                            !leaseId.equals(session.lease.session()) ||
+                            !PendingReceipt.sameState(old,PendingReceipt.plugin(prefs(),leaseId,offer.app()))){screen.showMessage("Connection or installation changed. Try again.");return;}
                     PendingReceipt receipt=new PendingReceipt(offer,"TRANSFER_INTENT","",Instant.now().toString(),"",session.lease.session());
                     if(!receipt.save(prefs())){screen.showMessage("Phone could not save the operation receipt. Nothing was sent.");return;}
                     startNbtpkgTransfer(connection,offer,pkg);
@@ -2141,7 +2139,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(connection!=session.bluetooth||!connection.isConnected()||session.lease==null||session.lease.expired())
             throw new IOException("Bluetooth changed before installation. Reconnect and tap Install again.");
         String sessionId=session.lease.session();
-        PendingReceipt prior=PendingReceipt.read(prefs());
+        PendingReceipt prior=PendingReceipt.plugin(prefs(),sessionId,offer.app());
         if(prior==null||!offer.equals(prior.offer)||!"TRANSFERRED".equals(prior.phase)||!sessionId.equals(prior.leaseSession))
             throw new IOException("Package or connection changed. No install command was sent.");
         PendingReceipt sent=new PendingReceipt(offer,"COMMIT_SENT","",Instant.now().toString(),"",sessionId);
@@ -2150,7 +2148,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         String reply;
         try{reply=connection.call(()->connection.client().commit(offer),180000);}
         catch(CompanionClient.ReplyException refused){
-            if(CompanionReceiptState.serialConflict(refused.getMessage()) && PendingReceipt.sameState(sent,PendingReceipt.read(prefs()))){
+            if(CompanionReceiptState.serialConflict(refused.getMessage()) && PendingReceipt.sameState(sent,PendingReceipt.plugin(prefs(),sessionId,offer.app()))){
                 if(!sent.withQuery(refused.getMessage(),Instant.now().toString()).save(prefs()))
                     throw new IOException("Could not save package rejection.",refused);
                 throw new IOException("Package not installed. "+refused.getMessage(),refused);
@@ -2231,7 +2229,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(session.storeArchive==null||session.storeBundle==null) { screen.showMessage("Choose and verify the downloaded store kit or a local store ZIP first."); return; }
         if(connection==null||!connection.isConnected()||observed==null) { screen.showMessage("Connect to the enrolled HU before offering a store kit."); return; }
         PendingReceipt old=PendingReceipt.read(prefs());
-        boolean resume=old!=null&&!old.phase.equals("COMPLETE") && !(old.offer!=null && old.offer.kind().equals("nbtpkg") && session.lease!=null && old.leaseSession.equals(session.lease.session()) && CompanionReceiptState.canResumeTransfer(old.phase));
+        boolean resume=pendingStore(old);
         if(resume && (old.offer==null || !old.offer.kind().equals("store") ||
                 session.lease==null || !old.leaseSession.equals(session.lease.session()))){
             screen.showMessage("Check the previous operation on its original connection.");
@@ -2918,32 +2916,4 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);if(screen!=null)state.putInt("store_tab",screen.selectedTab());state.putBundle("navigation",screen.saveNavigation());if(session.deferredArchive!=null){state.putString("store_archive_path",session.deferredArchive);state.putBoolean("local_store",true);}else if(session.storeArchive!=null){state.putString("store_archive_path",session.storeArchive.getAbsolutePath());state.putBoolean("local_store",session.storeVersion!=null&&session.storeVersion.startsWith("local-"));}}
     @Override public void onBackPressed(){if(screen!=null&&screen.handleBack())return;if(session.taskBusy){screen.showMessage("An operation is running. Keep the app open until it finishes.");return;}super.onBackPressed();}
 
-    private static final class PendingReceipt {
-        final CompanionClient.Offer offer; final String phase,reply,updated,query,leaseSession;
-        PendingReceipt(CompanionClient.Offer offer,String phase,String reply,String updated,String query,String leaseSession) { this.offer=offer;this.phase=phase;this.reply=reply;this.updated=updated;this.query=query;this.leaseSession=leaseSession; }
-        static PendingReceipt read(SharedPreferences p) {
-            String operation=p.getString("receipt_operation",null); if(operation==null)return null;
-            try {
-                CompanionClient.Offer offer=new CompanionClient.Offer(operation,p.getString("receipt_digest",""),p.getInt("receipt_size",0),
-                        p.getString("receipt_kind",""),p.getString("receipt_app",""),p.getString("receipt_version",""));
-                String reply=p.getString("receipt_reply","");
-                if("nbtpkg".equals(offer.kind()) && CompanionReceiptState.serialConflict(reply))return null;
-                return new PendingReceipt(offer,p.getString("receipt_phase","UNKNOWN"),reply,p.getString("receipt_updated",""),p.getString("receipt_query",""),p.getString("receipt_session",""));
-            } catch(Exception e) { return new PendingReceipt(null,"CORRUPT","","","",""); }
-        }
-        static boolean sameState(PendingReceipt left,PendingReceipt right){
-            return left==right || left!=null && right!=null && Objects.equals(left.offer,right.offer)
-                    && left.phase.equals(right.phase) && left.leaseSession.equals(right.leaseSession);
-        }
-        PendingReceipt withQuery(String response,String at) {
-            String next=CompanionReceiptState.afterQuery(phase,response);
-            return new PendingReceipt(offer,next,response==null?"":response,at,response==null?"":response,leaseSession);
-        }
-        boolean save(SharedPreferences prefs) {
-            if(offer==null)return false;
-            return prefs.edit().putString("receipt_operation",offer.operation()).putString("receipt_digest",offer.digest()).putInt("receipt_size",offer.size())
-                    .putString("receipt_kind",offer.kind()).putString("receipt_app",offer.app()).putString("receipt_version",offer.version())
-                    .putString("receipt_phase",phase).putString("receipt_reply",reply).putString("receipt_updated",updated).putString("receipt_query",query).putString("receipt_session",leaseSession).commit();
-        }
-    }
 }
