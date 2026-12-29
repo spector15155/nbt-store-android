@@ -17,7 +17,7 @@ public final class SystemPackageSmoke {
         File dir=new File(args[1]);
         if(args.length>2){
             NativeRelease next=NativeRelease.restore(dir);
-            check(next.independent && next.store.equals("0.1.27-dev"));
+            check(next.independent && next.store.equals("0.1.28-dev"));
             System.out.println("Cold restore passed");
             return;
         }
