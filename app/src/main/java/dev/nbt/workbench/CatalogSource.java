@@ -5,6 +5,9 @@ import java.util.*;
 import org.json.*;
 
 final class CatalogSource {
+    static final String HMI="spector15155/nbt-store-hmi";
+    static CatalogSource hmi(){return new CatalogSource("NBT Store",HMI,true,true);}
+    boolean isHmi(){return location.equalsIgnoreCase(HMI);}
     static final String STORE="spector15155/nbt-store-plugins";
     static final String AA="Sq00ky/Supra-iDrive6-Android-Auto";
     final String name, location;
@@ -43,6 +46,7 @@ final class CatalogSource {
         }catch(JSONException|IllegalArgumentException ignored){out.clear();}
         out.add(new CatalogSource("Android Auto",AA,true,false));
         out.add(new CatalogSource("NBT Store plugins",STORE,true,false));
+        out.add(hmi());
         return out;
     }
 

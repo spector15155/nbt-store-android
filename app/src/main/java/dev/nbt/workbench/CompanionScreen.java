@@ -44,7 +44,7 @@ public final class CompanionScreen {
     private final LinearLayout root,installPage,labPage,debugPage;
     private final RefreshScroll storeScroll,installScroll;
     private final ScrollView labScroll,debugScroll;
-    private final TextView title,subtitle,agentState,installKitState,messageText,enetLine;
+    private final TextView title,subtitle,agentState,messageText,enetLine;
     private final ProgressBar progress;
     private final EditText search;
     private final LinearLayout store,details,searchBox;
@@ -68,7 +68,7 @@ public final class CompanionScreen {
     private final Switch androidChannel,pluginChannel;
     private final Button androidCheck,androidInstall;
     private final TextView sshLine,bluetoothLine,bluetoothStage,managerInstalled,agentVersion,operationState;
-    private final Button kitMenu,chooseHeadUnit,addPackage;
+    private final Button chooseHeadUnit,addPackage;
     private final TextView removalReadiness;
     private String installedStoreVersion="";
     private boolean supportsAgentUpdate;
@@ -82,13 +82,13 @@ public final class CompanionScreen {
     private boolean reviewOverBluetooth;
     private boolean storeAutostartKnown,agentAutostartKnown;
     private String enetLabel="ENET not connected";
-    private final Button getLatest,downloadRelease;
+    private final Button chooseComponent;
+    private boolean storeSource=true;
     private final Button storeTab,installTab,labTab,debugTab,tetherSettings,connectHu,installStore,startStore,advancedToggle,checkBluetooth,pluginsButton,logButton;
     private String proxyAddress="",proxyNumber="";
     private boolean proxyEnabled;
     private boolean manualStartAllowed=true,agentRestartCapable,storeRestartCapable;
     private final TextView storeSummary,agentSummary;
-    private final LinearLayout releaseSettings;
     private Dialog componentDialog;
     private String renderedNote="";
     private String localPackageSummary="";
@@ -187,15 +187,11 @@ public final class CompanionScreen {
         space(installPage,removeKit,8);
         Button controls=button("Core settings",false);
         space(installPage,controls,8);
-        Button chooseComponent=button("Core versions",false);
+        chooseComponent=button("Choose Core version",false);
         chooseComponent.setOnClickListener(v->{if(!busy)listener.onCoreVersions();});
         space(installPage,chooseComponent,8);
         LinearLayout installation=flatSection(installPage,"NBT Store",StoreIcon.STORE);
         managerInstalled=text("Version unknown",14,MUTED);storeSummary=componentHeader(installation,false);
-        installKitState=text("Store components",13,MUTED);
-        getLatest=button("Download components",false);
-        getLatest.setOnClickListener(v->{dismissComponent();listener.onDownloadRelease();});
-        getLatest.setVisibility(View.GONE);
         installStore=button("Install / update store",true);installStore.setOnClickListener(v->requestStoreInstall());
         installHint=text("Connect to the HU to install or update the store.",13,MUTED);space(installation,installHint,8);
         startStore=button("Start",false);startStore.setOnClickListener(v->{if(storeRunning)listener.onRestartStore();else if(enetConnected)listener.onStartInstalledStore();});
@@ -290,35 +286,10 @@ public final class CompanionScreen {
         androidInstall.setVisibility(View.GONE);
         androidInstall.setOnClickListener(v->listener.onAndroidInstall());
         space(phone,androidInstall,8);
-        Button releasesButton=button("Store and agent releases",false);
-        releasesButton.setOnClickListener(v->openComponent(null));
-        space(installPage,releasesButton,20);
-        releaseSettings=column();
-        LinearLayout updates=releaseSettings;
-        LinearLayout kit=row();kit.setGravity(Gravity.CENTER_VERTICAL);
-        kit.addView(installKitState,new LinearLayout.LayoutParams(0,-2,1));
-        kitMenu=button("\u22ee",false);kitMenu.setTextSize(21);kitMenu.setContentDescription("Manage downloads");
-        kitMenu.setBackground(interactive(BG,10));
-        kit.addView(kitMenu,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        updates.addView(kit);
         unstable=autostartCheck("Include unstable releases",listener::onUnstable);
         unstable.setText("Include unstable releases");
         space(installPage,unstable,4);
         kitNotice=text("",13,MUTED);kitNotice.setVisibility(View.GONE);space(installPage,kitNotice,4);
-        space(installPage,getLatest,6);
-        downloadRelease=button("Choose version",false);
-        downloadRelease.setOnClickListener(v->{dismissComponent();listener.onVersions();});
-        space(updates,downloadRelease,6);
-        kitMenu.setOnClickListener(v->{
-            PopupMenu popup=new PopupMenu(activity,v);
-            popup.getMenu().add("Refresh").setOnMenuItemClickListener(item->{listener.onRefreshComponents();return true;});
-            if(enetConnected){
-                popup.getMenu().add("Check installed store").setOnMenuItemClickListener(item->{listener.onCheckStore();return true;});
-                popup.getMenu().add("Last operation status").setOnMenuItemClickListener(item->{listener.onOperationStatus();return true;});
-            }
-            popup.show();
-        });
-        animateChanges(updates);
         LinearLayout storage=flatSection(debugPage,"Storage",StoreIcon.DOWNLOAD);
         Button files=button("Manage downloads",false);
         files.setOnClickListener(v->listener.onStorage());space(storage,files,8);
@@ -459,6 +430,8 @@ public final class CompanionScreen {
     }
 
     void setPluginChannel(List<CatalogSource> sources){
+        storeSource=sources.stream().anyMatch(s->s.enabled && s.isHmi());
+        renderRows();
         boolean all=CatalogSource.allUnstable(sources);
         boolean mixed=!all && sources.stream().anyMatch(s->s.unstable);
         pluginChannel.setText(mixed?"Unstable releases \u00b7 Some repositories":"Include unstable releases");
@@ -470,20 +443,14 @@ public final class CompanionScreen {
     public void setKitNotice(String message){
         kitNotice.setText(message);
         kitNotice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE);
-        if(!message.isEmpty()){
-            getLatest.setVisibility(View.GONE);
-        }
     }
     public void setLatest(NativeRelease latest,boolean standardKit){
         NativeRelease current=NativeRelease.current();
-        boolean switchBack=current!=null && current.preview && !unstable.isChecked();
-        boolean available=latest!=null && (latest.newerThan(current) || switchBack && !latest.preview && !latest.version.equals(current.version));
-        getLatest.setVisibility(available&&kitNotice.getVisibility()!=View.VISIBLE?View.VISIBLE:View.GONE);
         if(!huLinked() && latest!=null){
             managerInstalled.setText("Available "+latest.store);
             agentVersion.setText("Available "+latest.agent);
         }
-        if(available)getLatest.setText("Download "+(latest.preview?"pre-release ":"release ")+latest.version);
+
         boolean remote=standardKit && connected && !enetConnected && !reviewRequired &&
                 latest!=null && latest.newerThan(current) && (!latest.preview || unstable.isChecked());
         // Keep a selected offline upgrade usable. Offer a newer channel release if the
@@ -497,7 +464,10 @@ public final class CompanionScreen {
         if(upgradeAgent)agentSummary.setText(observedAgent+" \u2192 "+latest.agent);
         updateEnabled();
     }
-    public void setStoreKit(String summary){installKitState.setText(summary);}
+    public void setStoreKit(String summary){
+        NativeRelease current=NativeRelease.current();
+        chooseComponent.setText(current==null?"Choose Core version":"Core version   "+current.agent+"   \u25be");
+    }
     public void setLinkDetails(String ethernet,String ssh,String bluetooth){
         if(!ethernet.contentEquals(enetLine.getText()))enetLine.setText(ethernet);
         if(!ssh.contentEquals(sshLine.getText()))sshLine.setText(ssh);
@@ -708,7 +678,7 @@ public final class CompanionScreen {
     private void collectRows(List<CatalogRow> rows){
         if(detailId!=null)renderDetails();
         NativeRelease selected=NativeRelease.current();
-        boolean storeUpdate=storePresent && selected!=null && HuOverview.compare(observedStore,selected.store)==HuOverview.Version.OLDER;
+        boolean storeUpdate=storeSource && storePresent && selected!=null && HuOverview.compare(observedStore,selected.store)==HuOverview.Version.OLDER;
         int updates=storeUpdate?1:0;
         Set<String> seen=new HashSet<>();
         if(snapshot)for(CatalogRelease r:releases)if(seen.add(r.id)&&updateAvailable(installed.get(r.huId),r.version))updates++;
@@ -721,7 +691,7 @@ public final class CompanionScreen {
             item.setTextColor(i==filter?ACCENT:MUTED);item.setSelected(i==filter);
         }
         paintedFilter=filter;
-        boolean showStore=(filter==0 || filter==1&&storePresent || filter==2&&storeUpdate)
+        boolean showStore=storeSource && (filter==0 || filter==1&&storePresent || filter==2&&storeUpdate)
                 && "idrive store nbt-store-hmi".contains(query);
         if(showStore)rows.add(new CatalogRow("system:store",null,"iDrive Store",
                 storePresent?observedStore:selected==null?"Offline":selected.store,
@@ -783,9 +753,9 @@ public final class CompanionScreen {
     }
 
     private View appIcon(CatalogRelease r,int size){
-        if(!r.icon.isEmpty() || r.id.equals(CatalogRelease.AA_ID)){
-            ImageView image=icon(r.id.equals(CatalogRelease.AA_ID)?StoreIcon.CAR:StoreIcon.STORE,ACCENT,24);
-            applyCatalogIcon(image,r);
+        if(r==null || !r.icon.isEmpty() || r.id.equals(CatalogRelease.AA_ID)){
+            ImageView image=icon(r!=null && r.id.equals(CatalogRelease.AA_ID)?StoreIcon.CAR:StoreIcon.STORE,ACCENT,24);
+            if(r!=null)applyCatalogIcon(image,r);
             int pad=dp(size/5);image.setPadding(pad,pad,pad,pad);image.setBackground(shape(0xff203d38,12));
             return image;
         }
@@ -863,43 +833,36 @@ public final class CompanionScreen {
         }
         void bind(CatalogRow item){
             CatalogRelease r=item.release;
-            if(item.key.equals("system:store")){
-                iconSource=null;badge.removeAllViews();badge.setVisibility(View.VISIBLE);
-                badge.addView(icon(StoreIcon.STORE,ACCENT,32),new FrameLayout.LayoutParams(-1,-1));
-                name.setText(item.name);version.setText(item.value+"  /  nbt-store-hmi");
-                version.setTextColor(MUTED);action.setText(item.action);action.setEnabled(item.enabled);
-                action.setTextColor(item.enabled?ACCENT:MUTED);
-                action.setContentDescription(item.action+" iDrive Store");
-                line.setOnClickListener(v->openComponent(false));
-                action.setOnClickListener(v->{
-                    if(busy)return;
-                    if(item.action.equals("Manage") || !huLinked())openComponent(false);
-                    else if(enetConnected)listener.onInstallStore();else listener.onUpdateStore();
-                });
-                return;
-            }
-            if(iconSource!=r){
+            boolean store=item.key.equals("system:store");
+            if(iconSource!=r || r==null){
                 badge.removeAllViews();
-                if(r!=null)badge.addView(appIcon(r,46),new FrameLayout.LayoutParams(-1,-1));
+                if(r!=null || store)badge.addView(appIcon(r,46),new FrameLayout.LayoutParams(-1,-1));
                 iconSource=r;
             }
-            badge.setVisibility(r==null?View.GONE:View.VISIBLE);
+            badge.setVisibility(r!=null || store?View.VISIBLE:View.GONE);
             name.setText(item.name);
             String current=item.value;
-            boolean newer=r!=null&&updateAvailable(current,r.version);
-            String label=current==null?r.version:newer?current+" \u2192 "+r.version:
+            boolean newer=store?"Update".equals(item.action):r!=null&&updateAvailable(current,r.version);
+            String label=store?current+(storePresent?" \u00b7 Installed":"")+" \u00b7 Official":
+                    current==null?r.version:newer?current+" \u2192 "+r.version:
                     "unknown".equals(current)?"Installed":current+" \u00b7 Installed";
             version.setText(label+(r!=null&&r.prerelease?" \u00b7 Beta":""));
-            version.setTextColor(newer?ACCENT:MUTED);
+            version.setTextColor(newer||store?ACCENT:MUTED);
             action.setText(item.action);action.setEnabled(item.enabled);
             action.setTextColor(item.enabled?ACCENT:MUTED);
             action.setContentDescription(item.action+" "+item.name);
             line.setOnClickListener(v->{
-                if(r!=null)appDetails(r);
+                if(store)openComponent(false);
+                else if(r!=null)appDetails(r);
                 else{detailId=item.key;renderDetails();select(0);detailScroll.scrollTo(0,0);}
             });
             action.setOnClickListener(v->{
                 if(busy)return;
+                if(store){
+                    if(item.action.equals("Manage") || !huLinked())openComponent(false);
+                    else if(enetConnected)listener.onInstallStore();else listener.onUpdateStore();
+                    return;
+                }
                 if(r==null || item.action.equals("Info")){line.performClick();return;}
                 if(item.action.equals("Manage")){
                     CompanionClient.Plugin plugin=listener.pluginState(r.huId);
@@ -1166,10 +1129,9 @@ public final class CompanionScreen {
         installAgent.setVisibility(fetchAgent||huLinked()&&!storeOnly&&!agentNewer&&!(agentCurrent&&enrolled)?View.VISIBLE:View.GONE);
         startStore.setVisibility(restart || enetConnected&&!absent&&!storeUnknown&&!storeRunning?View.VISIBLE:View.GONE);
         startSsh.setVisibility(connected&&!storeOnly&&!enetConnected?View.VISIBLE:View.GONE);
-        getLatest.setEnabled(!busy);
+        chooseComponent.setEnabled(!busy);
         unstable.setEnabled(!busy);
-        downloadRelease.setEnabled(!busy);
-        kitMenu.setEnabled(!busy);
+
         logButton.setEnabled(!busy);
     }
     public void setEnetStatus(boolean active,String label){
@@ -1270,13 +1232,11 @@ public final class CompanionScreen {
                 sheetAction(panel,"Store versions",listener::onStoreVersions,false);
                 if(enetConnected && storePresent && !storeRunning)sheetAction(panel,"Start Store",listener::onStartInstalledStore,false);
             }else{
-                sheetAction(panel,"Core versions",listener::onCoreVersions,false);
+
                 if(startAgent.isEnabled() && enetConnected)sheetAction(panel,"Start Core",listener::onStartAgent,false);
             }
         }
-        if(getLatest.getVisibility()==View.VISIBLE)
-            sheetAction(panel,getLatest.getText().toString(),listener::onDownloadRelease,false);
-        if(agent==null)space(panel,releaseSettings,8);
+
         ScrollView scroll=new ScrollView(activity);scroll.addView(panel);dialog.setContentView(scroll);
         Window window=dialog.getWindow();
         StoreSheet.style(window);

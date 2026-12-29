@@ -158,6 +158,8 @@ final class CatalogRepository {
         Map<String,CatalogRelease> result=new LinkedHashMap<>();
         for(CatalogSource s:sources){
             if(!s.enabled)continue;
+            // System packages use their own signed manifest and component picker.
+            if(s.isHmi()){states.put(s.location,"Signed Store packages");continue;}
             boolean force="*".equals(refresh)||s.location.equals(refresh);
             boolean[] stale={false};
             int before=result.size(),errors=rejected;

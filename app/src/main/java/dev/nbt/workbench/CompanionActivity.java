@@ -59,6 +59,12 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(!reattached)loadLease();
         screen=new CompanionScreen(this,this);
         screen.setUnstable(unstable());
+        if(!prefs().getBoolean("hmi_repository_added",false)){
+            List<CatalogSource> sources=repositories();
+            if(sources.stream().noneMatch(CatalogSource::isHmi))sources.add(CatalogSource.hmi());
+            prefs().edit().putString("plugin.repositories",CatalogSource.encode(sources))
+                    .putBoolean("hmi_repository_added",true).apply();
+        }
         screen.setPluginChannel(repositories());
         setContentView(screen.getView());
         screen.setHeadUnit(getPreferences(MODE_PRIVATE).getString("selected_hu_name",""));
@@ -241,24 +247,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             NativeRelease cached=NativeRelease.restore(getFilesDir());
             if(cached!=null){
                 // First launch of this preview migrates older selections on the phone only.
-                if(!prefs().getBoolean("split_core_59",false) &&
+                if(!prefs().getBoolean("split_core_60",false) &&
                         !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                         PendingReceipt.read(prefs())==null){
                     try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
                         InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
-                        if(HuOverview.compare(cached.agent,"0.2.59-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.agent,"0.2.60-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(core));
                         if(HuOverview.compare(cached.store,"0.1.28-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(store));
                     }
-                    prefs().edit().putBoolean("split_core_59",true).apply();
+                    prefs().edit().putBoolean("split_core_60",true).apply();
                 }
                 return cached;
             }
         }catch(IOException damaged){
             session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
         }
-        prefs().edit().putBoolean("split_core_59",true).apply();
+        prefs().edit().putBoolean("split_core_60",true).apply();
         return useComponents(null);
     }
 
@@ -415,7 +421,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
 
     private void componentVersions(String repo,String title){
-        boolean previews=unstable();
+        boolean previews=repo.equals("nbt-store-hmi")?
+                repositories().stream().anyMatch(s->s.isHmi()&&s.enabled&&s.unstable):unstable();
         DownloadDialog dialog=new DownloadDialog(this,title,"Open .nbtpkg",this::onPickNbtpkg);
         TextView status=dialog.note("Checking GitHub…");
         Runnable offline=()->loadComponent(repo,null);
