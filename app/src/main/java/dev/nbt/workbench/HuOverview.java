@@ -71,6 +71,7 @@ record HuOverview(String storeKit,String storeAutostart,String agentVersion,Stri
         if(digest.equals(StoreBaseline.RELEASE_0126.get("bootstrap.npm")))return "0.1.26-dev";
         if(digest.equals(StoreBaseline.RELEASE_0127.get("bootstrap.npm")))return "0.1.27-dev";
         if(digest.equals(StoreBaseline.RELEASE_0128.get("bootstrap.npm")))return "0.1.28-dev";
+        if(digest.equals(StoreBaseline.RELEASE_0129.get("bootstrap.npm")))return "0.1.29-dev";
         return "Build "+digest.substring(0,12);
     }
 }
