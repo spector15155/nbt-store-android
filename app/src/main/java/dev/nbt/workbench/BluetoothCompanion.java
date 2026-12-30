@@ -164,7 +164,6 @@ final class BluetoothCompanion implements AutoCloseable {
         progress.accept(Stage.SIGNALING);
         // Keep a single SDP record while the HU resolves the service. Rebinding
         // between attempts can invalidate a callback already queued by the car.
-        boolean signaled=false;
         int attempts=manual?3:2;
         for(int attempt=0;attempt<attempts && accepting.get();attempt++){
             BluetoothSocket candidate=null;
@@ -179,7 +178,6 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(accepting.get()){
                     candidate.getOutputStream().write(KNOCK);
                     candidate.getOutputStream().flush();
-                    signaled=true;
                     if(note!=null)note.accept("sent readiness signal over RFCOMM");
                     if(accepting.get())progress.accept(Stage.WAITING);
                     Thread.sleep(1300);
@@ -203,7 +201,9 @@ final class BluetoothCompanion implements AutoCloseable {
                 if(timeout!=null)timeout.cancel(false);
                 if(outgoing.compareAndSet(candidate,null))closeSocket(candidate);
             }
-            if(attempt==1 && !signaled && accepting.get())
+            // A successful write means the phone queued bytes. It does not
+            // prove GAP delivered a request or the HU returned the link.
+            if(attempt==1 && accepting.get())
                 wakePairedCar(car,clock,accepting,outgoing,note);
             if(attempt+1<attempts && accepting.get())try{Thread.sleep(attempt==0?4500:9000);}
             catch(InterruptedException stopped){Thread.currentThread().interrupt();return;}

@@ -247,24 +247,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             NativeRelease cached=NativeRelease.restore(getFilesDir());
             if(cached!=null){
                 // First launch of this preview migrates older selections on the phone only.
-                if(!prefs().getBoolean("split_core_61",false) &&
+                if(!prefs().getBoolean("split_core_62",false) &&
                         !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                         PendingReceipt.read(prefs())==null){
                     try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
                         InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
-                        if(HuOverview.compare(cached.agent,"0.2.61-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.agent,"0.2.62-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(core));
                         if(HuOverview.compare(cached.store,"0.1.28-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(store));
                     }
-                    prefs().edit().putBoolean("split_core_61",true).apply();
+                    prefs().edit().putBoolean("split_core_62",true).apply();
                 }
                 return cached;
             }
         }catch(IOException damaged){
             session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
         }
-        prefs().edit().putBoolean("split_core_61",true).apply();
+        prefs().edit().putBoolean("split_core_62",true).apply();
         return useComponents(null);
     }
 
@@ -1219,11 +1219,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.agentStopped=false;
             session.wiredOverviewGeneration=-1;
             closeBluetooth();renderSession();
+            // The RFCOMM handshake has its own deadline. Do not wait for
+            // the plugin volume remount or an overview read before accepting.
+            if(session.selectedAddress!=null)resumePublishedListener();
             hu().agentControl(auto?"enable":"disable",state->{
                 session.agentState=state;
                 postCurrent(CompanionActivity::onReadHuOverview);
                 if(session.selectedAddress==null)chooseBluetoothHeadUnit();
-                else resumePublishedListener();
             });
         }});
     }

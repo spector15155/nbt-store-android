@@ -71,13 +71,14 @@ public class BluetoothSocket {
  public BluetoothSocket(){this("00:11:22:33:44:55",null);}
  public BluetoothSocket(String address,java.util.UUID outgoing){this.address=address;this.outgoing=outgoing;}
  public static volatile boolean refuseSerial;
+ public static final java.util.concurrent.CountDownLatch missedCallback=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch serialWake=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch wake=new java.util.concurrent.CountDownLatch(1);
  public static final java.util.concurrent.CountDownLatch sdp=new java.util.concurrent.CountDownLatch(1);
  public void connect()throws java.io.IOException{
   if(outgoing.toString().startsWith("00001101")){serialWake.countDown();return;}
   if(outgoing.toString().startsWith("00001103")){
-   if(!refuseSerial)throw new AssertionError("unnecessary DUN wake");
+   if(!refuseSerial){missedCallback.countDown();return;}
    wake.countDown();return;
   }
   else if(refuseSerial)throw new java.io.IOException("serial unavailable");
@@ -212,6 +213,7 @@ public class ListenerDriver {
    ok(knock.equals(BluetoothDevice.written.poll(2,TimeUnit.SECONDS)),"manual reconnect did not signal");
    // HU is still releasing the old link and ignores the first successful write.
    ok(knock.equals(BluetoothDevice.written.poll(8,TimeUnit.SECONDS)),"missing bounded second readiness signal");
+   ok(BluetoothSocket.missedCallback.await(4,TimeUnit.SECONDS),"No fallback after two unacknowledged writes");
    reopened.offer(new BluetoothSocket());
    try(BluetoothCompanion link=reconnectAttempt.get(5,TimeUnit.SECONDS)){ok(link.isConnected(),"second connection failed");}
    BluetoothSocket.refuseSerial=true;

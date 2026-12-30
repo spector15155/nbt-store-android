@@ -14,11 +14,10 @@ final class CompanionBootstrap {
     private CompanionBootstrap(){}
     static BluetoothCompanion.Lease install(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
         progress.accept("Installing \u00b7 2% \u00b7 1/4 Checking agent");
-        BluetoothCompanion.prepareListening(context);
-        boolean ready=false;
-        try{
-            BluetoothCompanion.Lease lease=enroll(context,ssh,progress);ready=true;return lease;
-        }finally{if(!ready)BluetoothCompanion.stopListening();}
+        // Avoid accepting a callback into an unattended socket while ENET
+        // is still transferring files and enrolling the certificate.
+        BluetoothCompanion.stopListening();
+        return enroll(context,ssh,progress);
     }
     private static BluetoothCompanion.Lease enroll(Context context,SshClient ssh,Consumer<String> progress)throws Exception{
         ssh.requireWiredInstall();long generation=ssh.generation();
@@ -85,7 +84,6 @@ final class CompanionBootstrap {
                 server.checkValidity();server.verify(server.getPublicKey());
                 String pin=CompanionAgentAsset.hex(MessageDigest.getInstance("SHA-256").digest(server.getEncoded()));
                 check(ssh,generation);
-                try{ssh.execute(reader.readLog(),null,5000);}catch(Exception ignored){}
                 return new BluetoothCompanion.Lease(actualSession,pin,0);
             }
             Thread.sleep(200);
