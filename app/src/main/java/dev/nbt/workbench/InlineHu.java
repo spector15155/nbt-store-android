@@ -126,9 +126,34 @@ final class InlineHu {
         if(!allowed(true))return;
         startInstalledConfirmed(false);
     }
-    void storeAutostart(boolean enabled){
+    void startCoreStore(String kit){
+        long generation=ssh.generation();
+        run("Starting iDrive Store",()->{
+            ssh.requireWiredInstall();
+            SshClient.Result node=ssh.execute(BootstrapPreflight.NODE_PROBE,null,15000);
+            if(node.exitCode()!=0 || generation!=ssh.generation())throw new IOException("Cannot confirm SSH connection");
+            boolean remote=QnxReadCommands.throughOmap(BootstrapPreflight.omapCommand(node.output()));
+            String op=ManagerSetup.newOperation();
+            SshClient.Result reply=ssh.execute(CompanionRamTarget.startStore(remote,op,kit),null,135000);
+            String expected="NBTPM-STORE-STARTED-1\n"+op+"\n"+kit;
+            if(generation!=ssh.generation() || reply.exitCode()!=0 || !expected.equals(reply.output().replace("\r","").trim()))
+                throw new IOException("Store start unconfirmed. "+reply.output().trim());
+            return "Store started.";
+        },afterChange);
+    }
+    void stopInstalledStore(){
         if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
-        lifecycle(enabled?"enable":"disable",ssh.generation(),target(),SystemClock.elapsedRealtime()+60_000);
+        run("Stopping iDrive Store",()->{
+            TransportProbeBinary.Verified unload=recoveryTool(R.raw.recovery_unload,R.raw.recovery_unload_meta);
+            StoreUnloadProbe.Result result=StoreUnloadProbe.collect(ssh,unload,ManagerSetup.newOperation(),this::show);
+            recordLifecycle(result.report());
+            if(!result.unmapped())throw new IOException(result.summary());
+            return "Store stopped.";
+        },afterChange);
+    }
+    void storeAutostart(boolean enabled,String installedKit){
+        if(session.busy||!ssh.isEthernetConnection()){show("Connect SSH over ENET first.");return;}
+        lifecycle(enabled?"enable":"disable",ssh.generation(),target(),SystemClock.elapsedRealtime()+60_000,installedKit);
     }
     private TransportProbeBinary.Verified recoveryTool(int program,int metadata)throws Exception{
         try(InputStream executable=activity.getResources().openRawResource(program);
@@ -276,13 +301,13 @@ final class InlineHu {
         run(action.equals("remove")?"Delete store files":action.equals("enable")?"Enable store autostart":"Disable store autostart",()->{
             TransportProbeBinary.Verified binary=lifecycleAsset();
             String kit;
-            if(action.equals("remove") && !removalKit.isEmpty())kit=removalKit;
+            if(!removalKit.isEmpty())kit=removalKit;
             else try(InputStream input=NativeRelease.open("store-install/kit.sha256")){kit=new String(CompanionAgentAsset.read(input,66),java.nio.charset.StandardCharsets.US_ASCII).trim();}
             String operation=ManagerSetup.newOperation();
             StoreLifecycleJournal.Pending pending=new StoreLifecycleJournal.Pending(operation,action,kit,original);
             lifecycleJournal.begin(target,pending);
             recordLifecycle("Operation "+operation+" action="+action+" sent over ENET");
-            StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,removalKit,this::show,this::recordLifecycle);
+            StoreLifecycle.Result result=StoreLifecycle.execute(ssh,binary,action,operation,kit,action.equals("remove")?removalKit:"",this::show,this::recordLifecycle);
             finishLifecycle(target,pending,result);
             return result.summary();
         },afterChange);

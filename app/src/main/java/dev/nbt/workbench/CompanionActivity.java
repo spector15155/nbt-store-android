@@ -247,24 +247,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             NativeRelease cached=NativeRelease.restore(getFilesDir());
             if(cached!=null){
                 // First launch of this preview migrates older selections on the phone only.
-                if(!prefs().getBoolean("split_core_62",false) &&
+                if(!prefs().getBoolean("split_core_63",false) &&
                         !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                         PendingReceipt.read(prefs())==null){
                     try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
                         InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
-                        if(HuOverview.compare(cached.agent,"0.2.62-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.agent,"0.2.63-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(core));
                         if(HuOverview.compare(cached.store,"0.1.28-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(store));
                     }
-                    prefs().edit().putBoolean("split_core_62",true).apply();
+                    prefs().edit().putBoolean("split_core_63",true).apply();
                 }
                 return cached;
             }
         }catch(IOException damaged){
             session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
         }
-        prefs().edit().putBoolean("split_core_62",true).apply();
+        prefs().edit().putBoolean("split_core_63",true).apply();
         return useComponents(null);
     }
 
@@ -863,16 +863,14 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     }
     @Override public void onStoreAutostart(boolean enabled){
         if(!EnetWorkspace.connected()){
-            if(session.bluetoothOverview.storeAutostart().equals(enabled?"off":"on"))
-                storeAction(enabled?"store-auto-on":"store-auto-off");
+            storeAction(enabled?"store-auto-on":"store-auto-off");
             return;
         }
-        WorkbenchSession enet=EnetWorkspace.peek();
-        if(session.taskBusy||enet==null||enet.busy||!EnetWorkspace.connected())return;
         HuOverview state=currentWiredOverview();
-        if(!state.storeAutostart().equals(enabled?"off":"on"))return;
-        invalidateAutostartState();
-        hu().storeAutostart(enabled);
+        if(state.storeKit().isEmpty()){
+            screen.showMessage("Refresh the installed Store before changing autostart.");onReadHuOverview();return;
+        }
+        hu().storeAutostart(enabled,state.storeKit());
     }
     @Override public void onRemoveKit(){
         WorkbenchSession wired=EnetWorkspace.peek();
@@ -928,46 +926,73 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         }
         if(prepareKit(CompanionActivity::onRestartStore))hu().restartInstalled(session.storeBundle);
     }
-    @Override public void onStopStore(){storeAction("store-stop");}
+    @Override public void onStopStore(){
+        if(EnetWorkspace.connected())hu().stopInstalledStore();
+        else storeAction("store-stop");
+    }
     private void storeAction(String action){
         BluetoothCompanion link=session.bluetooth;
-        HuOverview info=session.bluetoothOverview;
-        if(session.taskBusy || link==null || !link.isConnected() || !session.bluetoothOverviewRead || info.storeKit().isEmpty())return;
-        if(HuOverview.compare(info.agentVersion(),"0.2.21-dev")==HuOverview.Version.OLDER){
-            screen.showMessage("Update the Bluetooth agent to manage the store.");return;
-        }
+        if(session.taskBusy){screen.showMessage("Wait for the current operation to finish.");return;}
+        if(link==null || !link.isConnected() || session.lease==null){screen.showMessage("Reconnect to the head unit.");return;}
+        BluetoothCompanion.Lease lease=session.lease;
+        String expected=session.status==null?"":session.status.storeDigest();
         Runnable send=()->{
-            if(link!=session.bluetooth || !link.isConnected() || EnetWorkspace.connected() || info!=session.bluetoothOverview)return;
-            runWorker(action.equals("store-restart")?"Restarting Store":action.equals("store-stop")?"Stopping store":action.equals("store-remove")?"Removing store":"Updating store settings",()->{
+            if(link!=session.bluetooth || lease!=session.lease || !link.isConnected() || EnetWorkspace.connected()){
+                screen.showMessage("Connection changed. Open iDrive Store again.");return;
+            }
+            runWorker(switch(action){
+                case "store-start" -> "Starting iDrive Store";
+                case "store-restart" -> "Restarting iDrive Store";
+                case "store-stop" -> "Stopping iDrive Store";
+                case "store-remove" -> "Removing iDrive Store";
+                default -> "Updating autostart";
+            },()->{
+                CompanionClient.Status live=link.call(()->link.client().status(),15000);
+                String kit=live.storeDigest();
+                if(kit.isEmpty() || !expected.isEmpty() && !expected.equals(kit))
+                    throw new IOException("Store changed or cannot be verified. Refresh installed apps.");
+                if(link!=session.bluetooth || lease!=session.lease || EnetWorkspace.connected())
+                    throw new IOException("Connection changed before the Store action.");
+                if(action.equals("store-start") && live.storeMapping()==1)return "Store is already running.";
+                if(action.equals("store-stop") && live.storeMapping()==0)return "Store is already stopped.";
+                if(action.equals("store-start") && HuOverview.compare(session.bluetoothOverview.agentVersion(),"0.2.63-dev")==HuOverview.Version.OLDER)
+                    throw new IOException("Update Core to 0.2.63-dev to start Store over Bluetooth.");
                 boolean removing=action.equals("store-remove");
                 StoreOperationJournal journal=new StoreOperationJournal(getApplicationContext());
                 StoreOperationState original=journal.read();
+                if(removing && live.storeMapping()==1)
+                    link.call(()->link.client().applyAction(kit,"store-stop",null),130000);
+                String message=link.call(()->link.client().applyAction(kit,action,null),130000);
                 if(removing){
-                    CompanionClient.Status live=link.call(()->link.client().status(),15000);
-                    if(!live.storeDigest().equals(info.storeKit()))throw new IOException("Store changed. Refresh Manage HU.");
-                    if(live.storeMapping()==1)
-                        link.call(()->link.client().applyAction(info.storeKit(),"store-stop",null),130000);
-                }
-                String message=link.call(()->link.client().applyAction(info.storeKit(),action,null),130000);
-                if(removing){
-                    String target="BT:"+session.lease.serverCertificateSha256();
+                    String target="BT:"+lease.serverCertificateSha256();
                     boolean same=original.target.equals(target) || sameEnrolledCar(original);
                     if(!original.blocksInstall() || same)
-                        journal.confirmedRemoval(original,ManagerSetup.newOperation(),info.storeKit(),target);
-                    retireRemovedStoreReceipt(session.lease.session());
-                    session.bluetoothOverviewRead=false;session.inventoryConfirmed=false;
-                    session.status=link.call(()->link.client().status(),15000);
+                        journal.confirmedRemoval(original,ManagerSetup.newOperation(),kit,target);
+                    retireRemovedStoreReceipt(lease.session());
                 }
-                session.refreshAfterAction=true;
+                if(link==session.bluetooth){
+                    session.bluetoothOverviewRead=false;session.bluetoothOverview=HuOverview.empty();
+                    if(removing)session.status=null;
+                    session.refreshAfterAction=true;
+                }
                 return message;
-            },()->{if(!link.isConnected()&&session.bluetooth==link)markBluetoothFailure("Store action not confirmed. Reconnect and try again.");});
+            },()->{if(!link.isConnected()&&session.bluetooth==link)markBluetoothFailure("Store action not confirmed. Reconnect and check its state.");});
         };
         if(!action.equals("store-remove")){send.run();return;}
         new StoreSheet(this).setTitle("Remove store?")
             .setMessage("Stop and remove Store? Plugins and the Bluetooth agent stay installed.")
             .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->send.run()).show();
     }
-    @Override public void onStartInstalledStore(){if(!session.taskBusy&&prepareKit(CompanionActivity::onStartInstalledStore))hu().startInstalled(session.storeBundle);}
+    @Override public void onStartInstalledStore(){
+        if(!EnetWorkspace.connected()){storeAction("store-start");return;}
+        if(currentWiredOverview().managerState().equals("running")){screen.showMessage("Store is already running.");return;}
+        HuOverview state=currentWiredOverview();
+        HuOverview.Version core=HuOverview.compare(state.agentVersion(),"0.2.63-dev");
+        if(!session.taskBusy && (core==HuOverview.Version.CURRENT || core==HuOverview.Version.NEWER) && state.storeKit().matches("[0-9a-f]{64}")){
+            hu().startCoreStore(state.storeKit());return;
+        }
+        if(!session.taskBusy&&prepareKit(CompanionActivity::onStartInstalledStore))hu().startInstalled(session.storeBundle);
+    }
     private void restoreInternetProxy(){
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         String host=saved.getString("relay_proxy_host","").trim();
@@ -1756,7 +1781,16 @@ public final class CompanionActivity extends Activity implements CompanionScreen
 
     private int pendingStoreReads;
     private long nextStoreSync;
-    @Override public void onStoreVisible(){syncPlugins(false,false,null);}
+    @Override public void onStoreVisible(){
+        if(screen.storeDetailsVisible()){
+            if(EnetWorkspace.connected()){
+                if(currentWiredOverview().equals(HuOverview.empty()))onReadHuOverview();
+            }else if(!session.bluetoothOverviewRead && session.bluetooth!=null && session.bluetooth.isConnected())
+                onReadHuOverview();
+            return;
+        }
+        syncPlugins(false,false,null);
+    }
     @Override public void onRefreshInventory(){syncPlugins(true,false,null);}
     @Override public void onManagePlugins(){syncPlugins(true,true,null);}
 
@@ -2661,7 +2695,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         if(enet!=null){
             if(session.enetRevision!=enet.connectionRevision){
                 session.enetRevision=enet.connectionRevision;session.inventoryConfirmed=false;session.inventory=Map.of();session.wiredOverview=HuOverview.empty();
-                session.wiredOverviewGeneration=-1;session.bluetoothOverview=HuOverview.empty();
+                session.wiredOverviewGeneration=-1;session.bluetoothOverview=HuOverview.empty();session.bluetoothOverviewRead=false;
             }
             if(enet.managerBundle!=null&&enet.selectedArchive!=null){session.storeBundle=enet.managerBundle;session.storeArchive=enet.selectedArchive;session.storeVersion=enet.localArchive?"local-"+enet.managerBundle.digest().substring(0,12):enet.selectedKitName;session.selectionError="";}
         }

@@ -64,6 +64,13 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
     static String installedControl(boolean remote,String action,String restartSession){
         if(!restartSession.isEmpty() && (!action.equals("start-installed")||!restartSession.matches("[0-9a-f]{32}")))throw new IllegalArgumentException("Invalid restart");
         if(!action.matches("status|enable|disable|remove|start-installed|details"))throw new IllegalArgumentException("Agent action");
+        return installedCommand(remote,action,restartSession);
+    }
+    static String startStore(boolean remote,String operation,String kit){
+        if(!operation.matches("[0-9a-f]{32}")||!kit.matches("[0-9a-f]{64}"))throw new IllegalArgumentException("Invalid Store identity");
+        return installedCommand(remote,"start-store "+operation+" "+kit,"");
+    }
+    private static String installedCommand(boolean remote,String action,String restartSession){
         String executable="/fs/sda1/opt/nbtpm-bt/agent";
         CompanionRamTarget dummy=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
         String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then echo NBTPM-BT-MANAGE-1; echo installed=0; echo autostart=0; echo END-NBTPM-BT-MANAGE; exit 0; fi\n":"";
