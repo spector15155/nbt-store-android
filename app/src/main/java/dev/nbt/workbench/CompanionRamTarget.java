@@ -66,7 +66,7 @@ record CompanionRamTarget(String session,boolean remote,String name,String diges
         if(!action.matches("status|enable|disable|remove|start-installed|details"))throw new IllegalArgumentException("Agent action");
         String executable="/fs/sda1/opt/nbtpm-bt/agent";
         CompanionRamTarget dummy=new CompanionRamTarget("0".repeat(32),remote,"agent","0".repeat(64),1);
-        String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then printf 'NBTPM-BT-MANAGE-1\\ninstalled=0\\nautostart=0\\nEND-NBTPM-BT-MANAGE\\n'; exit 0; fi\n":"";
+        String absent=action.equals("remove")?"if [ ! -e /fs/sda1/opt/nbtpm-bt ] && [ ! -L /fs/sda1/opt/nbtpm-bt ]; then echo NBTPM-BT-MANAGE-1; echo installed=0; echo autostart=0; echo END-NBTPM-BT-MANAGE; exit 0; fi\n":"";
         return dummy.command(absent+"[ -x "+quote(executable)+" ] && [ ! -L "+quote(executable)+" ] || { echo 'Install the Bluetooth agent first'; exit 52; }\nLD_LIBRARY_PATH=/boot/lib:/lib:/usr/lib:/fs/sda0/opt/sys/lib; export LD_LIBRARY_PATH\nexec "+quote(executable)+(action.equals("start-installed")?" start-installed"+(restartSession.isEmpty()?"":" "+restartSession):" control "+action)+"\n");
     }
     String readCertificate(){return read("server.pem",32768);}

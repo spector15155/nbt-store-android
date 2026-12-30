@@ -1113,7 +1113,7 @@ public final class CompanionScreen {
         addPackage.setEnabled(!busy);
         pluginsButton.setVisibility(huLinked()?View.VISIBLE:View.GONE);
         pluginsButton.setEnabled(!busy&&huLinked());
-        checkBluetooth.setVisibility(connected || enetConnected || !listening && agentValid && ethernet?View.VISIBLE:View.GONE);
+        checkBluetooth.setVisibility(!listening?View.VISIBLE:View.GONE);
         checkBluetooth.setEnabled(!busy && !listening);
         chooseHeadUnit.setEnabled(!busy&&!connectingEnet);
         startSsh.setEnabled(!busy&&connected&&!storeOnly);

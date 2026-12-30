@@ -247,24 +247,24 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             NativeRelease cached=NativeRelease.restore(getFilesDir());
             if(cached!=null){
                 // First launch of this preview migrates older selections on the phone only.
-                if(!prefs().getBoolean("split_core_60",false) &&
+                if(!prefs().getBoolean("split_core_61",false) &&
                         !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                         PendingReceipt.read(prefs())==null){
                     try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
                         InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
-                        if(HuOverview.compare(cached.agent,"0.2.60-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.agent,"0.2.61-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(core));
                         if(HuOverview.compare(cached.store,"0.1.28-dev")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(store));
                     }
-                    prefs().edit().putBoolean("split_core_60",true).apply();
+                    prefs().edit().putBoolean("split_core_61",true).apply();
                 }
                 return cached;
             }
         }catch(IOException damaged){
             session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
         }
-        prefs().edit().putBoolean("split_core_60",true).apply();
+        prefs().edit().putBoolean("split_core_61",true).apply();
         return useComponents(null);
     }
 
@@ -1242,7 +1242,8 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         session.bluetoothAttempts=1;
         session.bluetoothNeedsAttention=false;
         session.restartRequested=session.listening.get();
-        BluetoothCompanion.stopListening();
+        // Keep the SDP channel stable if the HU has already queued its callback.
+        if(session.restartRequested)BluetoothCompanion.stopListening();
         ensureListening();
     }
     @Override public void onChooseBluetoothHeadUnit(){
@@ -2783,13 +2784,22 @@ public final class CompanionActivity extends Activity implements CompanionScreen
     private boolean observingDisconnect;
     private final android.content.BroadcastReceiver disconnectReceiver=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context context,android.content.Intent intent){
-            if(!android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction()) ||
-                    session.pausedAt!=0 || session.taskBusy || !BluetoothCompanion.permitted(context))return;
+            boolean joined=android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction());
+            if(!joined && !android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction()))return;
+            if(session.pausedAt!=0 || session.taskBusy || !BluetoothCompanion.permitted(context))return;
             if(android.os.Build.VERSION.SDK_INT>=33 && intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_TRANSPORT,0)
                     ==android.bluetooth.BluetoothDevice.TRANSPORT_LE)return;
             android.bluetooth.BluetoothDevice device=intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE);
             if(device==null || !device.getAddress().equalsIgnoreCase(session.selectedAddress))return;
-            foregroundRevision++;
+            int revision=++foregroundRevision;
+            if(joined){
+                // The ACL is up before the audio profiles. Recheck after they settle.
+                for(long delay:new long[]{1500,5000,12000})main.postDelayed(()->{
+                    if(revision==foregroundRevision && session.pausedAt==0 && !isDestroyed() && !isFinishing())
+                        connectKnownCar();
+                },delay);
+                return;
+            }
             if(session.automaticBluetooth && session.listening.get()){
                 session.listenerRevision++;
                 session.bluetoothAttempts=0;
@@ -2797,12 +2807,15 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                 session.bluetoothStage="";session.bluetoothPhase=null;
                 BluetoothCompanion.stopListening();
             }
+            // A radio reset can invalidate Android's server socket as well.
+            if(!session.listening.get())BluetoothCompanion.stopListening();
             if(session.bluetooth!=null)lostLink(false);
         }
     };
     private void observeVehicleDisconnect(){
         if(observingDisconnect || !BluetoothCompanion.permitted(this))return;
         android.content.IntentFilter filter=new android.content.IntentFilter(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        filter.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
         try{
             // Bluetooth broadcasts originate from a separate privileged Android process.
             if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(disconnectReceiver,filter,RECEIVER_EXPORTED);

@@ -38,6 +38,11 @@ public class InstalledAgentDriver {
     catch(IllegalArgumentException expected){}
   }
   String command=CompanionRamTarget.installedControl(true,"remove");ok(command.startsWith("on -f /net/hu-omap"));ok(command.contains("/fs/sda1/opt/nbtpm-bt/agent"));
+  for(boolean remote:new boolean[]{false,true}){
+    String removal=CompanionRamTarget.installedControl(remote,"remove");
+    ok(!removal.contains("printf") && removal.contains("echo NBTPM-BT-MANAGE-1; echo installed=0; echo autostart=0; echo END-NBTPM-BT-MANAGE; exit 0"));
+    ok(!CompanionRamTarget.installedControl(remote,"enable").contains("echo installed=0"));
+  }
   try{CompanionRamTarget.installedControl(false,"remove; injected");throw new AssertionError("arbitrary shell accepted");}catch(IllegalArgumentException expected){checks++;}
   SshClient launch=new SshClient();
   String session="a".repeat(32);
