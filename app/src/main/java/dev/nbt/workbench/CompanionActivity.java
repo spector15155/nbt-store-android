@@ -246,25 +246,25 @@ public final class CompanionActivity extends Activity implements CompanionScreen
         try{
             NativeRelease cached=NativeRelease.restore(getFilesDir());
             if(cached!=null){
-                // First launch of this preview migrates older selections on the phone only.
-                if(!prefs().getBoolean("split_core_64",false) &&
+                // First launch of this release migrates older selections on the phone only.
+                if(!prefs().getBoolean("split_core_65",false) &&
                         !new StoreOperationJournal(getApplicationContext()).read().blocksInstall() &&
                         PendingReceipt.read(prefs())==null){
                     try(InputStream core=getResources().openRawResource(R.raw.nbt_core);
                         InputStream store=getResources().openRawResource(R.raw.nbt_store_hmi)){
-                        if(HuOverview.compare(cached.agent,"0.2.64-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.agent,"0.2.65")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(core));
-                        if(HuOverview.compare(cached.store,"0.1.29-dev")==HuOverview.Version.OLDER)
+                        if(HuOverview.compare(cached.store,"0.1.30")==HuOverview.Version.OLDER)
                             cached=useComponents(NativeRelease.verifySystem(store));
                     }
-                    prefs().edit().putBoolean("split_core_64",true).apply();
+                    prefs().edit().putBoolean("split_core_65",true).apply();
                 }
                 return cached;
             }
         }catch(IOException damaged){
             session.sessionLog.record("RELEASE","Using offline components",safeMessage(damaged));
         }
-        prefs().edit().putBoolean("split_core_64",true).apply();
+        prefs().edit().putBoolean("split_core_65",true).apply();
         return useComponents(null);
     }
 
@@ -1121,9 +1121,13 @@ public final class CompanionActivity extends Activity implements CompanionScreen
             session.task.message("Installing \u00b7 2% \u00b7 1/4 Checking agent");
             File archive=File.createTempFile("agent-", ".pkg",getCacheDir());
             try{
+                // Receivers through 0.2.64 accept only signed -dev transfer labels.
+                // Keep the installed version and reconnect receipt canonical.
+                boolean legacy=installed.endsWith("-dev") && !version.endsWith("-dev") &&
+                        HuOverview.compare(installed,"0.2.65")==HuOverview.Version.OLDER;
                 try(FileOutputStream output=new FileOutputStream(archive)){
                     byte[] buffer=new byte[32768];
-                    for(String asset:new String[]{"companion/agent.bin","companion/agent.sig"}){
+                    for(String asset:new String[]{"companion/agent.bin",legacy?"companion/legacy.sig":"companion/agent.sig"}){
                         try(InputStream input=NativeRelease.open(asset)){
                             for(int n;(n=input.read(buffer))!=-1;)output.write(buffer,0,n);
                         }
@@ -1138,7 +1142,7 @@ public final class CompanionActivity extends Activity implements CompanionScreen
                         throw new IOException("Unable to save agent transfer progress");
                 }
                 CompanionClient.Offer offer=new CompanionClient.Offer(operation,digest,(int)archive.length(),
-                        "agent","NbtCompanion",version);
+                        "agent","NbtCompanion",legacy?version+"-dev":version);
                 int[] last={-1};
                 link.call(()->{
                     link.client().transfer(offer,archive,n->{

@@ -17,7 +17,7 @@ public final class SystemPackageSmoke {
         File dir=new File(args[1]);
         if(args.length>2){
             NativeRelease next=NativeRelease.restore(dir);
-            check(next.independent && next.store.equals("0.1.29-dev"));
+            check(next.independent && next.store.equals("0.1.30"));
             System.out.println("Cold restore passed");
             return;
         }
@@ -25,6 +25,7 @@ public final class SystemPackageSmoke {
         byte[] hmi=Files.readAllBytes(root.resolve("nbt-store-hmi.nbtpkg"));
         reject(()->NativeRelease.components(dir,input(hmi),input(core),null));
         NativeRelease first=NativeRelease.components(dir,input(core),input(hmi),null);
+        check(first.agent.equals("0.2.65") && NativeRelease.open("companion/legacy.sig").available()==256);
         check(first.independent && NativeRelease.open("companion/agent.bin").read()==127);
         check(NativeRelease.open("store/manager.zip").read()=='P');
         for(byte[] part:List.of(core,hmi)){

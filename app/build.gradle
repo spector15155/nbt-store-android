@@ -5,7 +5,7 @@ android {
  // Installation uses the selected release. Recovery tools ship offline in the APK.
  sourceSets.main.assets.srcDirs = []
  sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/recoveryRes')
- defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 175; versionName '0.4.0-beta.8'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
+ defaultConfig { applicationId 'dev.nbt.workbench'; minSdk 26; targetSdk 35; versionCode 176; versionName '0.4.0'; testInstrumentationRunner 'dev.nbt.workbench.ReportExportInstrumentation' }
  buildTypes {
      debug { versionNameSuffix '-dev' }
  }
@@ -19,8 +19,8 @@ dependencies {
 
 def recoveryDir = layout.buildDirectory.dir('generated/recoveryRes/raw')
 def packages = [
-    [repo:'nbt-core', tag:'v0.2.64-dev', raw:'nbt_core', size:2280925, sha:'3cd7452b3879ce9e4c618589f005d8aeb49bf262dfbe308d703fb3514ab4d560'],
-    [repo:'nbt-store-hmi', tag:'v0.1.29-dev', raw:'nbt_store_hmi', size:2799592, sha:'df3a738a959d221834699cc0faff5f123d4869373abe8f05252eea452ea166f9']
+    [repo:'nbt-core', tag:'v0.2.65', raw:'nbt_core', size:2289010, sha:'b1b50946aae267e881e23a8d74741741ada374d6841e0ab9b4aa987cad588cb1'],
+    [repo:'nbt-store-hmi', tag:'v0.1.30', raw:'nbt_store_hmi', size:2800794, sha:'afe6629bca1997d683455cda701c20ac73da8706262fed0a5fc854d5480adecd']
 ]
 def offlineBuild = gradle.startParameter.offline
 tasks.register('prepareRemovalTools') {
@@ -31,7 +31,7 @@ tasks.register('prepareRemovalTools') {
         raw.mkdirs()
         packages.each { part ->
             def name = part.repo + '.nbtpkg'
-            def kit = 'v0.2.20'
+            def kit = 'v0.2.21'
             def local = rootProject.file('../nbt-core/dist/' + kit + '/' + name)
             def cache = rootProject.file('build/' + part.sha + '.nbtpkg')
             def file = local.isFile() ? local : cache
